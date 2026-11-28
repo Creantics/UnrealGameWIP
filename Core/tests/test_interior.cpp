@@ -168,8 +168,13 @@ void checkPlan(const InteriorSpec& s, const InteriorPlan& p) {
                 CHECK(std::fabs(u) <= p.room.hx + 1e-9);
                 CHECK(std::fabs(w) <= p.room.hy + 1e-9);
             }
-        CHECK(!massingFeetOverlap(sl.foot, walk[0], kInteriorWalkClear));
-        CHECK(!massingFeetOverlap(sl.foot, walk[1], kInteriorWalkClear));
+        // A ceiling slot hangs over every walker's head (its foot is over the walk line's end): no walk clearance.
+        if (sl.kind == InteriorSlotKind::CeilingFitting) {
+            CHECK(sl.z0 >= s.floorZ + s.gapHeight - 1e-9);
+        } else {
+            CHECK(!massingFeetOverlap(sl.foot, walk[0], kInteriorWalkClear));
+            CHECK(!massingFeetOverlap(sl.foot, walk[1], kInteriorWalkClear));
+        }
         CHECK(sl.z1 > sl.z0);
         CHECK(sl.z1 <= p.ceilingTop + 1e-9);
         for (std::size_t j = i + 1; j < p.slots.size(); ++j) CHECK(!massingFeetOverlap(sl.foot, p.slots[j].foot, 0.0));
@@ -184,7 +189,8 @@ void checkPlan(const InteriorSpec& s, const InteriorPlan& p) {
         MassingFoot pf;
         pf.x = d.x;
         pf.y = d.y;
-        for (const InteriorSlot& sl : p.slots) CHECK(!massingFeetOverlap(pf, sl.foot, 0.3));
+        for (const InteriorSlot& sl : p.slots)
+            if (sl.kind != InteriorSlotKind::CeilingFitting) CHECK(!massingFeetOverlap(pf, sl.foot, 0.3));
     }
     double lu = 0.0, lw = 0.0;
     roomLocal(p, p.light.x, p.light.y, lu, lw);
@@ -248,9 +254,146 @@ TEST_CASE("interiorRoomPlan: what each kind is dressed with") {
     CHECK(count(lobby, InteriorSlotKind::PostBoxes) == 1);
     CHECK(count(lobby, InteriorSlotKind::Stair) == 1);
     CHECK(count(lobby, InteriorSlotKind::InnerDoor) == 1);
+    CHECK(count(lobby, InteriorSlotKind::CeilingFitting) == 1);
+    CHECK(count(shop, InteriorSlotKind::CeilingFitting) == 0);
+    CHECK(count(eatery, InteriorSlotKind::CeilingFitting) == 0);
     // The stair runs floor to ceiling; the counter's stools face it.
     for (const InteriorSlot& s : lobby.slots)
         if (s.kind == InteriorSlotKind::Stair) CHECK(s.z1 == doctest::Approx(lobby.ceilingTop - kInteriorFinish));
+}
+
+namespace {
+
+// The plan's ceiling fittings (a lobby has one), and the first of them.
+int fittingCount(const InteriorPlan& p) {
+    int n = 0;
+    for (const InteriorSlot& s : p.slots) n += s.kind == InteriorSlotKind::CeilingFitting;
+    return n;
+}
+const InteriorSlot* fittingOf(const InteriorPlan& p) {
+    for (const InteriorSlot& s : p.slots)
+        if (s.kind == InteriorSlotKind::CeilingFitting) return &s;
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("interiorRoomPlan: the lobby's ceiling fitting hangs over the middle, kept by the walk line and the dwell spots") {
+    const InteriorSpec s = heroBay(RoomKind::Lobby);
+    InteriorPlan p;
+    REQUIRE(interiorRoomPlan(s, p));
+    checkPlan(s, p);
+    REQUIRE(fittingCount(p) == 1);
+    const InteriorSlot& f = *fittingOf(p);
+    CHECK(std::string(interiorSlotText(f.kind)) == "ceiling");
+    // Its 0.40 x 0.40 m foot over the room's middle: the walk line's end is under it.
+    CHECK(f.foot.x == doctest::Approx(p.room.x));
+    CHECK(f.foot.y == doctest::Approx(p.room.y));
+    CHECK(f.foot.hx == doctest::Approx(0.20));
+    CHECK(f.foot.hy == doctest::Approx(0.20));
+    // Hung from the ceiling finish's underside, 0.08 m deep, over the door's head.
+    CHECK(f.z1 == doctest::Approx(p.ceilingTop - kInteriorFinish));
+    CHECK(f.z0 == doctest::Approx(f.z1 - 0.08));
+    CHECK(f.z0 >= s.floorZ + s.gapHeight - 1e-9);
+    // Kept, not dropped off the walk line; no dwell spot of its own, and none of the floor slots' taken off for it.
+    CHECK(p.dropped == 0);
+    CHECK(p.slots.size() == 4);
+    CHECK(p.dwell.size() == 3);
+    for (const MassingVec& d : p.dwell) CHECK(std::hypot(d.x - f.foot.x, d.y - f.foot.y) > 1.0);
+}
+
+TEST_CASE("interiorRoomPlan: a lobby at the 2.6 m minimum ceiling keeps its fitting over the door's head") {
+    InteriorSpec s = heroBay(RoomKind::Lobby);
+    s.ceiling = kInteriorCeilingMin;
+    InteriorPlan p;
+    REQUIRE(interiorRoomPlan(s, p));
+    // Not checkPlan: its clear-height check has no tolerance, and floorZ + 2.6 - floorZ comes back under 2.6.
+    REQUIRE(fittingCount(p) == 1);
+    const InteriorSlot& f = *fittingOf(p);
+    CHECK(f.z1 == doctest::Approx(s.floorZ + kInteriorCeilingMin - kInteriorFinish));
+    CHECK(f.z0 == doctest::Approx(s.floorZ + kInteriorCeilingMin - kInteriorFinish - kInteriorFittingDrop));
+    CHECK(f.z0 >= s.floorZ + s.gapHeight - 1e-9);
+    CHECK(p.dropped == 0);
+    CHECK(p.dwell.size() >= 2);
+}
+
+TEST_CASE("interiorRoomPlan: the room's light point is 0.02 m under its ceiling fitting's underside") {
+    const InteriorSpec s = heroBay(RoomKind::Lobby);
+    InteriorPlan p;
+    REQUIRE(interiorRoomPlan(s, p));
+    REQUIRE(fittingCount(p) == 1);
+    const InteriorSlot& f = *fittingOf(p);
+    CHECK(p.light.x == doctest::Approx(f.foot.x));
+    CHECK(p.light.y == doctest::Approx(f.foot.y));
+    CHECK(p.light.z == doctest::Approx(f.z0 - 0.02));
+    CHECK(p.light.z > s.floorZ + s.gapHeight);
+}
+
+TEST_CASE("interiorRoomPlan: only a lobby has a ceiling fitting") {
+    for (const RoomKind kind : {RoomKind::Shop, RoomKind::Eatery, RoomKind::Lobby, RoomKind::Flat}) {
+        const std::string kindName = roomKindText(kind);
+        CAPTURE(kindName);
+        InteriorPlan p;
+        REQUIRE(interiorRoomPlan(heroBay(kind), p));
+        CHECK(fittingCount(p) == (kind == RoomKind::Lobby ? 1 : 0));
+    }
+}
+
+TEST_CASE("interiorRoomPlan: the fitting clears the door's head in the tightest room the refusal takes, plain and hero") {
+    // The plain path: the clear height exactly the gap's height plus 0.1 m (the refusal's own bound, at or over the
+    // 2.6 m minimum), the fitting's underside exactly at the door's head; 1 mm less and the room is refused.
+    for (const double gh : {2.5, 2.6, 2.7}) {
+        CAPTURE(gh);
+        InteriorSpec s = heroBay(RoomKind::Lobby);
+        s.gapHeight = gh;
+        s.ceiling = gh + 0.1;
+        InteriorPlan p;
+        std::string err;
+        REQUIRE_MESSAGE(interiorRoomPlan(s, p, &err), err);
+        // Not checkPlan: at this clear height the light point (0.1 m under the finish) is under the door's head.
+        REQUIRE(fittingCount(p) == 1);
+        const InteriorSlot& f = *fittingOf(p);
+        CHECK(f.z0 >= s.floorZ + gh - 1e-9);
+        CHECK(f.z0 == doctest::Approx(s.floorZ + gh));
+        CHECK(f.z1 == doctest::Approx(s.floorZ + gh + 0.1 - kInteriorFinish));
+        CHECK(p.dropped == 0);
+        CHECK(p.dwell.size() >= 2);
+        // 1 mm less is refused: for the lintel, or (at gh 2.5) first for the 2.6 m minimum.
+        s.ceiling = gh + 0.1 - 0.001;
+        CHECK(!interiorRoomPlan(s, p, &err));
+        CHECK(err.find(gh + 0.1 - 0.001 < kInteriorCeilingMin ? "kInteriorCeilingMin" : "lintel") != std::string::npos);
+    }
+    // The hero path: each lit room's gap height is its kit doorway's (the same value the refusal tests). The doorways
+    // are under 2.5 m, so a clear height of the door's plus 0.1 m is under the 2.6 m minimum and refused; at the
+    // tightest clear height taken (the minimum) the lobby's fitting is over its door's head.
+    const HeroCornerSpec hero;
+    HeroRoom rooms[kHeroBays];
+    const int n = heroCornerRooms(hero, rooms);
+    REQUIRE(n == 3);
+    int lobbies = 0;
+    for (int k = 0; k < n; ++k) {
+        CAPTURE(k);
+        REQUIRE(rooms[k].doorway != nullptr);
+        const double high = rooms[k].doorway->high;
+        CHECK(rooms[k].spec.gapHeight == high);
+        if (rooms[k].spec.kind != RoomKind::Lobby) continue;
+        ++lobbies;
+        InteriorSpec s = rooms[k].spec;
+        InteriorPlan p;
+        std::string err;
+        CHECK(high + 0.1 < kInteriorCeilingMin);
+        s.ceiling = high + 0.1;
+        CHECK(!interiorRoomPlan(s, p, &err));
+        CHECK(err.find("kInteriorCeilingMin") != std::string::npos);
+        s.ceiling = kInteriorCeilingMin;
+        REQUIRE_MESSAGE(interiorRoomPlan(s, p, &err), err);
+        REQUIRE(fittingCount(p) == 1);
+        const InteriorSlot& f = *fittingOf(p);
+        CHECK(f.z0 >= s.floorZ + high - 1e-9);
+        CHECK(f.z0 == doctest::Approx(s.floorZ + kInteriorCeilingMin - kInteriorFinish - kInteriorFittingDrop));
+        CHECK(p.dropped == 0);
+    }
+    CHECK(lobbies == 1);
 }
 
 TEST_CASE("interiorRoomPlan: an off-centre door on every face of a square and a turned host") {
@@ -695,14 +838,51 @@ TEST_CASE("interiorDressing: the hero rooms dressed from their slots with whole 
     CHECK(counts[1][static_cast<int>(HeroPiece::Steam)] == 1);
     CHECK(counts[1][static_cast<int>(HeroPiece::Lantern)] == 1);
     CHECK(bares[1] >= 3);
-    // The lobby: nothing of the corner's props is its (post boxes, a stair, an inner door), so nothing, not even a lantern.
+    // The lobby: nothing of the corner's props is its (post boxes, a stair, an inner door, a ceiling fitting), so
+    // nothing, not even a lantern.
     for (int p = 0; p < static_cast<int>(HeroPiece::Count); ++p) CHECK(counts[2][p] == 0);
-    CHECK(bares[2] == 3);
+    CHECK(bares[2] == 4);
     // A short list stops where it is full.
     InteriorPlan shop;
     REQUIRE(interiorRoomPlan(rooms[0].spec, shop));
     InteriorDressItem few[3];
     CHECK(interiorDressing(shop, few, 3) == 3);
+}
+
+TEST_CASE("interiorDressing: no lantern in a room with a ceiling slot") {
+    // A dressed room (the hero shop, which hangs its lantern) given a ceiling fitting over its middle, as a lobby has
+    // one: no piece is the fitting's, so it stays bare, the rest is dressed as before, and the lantern goes.
+    const HeroCornerSpec hero;
+    HeroRoom rooms[kHeroBays];
+    REQUIRE(heroCornerRooms(hero, rooms) == 3);
+    InteriorPlan shop;
+    REQUIRE(interiorRoomPlan(rooms[0].spec, shop));
+    REQUIRE(fittingCount(shop) == 0);
+    const auto dress = [](const InteriorPlan& plan, int counts[], int& bare) {
+        InteriorDressItem items[kInteriorDressMax];
+        const int n = interiorDressing(plan, items, kInteriorDressMax, &bare);
+        for (int i = 0; i < n; ++i) ++counts[static_cast<int>(items[i].piece)];
+        return n;
+    };
+    int before[static_cast<int>(HeroPiece::Count)] = {}, after[static_cast<int>(HeroPiece::Count)] = {};
+    int bareBefore = 0, bareAfter = 0;
+    const int n0 = dress(shop, before, bareBefore);
+    REQUIRE(before[static_cast<int>(HeroPiece::Lantern)] == 1);
+    InteriorSlot f;
+    f.kind = InteriorSlotKind::CeilingFitting;
+    f.foot.x = shop.room.x;
+    f.foot.y = shop.room.y;
+    f.foot.hx = f.foot.hy = kInteriorFittingHalf;
+    f.foot.rot = shop.room.rot;
+    f.z1 = shop.ceilingTop - kInteriorFinish;
+    f.z0 = f.z1 - kInteriorFittingDrop;
+    shop.slots.push_back(f);
+    const int n1 = dress(shop, after, bareAfter);
+    CHECK(n1 == n0 - 1);
+    CHECK(after[static_cast<int>(HeroPiece::Lantern)] == 0);
+    CHECK(bareAfter == bareBefore + 1);
+    for (int p = 0; p < static_cast<int>(HeroPiece::Count); ++p)
+        if (p != static_cast<int>(HeroPiece::Lantern)) CHECK(after[p] == before[p]);
 }
 
 TEST_CASE("heroCornerCrowd: the lane and the alley join the coast road's two ends into one walk") {

@@ -92,6 +92,7 @@ const char* interiorSlotText(InteriorSlotKind kind) {
     case InteriorSlotKind::PostBoxes: return "postboxes";
     case InteriorSlotKind::Stair: return "stair";
     case InteriorSlotKind::InnerDoor: return "innerdoor";
+    case InteriorSlotKind::CeilingFitting: return "ceiling";
     }
     return "shelf";
 }
@@ -340,6 +341,9 @@ bool interiorRoomPlan(const InteriorSpec& spec, InteriorPlan& out, std::string* 
         const double inner = away > 0 ? a : b; // the stair's edge toward the room's middle
         const double d0 = inner - away * 0.4 - (away > 0 ? 1.0 : 0.0), d1 = d0 + 1.0;
         ls.push_back({InteriorSlotKind::InnerDoor, d0, d1, wb1 - 0.1, wb1, 2.1, 0.0, -1.0});
+        // Its one ceiling fitting, over the middle (the light point under it); its height is its drop.
+        const double fh = kInteriorFittingHalf;
+        ls.push_back({InteriorSlotKind::CeilingFitting, -fh, fh, wm - fh, wm + fh, kInteriorFittingDrop, 0.0, -1.0});
         break;
     }
     case RoomKind::Flat: {
@@ -374,10 +378,13 @@ bool interiorRoomPlan(const InteriorSpec& spec, InteriorPlan& out, std::string* 
         s.foot.hx = (l.u1 - l.u0) * 0.5;
         s.foot.hy = (l.w1 - l.w0) * 0.5;
         s.foot.rot = fr.rot;
-        s.z0 = fz;
-        s.z1 = fz + l.height;
+        // A ceiling slot hangs from the ceiling finish, over every walker's head (kInteriorFittingDrop's bound): it keeps
+        // no walk clearance and has no dwell spot. Every other slot stands on the floor.
+        const bool hung = l.kind == InteriorSlotKind::CeilingFitting;
+        s.z0 = hung ? top - fin - l.height : fz;
+        s.z1 = hung ? top - fin : fz + l.height;
         s.face = degOf(std::atan2(fr.uy * l.faceU + fr.wy * l.faceW, fr.ux * l.faceU + fr.wx * l.faceW));
-        if (massingFeetOverlap(s.foot, walk[0], kInteriorWalkClear) || massingFeetOverlap(s.foot, walk[1], kInteriorWalkClear)) {
+        if (!hung && (massingFeetOverlap(s.foot, walk[0], kInteriorWalkClear) || massingFeetOverlap(s.foot, walk[1], kInteriorWalkClear))) {
             ++out.dropped;
             continue;
         }
@@ -385,18 +392,19 @@ bool interiorRoomPlan(const InteriorSpec& spec, InteriorPlan& out, std::string* 
         const double half = std::fabs(l.faceU) * (l.u1 - l.u0) * 0.5 + std::fabs(l.faceW) * (l.w1 - l.w0) * 0.5;
         const double su = (l.u0 + l.u1) * 0.5 + l.faceU * (half + 0.5), sw = (l.w0 + l.w1) * 0.5 + l.faceW * (half + 0.5);
         out.slots.push_back(s);
-        if (l.kind == InteriorSlotKind::Stool || l.kind == InteriorSlotKind::Pass) continue;
+        if (hung || l.kind == InteriorSlotKind::Stool || l.kind == InteriorSlotKind::Pass) continue;
         if (su < ua0 + 0.35 || su > ua1 - 0.35 || sw < wb0 + 0.35 || sw > wb1 - 0.35) continue;
         out.dwell.push_back({fr.px(su, sw), fr.py(su, sw), fz});
     }
-    // Every dwell spot keeps 0.3 m off every slot.
+    // Every dwell spot keeps 0.3 m off every slot on the floor (a ceiling slot is over its head).
     out.dwell.erase(std::remove_if(out.dwell.begin(), out.dwell.end(),
                                    [&](const MassingVec& p) {
                                        MassingFoot pf;
                                        pf.x = p.x;
                                        pf.y = p.y;
                                        for (const InteriorSlot& s : out.slots)
-                                           if (massingFeetOverlap(pf, s.foot, 0.3)) return true;
+                                           if (s.kind != InteriorSlotKind::CeilingFitting && massingFeetOverlap(pf, s.foot, 0.3))
+                                               return true;
                                        return false;
                                    }),
                     out.dwell.end());
@@ -537,9 +545,10 @@ int interiorDressing(const InteriorPlan& plan, InteriorDressItem* out, int max, 
     struct Size { double w, d, h; bool back; };
     const double counterTop = 0.95;
     const double hook = plan.ceilingTop - kInteriorFinish - 0.04;
-    bool any = false;
+    bool any = false, ceiling = false;
     for (std::size_t si = 0; si < plan.slots.size(); ++si) {
         const InteriorSlot& s = plan.slots[si];
+        ceiling = ceiling || s.kind == InteriorSlotKind::CeilingFitting;
         HeroPiece piece = HeroPiece::Crate;
         Size sz{0.0, 0.0, 0.0, false};
         switch (s.kind) {
@@ -593,7 +602,8 @@ int interiorDressing(const InteriorPlan& plan, InteriorDressItem* out, int max, 
         if (piece == HeroPiece::Shelf)
             push(HeroPiece::HangGoods, s.foot.x + fx * (deepHalf + 0.7), s.foot.y + fy * (deepHalf + 0.7), hook, fx, fy, static_cast<int>(si));
     }
-    if (any) push(HeroPiece::Lantern, plan.room.x, plan.room.y, plan.ceilingTop - kInteriorFinish - 0.02, plan.wx, plan.wy, -1);
+    // The lantern over the middle, unless a ceiling fitting hangs there.
+    if (any && !ceiling) push(HeroPiece::Lantern, plan.room.x, plan.room.y, plan.ceilingTop - kInteriorFinish - 0.02, plan.wx, plan.wy, -1);
     if (bare) *bare = bareSlots;
     return n;
 }

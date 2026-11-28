@@ -14,9 +14,11 @@
 //   the foot of every wall, the gap's sides and head). No collision. The reveals line the gap from outside it, so the
 //   clear opening is exactly gapWidth by gapHeight.
 // - Slots: where the dressing stands, by kind, each foot kept kInteriorWalkClear off the walk line (the door's outside
-//   point to its inside point to the room's middle). A slot that would come nearer is dropped and counted.
+//   point to its inside point to the room's middle). A slot that would come nearer is dropped and counted. A ceiling
+//   slot (a lobby's ceiling fitting) hangs from the ceiling finish over the room's middle instead: it is over every
+//   walker's head, so it keeps no walk clearance and no dwell spot keeps off it, and it has no dwell spot of its own.
 // - Crowd points: the door's outside and inside points, and 2-4 dwell spots in front of the dressing.
-// - One light slot under the ceiling's middle.
+// - One light slot under the ceiling's middle (0.02 m under a ceiling fitting's underside where the room has one).
 //
 // The front face is the host face the door crosses, picked from the door's outside-to-inside direction, so a host
 // may stand at any turn. Plain C++20, no exceptions. Allocates (build time only). The same input gives the same plan.
@@ -65,6 +67,12 @@ inline constexpr double kInteriorWalkClear = 0.9;   // m a dressing foot keeps o
 inline constexpr double kInteriorFinish = 0.02;     // m, a lining's thickness
 inline constexpr double kInteriorSkirtingHigh = 0.1, kInteriorSkirtingProud = 0.015;
 inline constexpr double kInteriorDoorOut = 0.32, kInteriorDoorIn = 1.68; // the crowd door points, m from the face
+// A lobby's ceiling fitting: its foot (half sizes along the front and into the room) and how far it hangs under the
+// ceiling finish. A room is refused unless its clear height is at least the door gap's height plus 0.1 m, so a drop of
+// no more than 0.1 m less the finish keeps the fitting's underside at or over the door's head in every room planned.
+inline constexpr double kInteriorFittingHalf = 0.20; // m, both ways (a 0.40 x 0.40 m foot)
+inline constexpr double kInteriorFittingDrop = 0.08; // m under the ceiling finish
+static_assert(kInteriorFittingDrop + kInteriorFinish <= 0.1, "a ceiling fitting must clear the door's head in every room");
 
 struct InteriorSpec {
     MassingBox host;            // the box to hollow (level; plan frame)
@@ -92,7 +100,10 @@ struct InteriorBox {
     InteriorFace face = InteriorFace::None;
 };
 
-enum class InteriorSlotKind : std::uint8_t { Shelf, Till, Display, Counter, Stool, Table, Pass, PostBoxes, Stair, InnerDoor };
+enum class InteriorSlotKind : std::uint8_t {
+    Shelf, Till, Display, Counter, Stool, Table, Pass, PostBoxes, Stair, InnerDoor,
+    CeilingFitting, // hung from the ceiling finish (z1 the finish's underside), not stood on the floor
+};
 FTCORE_API const char* interiorSlotText(InteriorSlotKind kind);
 
 struct InteriorSlot {
@@ -166,8 +177,9 @@ FTCORE_API int heroCornerCrowd(const HeroCornerSpec& hero, double side, std::vec
 // with pieces that are its own object and fit whole inside its foot (heroItemFootprint's sizes), tiled along its front
 // 0.05 m apart and centred, backs flush with the slot's back: shelf units on a shelf run, counters on a counter run,
 // crates on a display. Each counter carries bottles, the last one the stock pot and its steam too; goods hang 0.7 m out
-// from each dressed shelf run, and a room with any dressing hangs a paper lantern over its middle. A slot no piece is (a till, a stool, a table, the pass,
-// post boxes, a stair, an inner door: pieces to make) stays bare and counts in `bare`. No allocation.
+// from each dressed shelf run, and a room with any dressing hangs a paper lantern over its middle, unless it has a ceiling
+// slot (its fitting hangs there). A slot no piece is (a till, a stool, a table, the pass, post boxes, a stair, an inner
+// door, a ceiling fitting: pieces to make) stays bare and counts in `bare`. No allocation.
 struct InteriorDressItem {
     HeroPiece piece = HeroPiece::Crate;
     MassingVec at;                     // plan frame: a standing piece's origin on the floor (heroItemFootprint's), a
