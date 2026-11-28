@@ -522,11 +522,12 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
     double cutFill = 0.0, rise10 = 0.0, rise1 = 0.0, firstZ = 0.0, lastZ = 0.0;
     bool dense = false;
     // The windows that start at a sample and end before distance `upto`: the samples in each and the ground at its
-    // end. Run before a sample further on is taken, so each window holds exactly the samples up to its end.
+    // end. Run before a sample further on is taken, so each window holds exactly the samples up to its end. The
+    // last sample is the path's end, so a window still unread after it ends there and is read from behind.
     const auto ahead = [&](WindowRange& w, std::uint32_t& next, PathCursor& c, double& rise, double upto) {
         while (next < serial) {
             const double e = rd[next % WindowRange::kCap] + w.span;
-            if (!(e < upto) || e > total + 1e-9) return;
+            if (!(e < upto)) return; // upto is at most the path's end
             ++next;
             w.evict(e, rd);
             rise = std::fmax(rise, w.withEnd(c.ground(e, grid), rz));
@@ -587,8 +588,6 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
         s += len;
     }
     if (dense) { r.add(VFaultKind::GroundSampleCap, li, -1.0); return; }
-    ahead(w10, ahead10, fwd10, rise10, 1e300); // the windows that end at or before the path's end
-    ahead(w1, ahead1, fwd1, rise1, 1e300);
     const double grade = total > 0.0 ? std::fabs(B.z - A.z) / total : 0.0;
     const double gap = std::fmax(std::fabs(A.z - firstZ), std::fabs(B.z - lastZ));
     const double riseLimit = lim.groundGrade * lim.groundWindow;
