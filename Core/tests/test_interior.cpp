@@ -326,6 +326,7 @@ TEST_CASE("interiorRoomPlan: the room's light point is 0.02 m under its ceiling 
     const InteriorSpec s = heroBay(RoomKind::Lobby);
     InteriorPlan p;
     REQUIRE(interiorRoomPlan(s, p));
+    checkPlan(s, p);
     REQUIRE(fittingCount(p) == 1);
     const InteriorSlot& f = *fittingOf(p);
     CHECK(std::fabs(p.light.x - f.foot.x) < 1e-9);
@@ -338,8 +339,10 @@ TEST_CASE("interiorRoomPlan: only a lobby has a ceiling fitting") {
     for (const RoomKind kind : {RoomKind::Shop, RoomKind::Eatery, RoomKind::Lobby, RoomKind::Flat}) {
         const std::string kindName = roomKindText(kind);
         CAPTURE(kindName);
+        const InteriorSpec s = heroBay(kind);
         InteriorPlan p;
-        REQUIRE(interiorRoomPlan(heroBay(kind), p));
+        REQUIRE(interiorRoomPlan(s, p));
+        checkPlan(s, p);
         CHECK(fittingCount(p) == (kind == RoomKind::Lobby ? 1 : 0));
     }
 }
@@ -863,6 +866,7 @@ TEST_CASE("interiorDressing: no lantern in a room with a ceiling slot") {
     REQUIRE(heroCornerRooms(hero, rooms) == 3);
     InteriorPlan shop;
     REQUIRE(interiorRoomPlan(rooms[0].spec, shop));
+    checkPlan(rooms[0].spec, shop);
     REQUIRE(fittingCount(shop) == 0);
     const auto dress = [](const InteriorPlan& plan, int counts[], int& bare) {
         InteriorDressItem items[kInteriorDressMax];
@@ -883,6 +887,7 @@ TEST_CASE("interiorDressing: no lantern in a room with a ceiling slot") {
     f.z1 = shop.ceilingTop - kInteriorFinish;
     f.z0 = f.z1 - kInteriorFittingDrop;
     shop.slots.push_back(f);
+    checkPlan(rooms[0].spec, shop);
     const int n1 = dress(shop, after, bareAfter);
     CHECK(n1 == n0 - 1);
     CHECK(after[static_cast<int>(HeroPiece::Lantern)] == 0);
