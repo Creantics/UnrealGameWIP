@@ -16,17 +16,23 @@
 //     no more than 14 %; a bridge is level or up to 8 %; a stair's rise has a riser count in range and the stair
 //     lays out in its plan run (layoutStair at the default width and headroom).
 //  4. A ground path follows the ground: both ends within 0.45 m of the ground, and either
-//     Follow (ruling 19026 pt 5): the path is at least 10 m long, and in every 10 m of length the highest ground
-//             sample less the lowest is at most 1.4 m (14 % of 10 m), and in every 1 m at most 0.45 m (the
-//             step-up: a draped path is a walk). Steps of 0.25-0.45 m pass; the placer puts a riser or ramp under
-//             them (plan :30). Or
+//     Follow (rulings 19026 pt 5 and 19439 pt 3): the path is at least 10 m long, and in every 10 m of length the
+//             highest ground less the lowest is at most 1.4 m (14 % of 10 m), and in every 1 m at most 0.45 m (the
+//             step-up: a draped path is a walk). Each window is read over the samples in it and the ground at its
+//             exact ends: for every sample, the points exactly one window length behind it and ahead of it. On
+//             ground that is linear between samples the largest window rise always has a sample at one end, so the
+//             verdict there does not depend on the step. Steps of 0.25-0.45 m pass; the placer puts a riser or
+//             ramp under them. Or
 //     Bench:  the path's even grade is at most 14 % and it stays within 1.5 m of the ground all along.
 //     A path under 10 m has no 10 m window, so it passes only as a bench (ruling 18270 pt 3.1).
 //     Samples (both options and the end gaps): a fixed step of at most 1 m along the length (so waypoints on a
 //     straight line never change a verdict), every grid-line crossing and every waypoint. The ground is bilinear,
 //     so between two samples in one cell it is a quadratic along the path; what can be missed there is an interior
-//     extreme on a diagonal crossing, at most a quarter of the cell's twist |z00 - z10 - z01 + z11| above the
-//     higher sample (zero on a path along a grid axis), less where fixed samples fall inside the crossing.
+//     extreme on a diagonal crossing, at most a quarter of the cell's twist |z00 - z10 - z01 + z11| beyond the
+//     nearer sample (zero on a path along a grid axis). One window can miss a maximum in one cell and a minimum in
+//     another, so its rise can read low by up to twice a quarter of the largest twist it crosses. That bound is
+//     against the bilinear surface; a heightfield of two triangles per cell differs from it by up to a quarter of
+//     the twist again at any point.
 //     The ground is a height grid passed in; a vertex off the grid is a fault (the grid clamps at its edges, so it
 //     would hide one). More than VerticalLimits::kMaxGroundSamples samples on one path, or a 10 m stretch with more
 //     than kWindowSamples of them, is a fault (GroundSampleCap), checked before any count is cast.
@@ -37,7 +43,7 @@
 // A node or waypoint that is not finite or lies more than VerticalGraph::kMaxCoord from the origin is a fault, and
 // its link's geometry is not judged. Every input that reaches an integer is bounded first (ruling 19026 pt 3): node
 // and waypoint coordinates, the grid's cell and extent, the ground sample count, the riser range and the flight
-// length; see CODE_19026 for the list of casts and their guards.
+// length.
 // Open (ruling 18270 pt 4.4): the navmesh step is ruled later (0.25 m is on the table); this checker keeps rule 3's
 // 0.45 m (VerticalLimits::stepUp). StairSpec::headroom 2.1 m is this lane's pick (accepted, ruling 18270).
 // Hole noted (ruling 18270 pt 1, recorded by ruling 19026): the end-to-end 10 m window let a run of 3 m walls 10 m
@@ -417,6 +423,10 @@ struct WindowRange {
     double span = 0.0;
     std::uint16_t hiQ[kCap], loQ[kCap];
     std::uint32_t hiH = 0, hiT = 0, loH = 0, loT = 0;
+    // The rise over the window's samples and one more ground height z (a window end between samples).
+    double withEnd(double z, const double* rz) const {
+        return std::fmax(rz[hiQ[hiH % kCap]], z) - std::fmin(rz[loQ[loH % kCap]], z);
+    }
     // Drops the samples now further than span behind d.
     void evict(double d, const double* rd) {
         while (hiH != hiT && rd[hiQ[hiH % kCap]] < d - span - 1e-9) ++hiH;
@@ -432,6 +442,34 @@ struct WindowRange {
     }
 };
 
+// A point at a distance along a ground path, for distances that only grow: O(1) amortised over the walk.
+struct PathCursor {
+    const VerticalGraph* g = nullptr;
+    std::size_t li = 0, legs = 0, leg = 0;
+    double s = 0.0, len = 0.0;
+    VPoint p{}, q{};
+    void start(const VerticalGraph& graph, std::size_t link, std::size_t legCount) {
+        g = &graph;
+        li = link;
+        legs = legCount;
+        p = g->vertex(li, 0);
+        q = g->vertex(li, 1);
+        len = std::hypot(q.x - p.x, q.y - p.y);
+    }
+    // The ground under the path at distance d (clamped to the path).
+    double ground(double d, const GroundGrid& grid) {
+        while (leg + 1 < legs && d > s + len) {
+            s += len;
+            ++leg;
+            p = q;
+            q = g->vertex(li, leg + 1);
+            len = std::hypot(q.x - p.x, q.y - p.y);
+        }
+        const double u = len > 0.0 ? std::fmin(std::fmax((d - s) / len, 0.0), 1.0) : 0.0;
+        return grid.at(p.x + u * (q.x - p.x), p.y + u * (q.y - p.y));
+    }
+};
+
 // The grid lines strictly between grid coordinates a and b (a count, in a double: no cast).
 inline double linesBetween(double a, double b) {
     const double lo = std::fmin(a, b), hi = std::fmax(a, b);
@@ -441,7 +479,9 @@ inline double linesBetween(double a, double b) {
 // Rule 4 on one ground path (rulings 18270 pt 3.1 and 19026 pts 3 and 5). In order: every vertex on the grid, the
 // sample count as a double against the cap, then the walk. Samples, in order of distance along the path: n + 1
 // fixed ones evenly spaced (n = ceil(length / step)), every grid-line crossing and every waypoint. Each feeds the
-// cut/fill, the end gaps and the 10 m and 1 m windows.
+// cut/fill, the end gaps and the 10 m and 1 m windows. Each window also reads the ground exactly one window length
+// behind each sample and ahead of it (ruling 19439 pt 3); those heights are compared, not stored, so the sample
+// count and the ring are as before.
 inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const GroundGrid& grid, const VerticalLimits& lim,
                             VerticalReport& r) {
     const VLink& l = g.link(li);
@@ -473,9 +513,28 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
     w10.span = lim.groundWindow;
     w1.span = lim.stepWindow;
     std::uint32_t serial = 0, oldest = 0; // samples taken; the oldest still in the 10 m window
+    std::uint32_t ahead10 = 0, ahead1 = 0; // the next sample whose window end ahead is still to be read
+    PathCursor back10, back1, fwd10, fwd1;  // the window ends behind the newest sample and ahead of older ones
+    back10.start(g, li, legs);
+    back1.start(g, li, legs);
+    fwd10.start(g, li, legs);
+    fwd1.start(g, li, legs);
     double cutFill = 0.0, rise10 = 0.0, rise1 = 0.0, firstZ = 0.0, lastZ = 0.0;
     bool dense = false;
+    // The windows that start at a sample and end before distance `upto`: the samples in each and the ground at its
+    // end. Run before a sample further on is taken, so each window holds exactly the samples up to its end.
+    const auto ahead = [&](WindowRange& w, std::uint32_t& next, PathCursor& c, double& rise, double upto) {
+        while (next < serial) {
+            const double e = rd[next % WindowRange::kCap] + w.span;
+            if (!(e < upto) || e > total + 1e-9) return;
+            ++next;
+            w.evict(e, rd);
+            rise = std::fmax(rise, w.withEnd(c.ground(e, grid), rz));
+        }
+    };
     const auto sample = [&](double d, double x, double y) {
+        ahead(w10, ahead10, fwd10, rise10, d - 1e-9);
+        ahead(w1, ahead1, fwd1, rise1, d - 1e-9);
         const std::uint32_t slot = serial % static_cast<std::uint32_t>(WindowRange::kCap);
         // The 10 m window spans the 1 m one; the ring holds every sample in it, or the stretch is too dense.
         while (oldest < serial && rd[oldest % WindowRange::kCap] < d - w10.span - 1e-9) ++oldest;
@@ -492,6 +551,9 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
         cutFill = std::fmax(cutFill, std::fabs(pathZ - gz));
         rise10 = std::fmax(rise10, w10.push(static_cast<std::uint16_t>(slot), rz));
         rise1 = std::fmax(rise1, w1.push(static_cast<std::uint16_t>(slot), rz));
+        // The windows that end at this sample: their samples and the ground exactly one length behind it.
+        if (d >= w10.span - 1e-9) rise10 = std::fmax(rise10, w10.withEnd(back10.ground(d - w10.span, grid), rz));
+        if (d >= w1.span - 1e-9) rise1 = std::fmax(rise1, w1.withEnd(back1.ground(d - w1.span, grid), rz));
     };
     std::size_t k = 0; // the next fixed sample
     double s = 0.0;    // the leg's start, along the path
@@ -525,6 +587,8 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
         s += len;
     }
     if (dense) { r.add(VFaultKind::GroundSampleCap, li, -1.0); return; }
+    ahead(w10, ahead10, fwd10, rise10, 1e300); // the windows that end at or before the path's end
+    ahead(w1, ahead1, fwd1, rise1, 1e300);
     const double grade = total > 0.0 ? std::fabs(B.z - A.z) / total : 0.0;
     const double gap = std::fmax(std::fabs(A.z - firstZ), std::fabs(B.z - lastZ));
     const double riseLimit = lim.groundGrade * lim.groundWindow;

@@ -1379,3 +1379,159 @@ TEST_CASE("vertical routes rule 4: the sample cap (ruling 19026 pt 3.4)") {
         }
     }
 }
+
+namespace {
+
+// The sample steps ruling 19439 pt 3 runs the step-invariance cases at: 19026 pt 5's four, plus 0.6 and 0.7.
+constexpr double kSteps6[] = {1.0, 0.7, 0.6, 0.5, 0.25, 0.01};
+
+// Two parallel ground walks from a to b under the given limits.
+VerticalReport walkPairLim(const GroundGrid& grid, VNode a, VNode b, const VerticalLimits& lim) {
+    static VerticalGraph g;
+    freshGraph(g);
+    g.addNode(a);
+    g.addNode(b);
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    return checkVerticalRoutes(g, grid, measuredEnvelope(), lim);
+}
+
+// Limits at `step` with rule 3's walk grade lifted, so a steep ground path reports only rule 4.
+VerticalLimits groundOnly(double step) {
+    VerticalLimits lim;
+    lim.sampleStep = step;
+    lim.walkGrade = 1e3;
+    return lim;
+}
+
+} // namespace
+
+TEST_CASE("vertical routes rule 4: Follow does not depend on the step on ground linear between samples (ruling 19439 pt 3)") {
+    static float z[64 * 64];
+    constexpr double lengths[] = {10.0, 10.01, 10.5, 10.9, 11.0};
+    // The 10 m rule on planes along x: a 20 m grid from x 100, and a 1 m grid from x 3.3. 15 %, 14.25 % and
+    // 14.05 % fault (no bench either: the grade is over 14 %), with the exact 10 m rise; 13.95 % is a Follow.
+    struct Plane {
+        double cell, x0, y0;
+    };
+    for (const Plane pl : {Plane{20.0, 100.0, 100.0}, Plane{1.0, 3.3, 10.3}}) {
+        for (const double slope : {0.15, 0.1425, 0.1405, 0.1395}) {
+            const GroundGrid gr = fillGrid(z, pl.cell, [&](int i, int) { return slope * pl.cell * i; });
+            for (const double len : lengths) {
+                for (const double step : kSteps6) {
+                    CAPTURE(pl.cell);
+                    CAPTURE(slope);
+                    CAPTURE(len);
+                    CAPTURE(step);
+                    const VerticalReport r = walkPairLim(gr, {pl.x0, pl.y0, slope * pl.x0},
+                                                         {pl.x0 + len, pl.y0, slope * (pl.x0 + len)}, groundOnly(step));
+                    if (slope > 0.14) {
+                        REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+                        CHECK(r.faults[0].value == doctest::Approx(slope * 10.0).epsilon(1e-4));
+                        CHECK(r.ground[0] == VGroundOption::None);
+                    } else {
+                        CHECK(r.pass());
+                        CHECK(r.ground[0] == VGroundOption::Follow);
+                    }
+                }
+            }
+        }
+    }
+    // The 1 m rule alone (the 10 m limit lifted), on a plane along x on a 20 m grid and on a 1 m grid at 45
+    // degrees from the node (3, 3). The 1 m limit is a 45 % slope, so "15 %" reads as 15/14 of the limit: slopes
+    // of 15/14, 14.25/14 and 1.005 times 0.45 are no Follow (a bench: the plane is cut nowhere); 0.995 times is.
+    struct Tilt {
+        double cell, theta, x0, y0;
+    };
+    for (const Tilt t : {Tilt{20.0, 0.0, 100.0, 100.0}, Tilt{1.0, 0.78539816339744831, 3.0, 3.0}}) {
+        const double ct = std::cos(t.theta), st = std::sin(t.theta);
+        for (const double k : {15.0 / 14.0, 14.25 / 14.0, 1.005, 0.995}) {
+            const double slope = 0.45 * k;
+            const GroundGrid gr =
+                fillGrid(z, t.cell, [&](int i, int j) { return slope * (ct * i * t.cell + st * j * t.cell); });
+            for (const double len : lengths) {
+                for (const double step : kSteps6) {
+                    CAPTURE(t.cell);
+                    CAPTURE(k);
+                    CAPTURE(len);
+                    CAPTURE(step);
+                    VerticalLimits lim = groundOnly(step);
+                    lim.groundGrade = 1e3;
+                    const double bx = t.x0 + len * ct, by = t.y0 + len * st;
+                    const VerticalReport r = walkPairLim(gr, {t.x0, t.y0, slope * (ct * t.x0 + st * t.y0)},
+                                                         {bx, by, slope * (ct * bx + st * by)}, lim);
+                    CHECK(r.pass());
+                    CHECK(r.ground[0] == (k > 1.0 ? VGroundOption::Bench : VGroundOption::Follow));
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("vertical routes rule 4: each window reads the ground at both its ends (ruling 19439 pt 3)") {
+    // A steep ramp then a gentle one, kinks on grid lines (so they are samples), and the worst window starting at
+    // the first kink and ending between samples: only the end ahead of that sample finds it. Mirrored, the worst
+    // window ends at a kink and starts between samples: only the end behind finds it. Each is just over its limit
+    // (1.402 m in 10 m, 0.452 m in 1 m); a window a sample off reads under it at the coarse steps.
+    static float z[64 * 64];
+    static float z1[160 * 4];
+    for (const double step : kSteps6) {
+        CAPTURE(step);
+        // The 10 m rule on a 0.75 m grid: flat to x 7.5, 40 % to x 10.5, then 0.202 / 7 per m. The worst window
+        // is x 7.5-17.5 (ahead), or mirrored about x 30.75, x 13.25-23.25 (behind).
+        const double s2 = 0.202 / 7.0;
+        const auto f10 = [s2](double x) { return x <= 7.5 ? 0.0 : x <= 10.5 ? 0.4 * (x - 7.5) : 1.2 + s2 * (x - 10.5); };
+        for (const bool mirror : {false, true}) {
+            CAPTURE(mirror);
+            const GroundGrid gr =
+                fillGrid(z, 0.75, [&](int i, int) { return mirror ? f10(30.75 - 0.75 * i) : f10(0.75 * i); });
+            const double xa = mirror ? 0.45 : 0.3, xb = xa + 30.0;
+            const double za = mirror ? f10(30.75 - xa) : f10(xa), zb = mirror ? f10(30.75 - xb) : f10(xb);
+            const VerticalReport r = walkPairLim(gr, {xa, 7.6, za}, {xb, 7.6, zb}, groundOnly(step));
+            CHECK(r.pass());
+            CHECK(r.ground[0] == VGroundOption::Bench); // the 30 m chord is within 1.5 m of the ground
+            VerticalLimits noBench = groundOnly(step);
+            noBench.benchCutFill = 0.1;
+            const VerticalReport n = walkPairLim(gr, {xa, 7.6, za}, {xb, 7.6, zb}, noBench);
+            REQUIRE(n.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(n.faults[0].value == doctest::Approx(1.402).epsilon(1e-5));
+        }
+        // The 1 m rule alone on a 0.075 m grid 160 x 4: flat to x 3.0, 100 % to x 3.3, then 0.152 / 0.7 per m.
+        // The worst 1 m is x 3.0-4.0 (ahead), or mirrored about x 10.65, x 6.65-7.65 (behind).
+        const double g2 = 0.152 / 0.7;
+        const auto f1 = [g2](double x) { return x <= 3.0 ? 0.0 : x <= 3.3 ? (x - 3.0) : 0.3 + g2 * (x - 3.3); };
+        for (const bool mirror : {false, true}) {
+            CAPTURE(mirror);
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 160; ++i)
+                    z1[j * 160 + i] = static_cast<float>(mirror ? f1(10.65 - 0.075 * i) : f1(0.075 * i));
+            GroundGrid gr;
+            gr.cell = 0.075;
+            gr.w = 160;
+            gr.h = 4;
+            gr.z = z1;
+            const double xa = mirror ? 0.34 : 0.31, xb = xa + 10.0;
+            const double za = mirror ? f1(10.65 - xa) : f1(xa), zb = mirror ? f1(10.65 - xb) : f1(xb);
+            VerticalLimits lim = groundOnly(step);
+            lim.groundGrade = 1e3;
+            lim.benchCutFill = 0.01;
+            const VerticalReport r = walkPairLim(gr, {xa, 0.1, za}, {xb, 0.1, zb}, lim);
+            REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(r.faults[0].value == doctest::Approx(0.452).epsilon(1e-5));
+            CHECK(r.ground[0] == VGroundOption::None);
+        }
+    }
+}
+
+TEST_CASE("vertical routes rule 4: a level path over a 2.4 m valley is a Follow at every step (ruling 19439 pt 7)") {
+    // Ruling 17901's probe C as given: a 64 x 64 grid at 1 m, z = -0.12 min(x, 40 - x) for x 0-40 and 0 beyond,
+    // under a level path from (0, 10) to (40, 10).
+    static float z[64 * 64];
+    const GroundGrid gr = fillGrid(z, 1.0, [](int i, int) { return i <= 40 ? -0.12 * (i < 40 - i ? i : 40 - i) : 0.0; });
+    for (const double step : kSteps6) {
+        CAPTURE(step);
+        const VerticalReport r = walkPair(gr, {0.0, 10.0, 0.0}, {40.0, 10.0, 0.0}, step);
+        CHECK(r.pass());
+        CHECK(r.ground[0] == VGroundOption::Follow);
+    }
+}
