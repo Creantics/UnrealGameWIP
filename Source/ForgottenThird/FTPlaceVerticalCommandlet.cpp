@@ -27,6 +27,7 @@
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "NavMesh/RecastNavMesh.h"
 #include "NavigationSystem.h"
+#include "UObject/ObjectKey.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
@@ -562,6 +563,9 @@ int32 UFTPlaceVerticalCommandlet::Main(const FString& Params)
 	}
 	int32 ActorsBefore = 0;
 	TArray<AActor*> Old;
+	// Every actor as loaded, by key (the old pieces are destroyed before the end), so the run can name what it adds
+	// beyond its pieces.
+	TSet<FObjectKey> Loaded0;
 	for (AActor* Actor : World->PersistentLevel->Actors)
 	{
 		if (!Actor)
@@ -569,6 +573,7 @@ int32 UFTPlaceVerticalCommandlet::Main(const FString& Params)
 			continue;
 		}
 		++ActorsBefore;
+		Loaded0.Add(FObjectKey(Actor));
 		if (Actor->Tags.Contains(VerticalTag()))
 		{
 			Old.Add(Actor);
@@ -754,7 +759,8 @@ int32 UFTPlaceVerticalCommandlet::Main(const FString& Params)
 
 	const bool bChanged = Old.Num() > 0 || Placed > 0;
 	int32 TilesAfter = TilesBefore;
-	if ((bChanged && !bNoNav) || bRebuildNav)
+	const bool bNavRebuilt = (bChanged && !bNoNav) || bRebuildNav;
+	if (bNavRebuilt)
 	{
 		if (!Nav)
 		{
@@ -799,14 +805,53 @@ int32 UFTPlaceVerticalCommandlet::Main(const FString& Params)
 			return 1;
 		}
 	}
-	int32 ActorsAfter = 0;
+	// Every actor the run adds beyond its pieces (not loaded, not tagged as a piece), by name and class, and whether it is
+	// transient (left out of the save), with the count worked through.
+	int32 ActorsAfter = 0, Kept = 0, NewPieces = 0, Extra = 0, ExtraTransient = 0;
+	FString Extras;
 	for (const AActor* Actor : World->PersistentLevel->Actors)
 	{
-		ActorsAfter += Actor ? 1 : 0;
+		if (!Actor)
+		{
+			continue;
+		}
+		++ActorsAfter;
+		if (Loaded0.Contains(FObjectKey(Actor)))
+		{
+			++Kept;
+			continue;
+		}
+		if (Actor->Tags.Contains(VerticalTag()))
+		{
+			++NewPieces;
+			continue;
+		}
+		++Extra;
+		const bool bTransient = Actor->HasAnyFlags(RF_Transient);
+		ExtraTransient += bTransient ? 1 : 0;
+		Extras += FString::Printf(TEXT("%s%s (%s%s)"), Extras.IsEmpty() ? TEXT("") : TEXT(", "), *Actor->GetName(), *Actor->GetClass()->GetName(),
+			bTransient ? TEXT(", transient") : TEXT(""));
+	}
+	// Every counted term is measured in this pass (kept + new pieces + extra = after holds by construction); the
+	// placed count is the placing loop's own, so a mismatch with the new tagged actors is flagged rather than summed.
+	UE_LOG(LogForgottenThird, Display, TEXT("FTPlaceVertical: %d actors beyond the pieces (%d transient): %s. Count: %d loaded - %d removed - %d gone "
+		"besides = %d kept; %d kept + %d new pieces + %d extra = %d."), Extra, ExtraTransient, Extras.IsEmpty() ? TEXT("none") : *Extras,
+		ActorsBefore, Old.Num(), ActorsBefore - Old.Num() - Kept, Kept, Kept, NewPieces, Extra, ActorsAfter);
+	if (NewPieces != Placed)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTPlaceVertical: %d new tagged actors in the level, but the placing loop counted %d placed."),
+			NewPieces, Placed);
 	}
 	if (bDryRun)
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("FTPlaceVertical -DryRun: %d actors (was %d), not saved."), ActorsAfter, ActorsBefore);
+		return 0;
+	}
+	// Nothing removed, placed or rebuilt and no tour written: the map would only be saved as it was loaded.
+	if (!bChanged && !Director && !bNavRebuilt)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTPlaceVertical: nothing changed (removed 0, placed 0, no tour, no navmesh rebuild): %s is not saved."),
+			*File);
 		return 0;
 	}
 	FAssetCompilingManager::Get().FinishAllCompilation();
