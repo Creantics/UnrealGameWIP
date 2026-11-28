@@ -289,6 +289,28 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         CHECK(r.pass());
         CHECK(g.planLength(0) == doctest::Approx(2 * std::hypot(5.0, 20.0) + 30.0));
     }
+    // Under the 10 m window the path's own grade stands in, as in the table check: a level 8 m path over a 3 m
+    // ridge is not caught by rule 4 (an open point for the orchestrator), but its ends must be on the ground.
+    {
+        static float z[64 * 64];
+        for (int j = 0; j < 64; ++j)
+            for (int i = 0; i < 64; ++i) z[j * 64 + i] = (i >= 3 && i <= 5) ? 3.0f : 0.0f;
+        GroundGrid ridge;
+        ridge.w = ridge.h = 64;
+        ridge.z = z;
+        g = VerticalGraph{};
+        g.addNode({0, 10, 0.0});
+        g.addNode({8, 10, 0.0});
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        CHECK(checkVerticalRoutes(g, ridge, measuredEnvelope()).pass());
+        g = VerticalGraph{};
+        g.addNode({0, 10, 0.0});
+        g.addNode({4, 10, 0.0}); // ends on the ridge's top
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        CHECK(checkVerticalRoutes(g, ridge, measuredEnvelope()).count(VFaultKind::GroundGap) == 2);
+    }
     // No grid given.
     {
         g = VerticalGraph{};
@@ -362,72 +384,120 @@ TEST_CASE("vertical routes: capacity and bad links") {
     CHECK_FALSE(r.pass());
 }
 
+namespace {
+// Every landing meets the flight below and the flight above it, at their height; every flight in 0.15-0.17 risers
+// of at most 16; the top at the rise.
+void checkJoined(const StairPlan& p, double rise) {
+    REQUIRE(p.ok());
+    REQUIRE(p.landingCount == p.flightCount - 1);
+    CHECK(p.riser >= 0.15 - 1e-9);
+    CHECK(p.riser <= 0.17 + 1e-9);
+    int sum = 0;
+    for (int i = 0; i < p.flightCount; ++i) {
+        CHECK(p.flights[i].risers <= 16);
+        CHECK(p.flights[i].risers >= 1);
+        sum += p.flights[i].risers;
+    }
+    CHECK(sum == p.risers);
+    CHECK(p.flights[p.flightCount - 1].toZ == doctest::Approx(rise));
+    for (int i = 0; i < p.landingCount; ++i) {
+        const StairLanding& l = p.landings[i];
+        CHECK(l.depth >= 1.5 - 1e-9);
+        const double lo = l.fromRun - 1e-9, hi = l.fromRun + l.depth + 1e-9;
+        CHECK(p.flights[i].toRun >= lo);
+        CHECK(p.flights[i].toRun <= hi);
+        CHECK(p.flights[i + 1].fromRun >= lo);
+        CHECK(p.flights[i + 1].fromRun <= hi);
+        CHECK(p.flights[i].toZ == doctest::Approx(l.z));
+        CHECK(p.flights[i + 1].fromZ == doctest::Approx(l.z));
+    }
+}
+} // namespace
+
 TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     StairSpec s;
-    // 3.0 m: 18 risers of 0.1667, two flights of 9, one landing; straight needs 18*0.3 + 1.5 = 6.9 m.
+    // 3.0 m: ceil(3.0 / 0.165) = 19 risers of 0.158, flights of 10 and 9, one landing; straight needs
+    // 19 * 0.3 + 1.5 = 7.2 m, as the table check counts it.
     s.rise = 3.0;
-    s.run = 7.0;
+    s.run = 7.2;
     StairPlan p = layoutStair(s);
-    REQUIRE(p.ok());
-    CHECK(p.risers == 18);
-    CHECK(p.riser == doctest::Approx(3.0 / 18));
-    CHECK(p.riser >= 0.15);
-    CHECK(p.riser <= 0.17);
+    checkJoined(p, 3.0);
+    CHECK(p.risers == 19);
+    CHECK(p.riser == doctest::Approx(3.0 / 19));
     CHECK_FALSE(p.switchback);
     REQUIRE(p.flightCount == 2);
-    CHECK(p.flights[0].risers == 9);
+    CHECK(p.flights[0].risers == 10);
     CHECK(p.flights[1].risers == 9);
-    REQUIRE(p.landingCount == 1);
-    CHECK(p.landings[0].depth >= 1.5);
-    CHECK(p.landings[0].z == doctest::Approx(1.5));
-    CHECK(p.planRun == doctest::Approx(6.9));
-    CHECK(p.flights[1].toZ == doctest::Approx(3.0));
+    CHECK(p.landings[0].z == doctest::Approx(10 * 3.0 / 19));
+    CHECK(p.planRun == doctest::Approx(7.2));
+    CHECK(p.planWidth == doctest::Approx(1.2));
 
-    // The same rise on a 4.5 m run: a switchback of two flights (9 treads and the far turn landing, 4.2 m).
-    s.run = 4.5;
+    // 7.0 m of run is short of 7.2: a switchback of two flights (10 treads and the far turn landing, 4.5 m).
+    s.run = 7.0;
     p = layoutStair(s);
-    REQUIRE(p.ok());
+    checkJoined(p, 3.0);
     CHECK(p.switchback);
     CHECK(p.flightCount == 2);
     CHECK(p.planWidth == doctest::Approx(2.4));
-    CHECK(p.planRun == doctest::Approx(4.2));
+    CHECK(p.planRun == doctest::Approx(4.5));
     CHECK(p.flights[0].lane == 0);
     CHECK(p.flights[1].lane == 1);
     CHECK(p.flights[1].reversed);
     CHECK(p.landings[0].spansLanes);
-    CHECK(p.flights[0].toRun == doctest::Approx(p.flights[1].fromRun));
 
-    // Every flight 16 risers or fewer; 6 m has 36 risers in 3 flights.
+    // On a 4.0 m run only flights of 3 risers fit, and flights two apart would stack under 2.1 m: no fit.
+    s.run = 4.0;
+    CHECK(layoutStair(s).fault == StairFault::DoesNotFit);
+    s.headroom = 0.4; // a test value only, to show the split
+    p = layoutStair(s);
+    checkJoined(p, 3.0);
+    CHECK(p.switchback);
+    CHECK(p.flightCount == 7);
+    CHECK(p.planRun <= 4.0 + 1e-9);
+    s.headroom = StairSpec{}.headroom;
+
+    // 6.0 m: 37 risers, three straight flights of 13, 12 and 12 when the run allows.
     s.rise = 6.0;
     s.run = 30.0;
     p = layoutStair(s);
-    REQUIRE(p.ok());
-    CHECK(p.risers == 36);
+    checkJoined(p, 6.0);
+    CHECK(p.risers == 37);
     CHECK(p.flightCount == 3);
-    int sum = 0;
-    for (int i = 0; i < p.flightCount; ++i) {
-        CHECK(p.flights[i].risers <= 16);
-        sum += p.flights[i].risers;
-    }
-    CHECK(sum == 36);
-    for (int i = 0; i < p.landingCount; ++i) CHECK(p.landings[i].depth >= 1.5);
+    CHECK_FALSE(p.switchback);
+    CHECK(p.flights[0].risers == 13);
+    CHECK(p.flights[2].risers == 12);
 
-    // 6 m on a 5 m run: the switchback splits into shorter flights until a flight and two landings fit.
-    s.run = 5.0;
+    // The same on 8.0 m: a three-flight switchback; the near landing reaches the shorter third flight (1.8 m deep).
+    s.run = 8.0;
     p = layoutStair(s);
-    REQUIRE(p.ok());
+    checkJoined(p, 6.0);
     CHECK(p.switchback);
-    CHECK(p.planRun <= 5.0 + 1e-9);
-    for (int i = 0; i < p.flightCount; ++i) CHECK(p.flights[i].risers <= 16);
-    for (int i = 0; i < p.landingCount; ++i) CHECK(p.landings[i].depth >= 1.5);
-    CHECK(p.flights[p.flightCount - 1].toZ == doctest::Approx(6.0));
+    CHECK(p.flightCount == 3);
+    CHECK(p.planRun == doctest::Approx(1.5 + 13 * 0.3 + 1.5));
+    CHECK(p.landings[1].fromRun == doctest::Approx(0.0));
+    CHECK(p.landings[1].depth == doctest::Approx(1.8));
+
+    // 6.27 m on 8.0 m: 38 risers as 13, 13, 12.
+    s.rise = 6.27;
+    p = layoutStair(s);
+    checkJoined(p, 6.27);
+    CHECK(p.risers == 38);
+    CHECK(p.flightCount == 3);
+    CHECK(p.landings[1].depth == doctest::Approx(1.8));
+
+    // 12 m on 8 m: five flights stacked in two lanes, each landing joined.
+    s.rise = 12.0;
+    p = layoutStair(s);
+    checkJoined(p, 12.0);
+    CHECK(p.switchback);
+    CHECK(p.flightCount >= 5);
 
     // Faults.
     s.rise = 0.2; // no riser count in 0.15-0.17
     s.run = 3.0;
     CHECK(layoutStair(s).fault == StairFault::NoRiserFits);
     s.rise = 3.0;
-    s.run = 3.0; // even one riser per flight cannot fit a flight and two landings in 3 m
+    s.run = 3.0;
     CHECK(layoutStair(s).fault == StairFault::DoesNotFit);
     s.rise = 0.0;
     CHECK(layoutStair(s).fault == StairFault::NoRise);
@@ -438,7 +508,7 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     s.rise = 0.16;
     s.run = 1.0;
     p = layoutStair(s);
-    CHECK(p.ok());
+    checkJoined(p, 0.16);
     CHECK(p.risers == 1);
     CHECK(p.landingCount == 0);
 }
@@ -452,7 +522,7 @@ TEST_CASE("vertical routes: the check and the layout allocate nothing") {
     const LeadEnvelope env = measuredEnvelope();
     StairSpec s;
     s.rise = 6.0;
-    s.run = 5.0;
+    s.run = 8.0;
     const std::uint64_t before = ftcore_test::allocStats().count;
     const VerticalReport r = checkVerticalRoutes(g, ground.grid, env);
     const StairPlan p = layoutStair(s);

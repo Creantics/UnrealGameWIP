@@ -91,14 +91,18 @@ struct VerticalLimits {
 };
 
 // ---- StairLayout ----------------------------------------------------------------------------------------------
-// From a rise, a plan run and a width to risers, flights and landings. A flight's plan run is one tread per riser
-// (the top tread flush with the landing), as the interim table check counts it. Straight when the flights and the
-// landings between them fit the run; otherwise a switchback in two lanes side by side (twice the width), with a
-// turn landing at the far end and, from three flights on, one at the near end too; flights are split shorter
-// until they fit.
+// From a rise, a plan run and a width to risers, flights and landings. The riser count is ceil(rise / 0.165), as the
+// interim table check counts it, held inside 0.15-0.17. A flight's plan run is one tread per riser (the top tread
+// flush with the landing). Straight when the flights and the landings between them fit the run; otherwise a
+// switchback in two lanes side by side (twice the width), with a turn landing at the far end and, from three
+// flights on, one at the near end too; flights are split shorter until they fit. Flights two apart share a lane
+// and stack in plan, so a switchback needs the headroom between them (the rise of two flights less a riser);
+// below it the stair does not fit. A near landing reaches both flights it joins (deeper than 1.5 m when the
+// flights differ in length).
 struct StairSpec {
     double rise = 0.0, run = 0.0, width = 1.2;
     double riserLo = 0.15, riserHi = 0.17, riserAim = 0.165, tread = 0.30, landing = 1.5;
+    double headroom = 2.1; // clear height between stacked switchback flights
     int maxPerFlight = 16;
 };
 
@@ -140,7 +144,7 @@ inline StairPlan layoutStair(const StairSpec& s) {
     const int nLo = static_cast<int>(std::ceil(s.rise / s.riserHi - 1e-9));
     const int nHi = static_cast<int>(std::floor(s.rise / s.riserLo + 1e-9));
     if (nLo < 1 || nLo > nHi) { p.fault = StairFault::NoRiserFits; return p; }
-    int n = static_cast<int>(std::lround(s.rise / s.riserAim));
+    int n = static_cast<int>(std::ceil(s.rise / s.riserAim - 1e-9));
     n = n < nLo ? nLo : (n > nHi ? nHi : n);
     const int per = s.maxPerFlight > 0 ? s.maxPerFlight : 1;
     if (n > StairPlan::kMaxFlights * per) { p.fault = StairFault::TooManyRisers; return p; }
@@ -156,6 +160,8 @@ inline StairPlan layoutStair(const StairSpec& s) {
             const double len = longest * s.tread + s.landing + (g > 2 ? s.landing : 0.0);
             if (len <= s.run + 1e-9) { f = g; fits = true; break; }
         }
+        // Stacked flights (from three on): the two shortest neighbours set the least clearance.
+        if (fits && f > 2 && (2 * (n / f) - 1) * (s.rise / n) < s.headroom - 1e-9) fits = false;
         if (!fits) { p.fault = StairFault::DoesNotFit; p.risers = 0; return p; }
         p.switchback = true;
     }
@@ -196,8 +202,12 @@ inline StairPlan layoutStair(const StairSpec& s) {
             fl.fromZ = z;
             z += fl.risers * p.riser;
             fl.toZ = z;
-            if (i + 1 < f)
-                p.landings[i] = fl.reversed ? StairLanding{0.0, nearL, z, true} : StairLanding{farEdge, s.landing, z, true};
+            if (i + 1 < f) {
+                const int nextRisers = base + (i + 1 < extra ? 1 : 0);
+                const double shorter = (fl.risers < nextRisers ? fl.risers : nextRisers) * s.tread;
+                p.landings[i] = fl.reversed ? StairLanding{0.0, farEdge - shorter, z, true}
+                                            : StairLanding{farEdge, s.landing, z, true};
+            }
         }
         p.planRun = farEdge + s.landing;
         p.planWidth = 2.0 * s.width;
@@ -360,7 +370,7 @@ inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const Ground
     const double lastZ = grid.at(e.x, e.y);
     take(total, lastZ);
     const double grade = total > 0.0 ? std::fabs(B.z - A.z) / total : 0.0;
-    if (taken <= span) g10 = grade; // shorter than the window: the path's own grade stands in
+    if (taken <= span) g10 = grade; // shorter than the window: the path's own grade stands in (as the table check)
     const double gap = std::fmax(std::fabs(A.z - firstZ), std::fabs(B.z - lastZ));
     if (gap > lim.groundGap + 1e-9) r.add(VFaultKind::GroundGap, li, gap);
     else if (!(g10 <= lim.groundGrade + 1e-9 || (grade <= lim.groundGrade + 1e-9 && cutFill <= lim.benchCutFill + 1e-9)))
