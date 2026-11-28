@@ -1425,6 +1425,77 @@ double NavAreaM2(const ARecastNavMesh& NavMesh, int32& OutPolys)
 	return Area;
 }
 
+// -Load -NavTiles=<csv>: one row per tile, x,y,layer,polys,fan_m2,shoelace_m2,minx,miny,minz,maxx,maxy,maxz. fan_m2 is
+// worked out as NavAreaM2 works it (polys of 3 corners or more, fanned from the first); shoelace_m2 is ftcore::navPolyArea
+// on the same corners in the plan frame (-Coverage's). The bounds are the tile's corners in that plan frame, m. Totals
+// come back in FanTotal and ShoelaceTotal. Allocates: build time only.
+bool WriteNavTiles(const ARecastNavMesh& NavMesh, double Side, const FString& File, double& FanTotal, double& ShoelaceTotal, int32& OutPolys)
+{
+	FanTotal = 0.0;
+	ShoelaceTotal = 0.0;
+	OutPolys = 0;
+	TArray<FNavTileRef> TileRefs;
+	NavMesh.GetAllNavMeshTiles(TileRefs);
+	TArray<FNavPoly> Polys;
+	TArray<FVector> Verts;
+	std::vector<ftcore::MassingVec> Plan;
+	FString Csv = TEXT("x,y,layer,polys,fan_m2,shoelace_m2,minx,miny,minz,maxx,maxy,maxz\n");
+	for (const FNavTileRef& Ref : TileRefs)
+	{
+		int32 X = 0, Y = 0, Layer = 0;
+		NavMesh.GetNavMeshTileXY(Ref, X, Y, Layer);
+		Polys.Reset();
+		if (!NavMesh.GetPolysInTile(Ref, Polys))
+		{
+			continue;
+		}
+		int32 TilePolys = 0;
+		double Fan = 0.0, Shoelace = 0.0;
+		double Lo[3] = {1e30, 1e30, 1e30}, Hi[3] = {-1e30, -1e30, -1e30};
+		for (const FNavPoly& Poly : Polys)
+		{
+			Verts.Reset();
+			if (!NavMesh.GetPolyVerts(Poly.Ref, Verts) || Verts.Num() < 3)
+			{
+				continue;
+			}
+			++TilePolys;
+			double Twice = 0.0;
+			for (int32 V = 1; V + 1 < Verts.Num(); ++V)
+			{
+				const FVector A = Verts[V] - Verts[0], B = Verts[V + 1] - Verts[0];
+				Twice += FMath::Abs(A.X * B.Y - A.Y * B.X);
+			}
+			Fan += 0.5 * Twice / 10000.0;
+			Plan.clear();
+			for (const FVector& At : Verts)
+			{
+				const ftcore::MassingVec P{At.X / 100.0 + Side * 0.5, Side * 0.5 - At.Y / 100.0, At.Z / 100.0};
+				Plan.push_back(P);
+				const double C[3] = {P.x, P.y, P.z};
+				for (int32 K = 0; K < 3; ++K)
+				{
+					Lo[K] = FMath::Min(Lo[K], C[K]);
+					Hi[K] = FMath::Max(Hi[K], C[K]);
+				}
+			}
+			double PolyArea = 0.0, Cx = 0.0, Cy = 0.0;
+			ftcore::navPolyArea(Plan.data(), Plan.size(), PolyArea, Cx, Cy);
+			Shoelace += PolyArea;
+		}
+		if (TilePolys == 0)
+		{
+			Lo[0] = Lo[1] = Lo[2] = Hi[0] = Hi[1] = Hi[2] = 0.0;
+		}
+		OutPolys += TilePolys;
+		FanTotal += Fan;
+		ShoelaceTotal += Shoelace;
+		Csv += FString::Printf(TEXT("%d,%d,%d,%d,%.6f,%.6f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n"), X, Y, Layer, TilePolys, Fan, Shoelace,
+			Lo[0], Lo[1], Lo[2], Hi[0], Hi[1], Hi[2]);
+	}
+	return FFileHelper::SaveStringToFile(Csv, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
+
 // The frontage blockers against the built navmesh: how many have walkable navmesh inside them (0 when they cut it, as
 // they should). Each blocker's footprint, turned by its rot, is sampled on an inset 3 by 3 grid (0 and 0.6 of its half
 // sizes each way); a point is projected with a reach of 5 cm across, from 0.3 m under the blocker's foot to 0.25 m under
@@ -2034,7 +2105,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 #if WITH_EDITOR
 	const double RunStart = FPlatformTime::Seconds();
 	FString HeightFile, BoxesFile, WallsFile, GoalsFile, KitFile, DumpFile, EntryText, LookText, WorldText;
-	FString TourFile, CoverageFile, ReadBackFile;
+	FString TourFile, CoverageFile, ReadBackFile, NavTilesFile;
 	FString MapName = TEXT("World_Massing");
 	// -MeshCache=<long package path>: the sloped boxes' meshes cached there (WarmSlopedCache); -BudgetMinutes=N: past N
 	// minutes the cache stops after a saved chunk and the run exits 2 before the map is touched (0: no budget). A long
@@ -2069,6 +2140,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("Dump="), DumpFile);
 	FParse::Value(*Params, TEXT("Tour="), TourFile);
 	FParse::Value(*Params, TEXT("Coverage="), CoverageFile);
+	FParse::Value(*Params, TEXT("NavTiles="), NavTilesFile);
 	FParse::Value(*Params, TEXT("ReadBack="), ReadBackFile);
 	// The separator flag is off so "x,y,z" keeps its commas.
 	FParse::Value(*Params, TEXT("Entry="), EntryText, false);
@@ -2929,6 +3001,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		// rasterize as filled columns (what the Blocker kind now sets), so one saved map gives both navmeshes side by side.
 		const bool bBlockerNav = FParse::Param(*Params, TEXT("BlockerNav"));
 		const bool bBlockerFill = FParse::Param(*Params, TEXT("BlockerFill"));
+		// -RebuildNav: the loaded navmesh rebuilt in memory from the saved geometry, never saved.
+		const bool bLoadRebuild = FParse::Param(*Params, TEXT("RebuildNav"));
 		int32 BlockerComps = 0;
 		const std::vector<ftcore::MassingBox> SavedBoxes =
 			bBlockerNav ? SavedBlockers(*World, Side, bBlockerFill, BlockerComps) : std::vector<ftcore::MassingBox>();
@@ -2948,6 +3022,16 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		const int32 Tiles = NavMesh->GetNavMeshTilesCount();
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: loaded %s, not to be saved; its navmesh (%s) has %d tiles."), *MapPath,
 			bRegistered ? TEXT("the navigation system's own") : TEXT("found among the actors"), Tiles);
+		// The loaded navmesh's effective build settings, before any build.
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: navmesh settings: LayerPartitioning %d, RegionPartitioning %d, "
+			"LayerChunkSplits %d, RegionChunkSplits %d, TileSizeUU %.3f (0 Monotone, 1 Watershed, 2 ChunkyMonotone)."),
+			static_cast<int32>(NavMesh->LayerPartitioning.GetValue()), static_cast<int32>(NavMesh->RegionPartitioning.GetValue()),
+			NavMesh->LayerChunkSplits, NavMesh->RegionChunkSplits, NavMesh->GetTileSizeUU());
+		for (const ENavigationDataResolution Res : {ENavigationDataResolution::Low, ENavigationDataResolution::Default, ENavigationDataResolution::High})
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: navmesh resolution %d: CellSize %.3f, CellHeight %.3f."),
+				static_cast<int32>(Res), NavMesh->GetCellSize(Res), NavMesh->GetCellHeight(Res));
+		}
 		if (bBlockerNav)
 		{
 			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -BlockerNav: %d blockers in %d components, %s; the navmesh is rebuilt "
@@ -2960,12 +3044,20 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				FPlatformTime::Seconds() - BuildStart, NavMesh->GetNavMeshTilesCount());
 			return CheckBlockerNav(*Nav, *NavMesh, Side, SavedBoxes);
 		}
-		if (Tiles == 0)
+		if (Tiles == 0 || bLoadRebuild)
 		{
 			Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
 			Nav->Build();
-			UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the saved map has no navmesh tiles; built %d in memory, not saved."),
-				NavMesh->GetNavMeshTilesCount());
+			if (Tiles == 0)
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the saved map has no navmesh tiles; built %d in memory, not saved."),
+					NavMesh->GetNavMeshTilesCount());
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: rebuilt in memory by -RebuildNav, %d tiles, not saved."),
+					NavMesh->GetNavMeshTilesCount());
+			}
 		}
 
 		// The spawns the tour walks to are the director's, saved with the map; the check walks the plan's, worked out
@@ -3041,6 +3133,26 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		const bool bSavedSea = !bSea && Director && Director->bHasSeaLevel;
 		const double LoadSeaLevel = bSea ? 0.0 : bSavedSea ? static_cast<double>(Director->SeaLevel) / 100.0 : ftcore::kNoSea;
 		const TCHAR* const LoadSeaFrom = bSea ? TEXT("-Sea") : TEXT("the saved director");
+		// Both area totals on the loaded mesh at %.3f: NavAreaM2's fan, and navPolyArea's (under the sea plus the islands).
+		{
+			int32 FanPolys = 0;
+			const double FanArea = NavAreaM2(*NavMesh, FanPolys);
+			const auto PlanOfLoad = [Side](const FVector& At) { return ftcore::MassingVec{At.X / 100.0 + Side * 0.5, Side * 0.5 - At.Y / 100.0, At.Z / 100.0}; };
+			FFTNavIslands LoadIslands;
+			FTGatherNavIslands(*NavMesh, PlanOfLoad, bSea || bSavedSea ? LoadSeaLevel : ftcore::kNoSea, LoadIslands);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: area totals: NavAreaM2 %.3f m2 over %d polys; navPolyArea %.3f m2 "
+				"(under the sea %.3f over %d polys, islands %.3f over %d polys)."), FanArea, FanPolys,
+				LoadIslands.UnderSea.area + LoadIslands.Set.area, LoadIslands.UnderSea.area, static_cast<int32>(LoadIslands.UnderSea.polys),
+				LoadIslands.Set.area, static_cast<int32>(LoadIslands.Polys.size()));
+		}
+		if (!NavTilesFile.IsEmpty())
+		{
+			double TileFan = 0.0, TileShoelace = 0.0;
+			int32 TilePolys = 0;
+			const bool bWrote = WriteNavTiles(*NavMesh, Side, NavTilesFile, TileFan, TileShoelace, TilePolys);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -NavTiles: %s %s; %d polys, fan %.3f m2, shoelace %.3f m2."),
+				bWrote ? TEXT("wrote") : TEXT("couldn't write"), *NavTilesFile, TilePolys, TileFan, TileShoelace);
+		}
 		const int32 LoadCoverageFails = CoverageFile.IsEmpty()
 			? 0
 			: CheckCoverage(*Nav, *NavMesh, Side, Cm(ftcore::massingEnginePoint(Side, Places[0].SpawnX, Places[0].SpawnY, Places[0].SpawnFloor)),
