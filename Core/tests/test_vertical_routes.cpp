@@ -688,8 +688,10 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         g.addLink(0, 1, VLinkKind::Walk, true);
         CHECK(checkVerticalRoutes(g, wall, measuredEnvelope()).count(VFaultKind::GroundNotFollowed) == 2);
         VerticalLimits coarse;
-        coarse.sampleStep = 2.0;
-        CHECK(checkVerticalRoutes(g, wall, measuredEnvelope(), coarse).pass()); // why the step is pinned at 1 m
+        coarse.sampleStep = 2.0; // a step that would let the wall through is not a spec (ruling 18270 pt 3.1)
+        const VerticalReport rc = checkVerticalRoutes(g, wall, measuredEnvelope(), coarse);
+        REQUIRE(rc.faultCount == 1);
+        CHECK(rc.faults[0].kind == VFaultKind::BadSpec);
     }
     // The last 10 m is a window of its own: a 40.5 m path whose ground climbs 2 m in its last metre. Sample-started
     // windows end by 39.6 m and see at most 12.6 %; the last window sees 20 %.
@@ -787,6 +789,14 @@ TEST_CASE("vertical routes: bad positions and bad specs") {
     VerticalLimits lim;
     lim.sampleStep = 0.0;
     CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
+    for (double st : {1.0, 0.01}) { // the step's bounds pass; just outside either is BadSpec
+        lim.sampleStep = st;
+        CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 0);
+    }
+    for (double st : {1.0 + 1e-6, 0.01 - 1e-6, 1e-300}) {
+        lim.sampleStep = st;
+        CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
+    }
     lim = VerticalLimits{};
     lim.groundWindow = 0.0;
     CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
@@ -959,7 +969,7 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     CHECK(p.switchback);
     CHECK(p.flightCount >= 5);
 
-    // L009 (ruling 18270 pt 3.2): 7.70 m on a 6.06 m run. 47 risers as 10, 10, 9, 9, 9 in a five-flight
+    // Ruling 18270 pt 3.2: 7.70 m on a 6.06 m run. 47 risers as 10, 10, 9, 9, 9 in a five-flight
     // switchback, two near landings of 1.8 m, 6.00 m of run, 2.79 m of headroom.
     s = StairSpec{};
     s.rise = 7.70;

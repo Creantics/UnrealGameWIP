@@ -105,7 +105,7 @@ struct LeadEnvelope {
 struct VerticalLimits {
     double stepUp = 0.45, walkGrade = 0.14, bridgeGrade = 0.08;
     double groundGap = 0.45, groundGrade = 0.14, groundWindow = 10.0, benchCutFill = 1.5;
-    double sampleStep = 1.0; // rule 4: resample at most this far apart along the length
+    double sampleStep = 1.0; // rule 4: resample at most this far apart along the length; 0.01-1 m, else BadSpec
 };
 
 // ---- StairLayout ----------------------------------------------------------------------------------------------
@@ -463,7 +463,7 @@ inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGr
         const bool limitsOk = std::isfinite(lim.stepUp) && std::isfinite(lim.walkGrade) && std::isfinite(lim.bridgeGrade) &&
                               std::isfinite(lim.groundGap) && std::isfinite(lim.groundGrade) &&
                               std::isfinite(lim.benchCutFill) && lim.groundWindow > 0.0 && std::isfinite(lim.groundWindow) &&
-                              lim.sampleStep > 0.0 && std::isfinite(lim.sampleStep);
+                              lim.sampleStep >= 0.01 && lim.sampleStep <= 1.0; // the rule's step is at most 1 m; the floor bounds the samples
         if (!limitsOk || layoutStair(probe).fault == StairFault::BadSpec) {
             r.add(VFaultKind::BadSpec, 0, 0.0);
             return r;
