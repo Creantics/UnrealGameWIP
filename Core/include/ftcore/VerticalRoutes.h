@@ -4,26 +4,38 @@
 // layout a kit placer builds from. Header only, fixed storage, no allocation; nothing here runs per frame.
 //
 // Link kinds. Follower kinds (walk, stair, bridge) are the ones the whole party can take; the rest are the lead's
-// moves (vault, climb, catch, drop, the half-weight jump), bounded by a measured envelope.
+// moves (vault, climb, catch, drop), bounded by a measured envelope. The half-weight jump is not a kind here
+// (ruling 18270 pt 4.3).
 //
 // Route rules checked by checkVerticalRoutes():
 //  1. Every loop closes on follower links alone: the follower links join all nodes into one component, and both
 //     ends of every lead-only link lie in it (a lead-only link is a shortcut beside a follower way, never the only
-//     way).
+//     way). Components are judged against node 0's, so the caller puts a hub at node 0 (accepted, ruling 18270).
 //  2. No dead ends: every node has at least two follower links, except a lookout or an onward node, which needs one.
 //  3. Every follower link is a walk, a stair or a bridge. A walk rising more than the step-up (0.45 m) is graded at
-//     no more than 14 %; a bridge is level or up to 8 %; a stair's rise has a riser count in range (StairLayout).
-//  4. A ground path follows the ground: both ends within 0.45 m of the ground, and either the ground under it rises
-//     no more than 14 % over every 10 m, or the path is a bench at an even grade of no more than 14 % within 1.5 m
-//     of the ground all along. The ground is a height grid passed in.
-// Lead-only links are checked against LeadEnvelope instead of rule 3.
+//     no more than 14 %; a bridge is level or up to 8 %; a stair's rise has a riser count in range and the stair
+//     lays out in its plan run (layoutStair at the default width and headroom).
+//  4. A ground path follows the ground: both ends within 0.45 m of the ground, and either
+//     Follow: the path is at least 10 m long and the ground under it rises no more than 14 % over every 10 m of
+//             length, sampled at a fixed step of at most 1 m along the length (so waypoints on a straight line
+//             never change a verdict), or
+//     Bench:  the path's even grade is at most 14 % and it stays within 1.5 m of the ground all along.
+//     A path under 10 m has no 10 m window, so it passes only as a bench. The ground is a height grid passed in;
+//     a sample off the grid is a fault (the grid clamps at its edges, so it would hide one).
+//     The report gives the option that passed per ground path, Follow when both do (ruling 18270 pt 4.1).
+//     No clearance check: the placer drapes a Follow path on the ground and builds a Bench path as the even-grade
+//     chord, so neither can pass under or through ground the check has not sampled.
+// Lead-only links are checked against LeadEnvelope instead of rule 3; a vault or climb needs its top depth.
+// A node or waypoint that is not a finite position is a fault, and its link's geometry is not judged.
+// Open (ruling 18270 pt 4.4): the navmesh step is ruled later (0.25 m is on the table); this checker keeps rule 3's
+// 0.45 m (VerticalLimits::stepUp). StairSpec::headroom 2.1 m is this lane's pick (accepted, ruling 18270).
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 
 namespace ftcore {
 
-enum class VLinkKind : std::uint8_t { Walk, Stair, Bridge, Vault, Climb, Catch, Drop, HalfJump, Count };
+enum class VLinkKind : std::uint8_t { Walk, Stair, Bridge, Vault, Climb, Catch, Drop, Count };
 constexpr bool vIsFollower(VLinkKind k) { return k == VLinkKind::Walk || k == VLinkKind::Stair || k == VLinkKind::Bridge; }
 
 enum class VNodeTag : std::uint8_t { Plain, Lookout, Onward };
@@ -52,7 +64,13 @@ struct GroundGrid {
     double x0 = 0.0, y0 = 0.0, cell = 1.0;
     int w = 0, h = 0;
     const float* z = nullptr; // w*h heights; not owned
-    bool valid() const { return z != nullptr && w > 0 && h > 0 && cell > 0.0; }
+    bool valid() const { return z != nullptr && w > 0 && h > 0 && cell > 0.0 && std::isfinite(x0) && std::isfinite(y0); }
+    // True when (x, y) lies on the grid (edges included).
+    bool covers(double x, double y) const {
+        const double fx = (x - x0) / cell, fy = (y - y0) / cell;
+        return fx >= -1e-9 && fy >= -1e-9 && fx <= static_cast<double>(w - 1) + 1e-9 &&
+               fy <= static_cast<double>(h - 1) + 1e-9;
+    }
     double at(double x, double y) const {
         const double fx = std::fmin(std::fmax((x - x0) / cell, 0.0), static_cast<double>(w - 1));
         const double fy = std::fmin(std::fmax((y - y0) / cell, 0.0), static_cast<double>(h - 1));
@@ -70,17 +88,16 @@ struct VRange {
 };
 
 // The lead's measured envelope (from the clips; pass 0 measures it). Ranges are on the move height: the height a
-// vault clears, a climb or catch reaches, a drop falls or a half-weight jump rises. Drops go down only.
+// vault clears, a climb or catch reaches, or a drop falls. Drops go down only.
 struct LeadEnvelope {
-    VRange vault, climb, catchUp, drop, halfJump;
+    VRange vault, climb, catchUp, drop;
     double standDepth = 0.6; // a top under this depth is thin (vault); at or over it is deep (climb)
     const VRange& range(VLinkKind k) const {
         switch (k) {
         case VLinkKind::Vault: return vault;
         case VLinkKind::Climb: return climb;
         case VLinkKind::Catch: return catchUp;
-        case VLinkKind::Drop: return drop;
-        default: return halfJump;
+        default: return drop;
         }
     }
 };
@@ -88,6 +105,7 @@ struct LeadEnvelope {
 struct VerticalLimits {
     double stepUp = 0.45, walkGrade = 0.14, bridgeGrade = 0.08;
     double groundGap = 0.45, groundGrade = 0.14, groundWindow = 10.0, benchCutFill = 1.5;
+    double sampleStep = 1.0; // rule 4: resample at most this far apart along the length
 };
 
 // ---- StairLayout ----------------------------------------------------------------------------------------------
@@ -106,7 +124,7 @@ struct StairSpec {
     int maxPerFlight = 16;
 };
 
-enum class StairFault : std::uint8_t { None, NoRise, NoRun, NoRiserFits, TooManyRisers, DoesNotFit };
+enum class StairFault : std::uint8_t { None, BadSpec, NoRise, NoRun, NoRiserFits, TooManyRisers, DoesNotFit };
 
 struct StairFlight {
     int risers = 0;
@@ -139,6 +157,16 @@ inline StairPlan layoutStair(const StairSpec& s) {
     StairPlan p;
     p.tread = s.tread;
     p.width = s.width;
+    // A spec that cannot be laid out, checked before any division: a value not finite, a zero or reversed riser
+    // range, an aim outside it, no tread, a negative landing or headroom, or no flight length.
+    const bool finite = std::isfinite(s.rise) && std::isfinite(s.run) && std::isfinite(s.width) &&
+                        std::isfinite(s.riserLo) && std::isfinite(s.riserHi) && std::isfinite(s.riserAim) &&
+                        std::isfinite(s.tread) && std::isfinite(s.landing) && std::isfinite(s.headroom);
+    if (!finite || !(s.riserLo > 0.0) || !(s.riserHi > s.riserLo) || s.riserAim < s.riserLo ||
+        s.riserAim > s.riserHi || !(s.tread > 0.0) || s.landing < 0.0 || s.headroom < 0.0 || s.maxPerFlight < 1) {
+        p.fault = StairFault::BadSpec;
+        return p;
+    }
     if (!(s.rise > 0.0)) { p.fault = StairFault::NoRise; return p; }
     if (!(s.run > 0.0)) { p.fault = StairFault::NoRun; return p; }
     const int nLo = static_cast<int>(std::ceil(s.rise / s.riserHi - 1e-9));
@@ -146,7 +174,7 @@ inline StairPlan layoutStair(const StairSpec& s) {
     if (nLo < 1 || nLo > nHi) { p.fault = StairFault::NoRiserFits; return p; }
     int n = static_cast<int>(std::ceil(s.rise / s.riserAim - 1e-9));
     n = n < nLo ? nLo : (n > nHi ? nHi : n);
-    const int per = s.maxPerFlight > 0 ? s.maxPerFlight : 1;
+    const int per = s.maxPerFlight;
     if (n > StairPlan::kMaxFlights * per) { p.fault = StairFault::TooManyRisers; return p; }
     p.risers = n;
     p.riser = s.rise / n;
@@ -228,8 +256,10 @@ public:
     }
     int addLink(int a, int b, VLinkKind kind, bool groundPath = false) {
         if (linkCount_ >= kMaxLinks || a < 0 || b < 0 || static_cast<std::size_t>(a) >= nodeCount_ ||
-            static_cast<std::size_t>(b) >= nodeCount_ || a == b)
+            static_cast<std::size_t>(b) >= nodeCount_ || a == b) {
+            open_ = false; // no waypoint may attach to the link before a failed one
             return -1;
+        }
         VLink& l = links_[linkCount_];
         l = VLink{};
         l.a = static_cast<std::uint16_t>(a);
@@ -237,11 +267,13 @@ public:
         l.kind = kind;
         l.groundPath = groundPath;
         l.firstPoint = static_cast<std::uint16_t>(pointCount_);
+        open_ = true;
         return static_cast<int>(linkCount_++);
     }
-    // Adds a plan waypoint to the last link added; false when full or no link is open.
+    // Adds a plan waypoint to the last link added; false when full or no link is open (none added yet, or the last
+    // addLink failed: from then until an addLink succeeds).
     bool addPoint(double x, double y) {
-        if (linkCount_ == 0 || pointCount_ >= kMaxPoints) return false;
+        if (!open_ || pointCount_ >= kMaxPoints) return false;
         VLink& l = links_[linkCount_ - 1];
         if (static_cast<std::size_t>(l.firstPoint) + l.pointCount != pointCount_) return false;
         points_[pointCount_++] = VPoint{x, y};
@@ -276,6 +308,7 @@ private:
     VLink links_[kMaxLinks];
     VPoint points_[kMaxPoints];
     std::size_t nodeCount_ = 0, linkCount_ = 0, pointCount_ = 0;
+    bool open_ = false;
 };
 
 // ---- the checker --------------------------------------------------------------------------------------------
@@ -285,15 +318,24 @@ enum class VFaultKind : std::uint8_t {
     DeadEnd,          // rule 2
     WalkTooSteep,     // rule 3: a walk rising over the step-up at more than the walk grade
     BridgeTooSteep,   // rule 3
-    StairNoFit,       // rule 3: no riser count in range for the stair's rise
+    StairNoFit,       // rule 3: no riser count in range for the stair's rise, or too many risers
+    StairDoesNotFit,  // rule 3: the stair does not lay out in its plan run (or has none)
     GroundGap,        // rule 4: an end more than the gap off the ground
     GroundNotFollowed,// rule 4: neither the ground grade nor a bench holds
     NoGround,         // rule 4: a ground path with no valid grid
+    OffGrid,          // rule 4: a ground path vertex off the grid (value: the vertex, 0 = node a)
     LeadUnmeasured,   // envelope: that move's range is not measured
     LeadOutOfRange,   // envelope: the move height is outside the range
     LeadWrongTop,     // envelope: a vault onto a deep top or a climb onto a thin one
     DropUpward,       // envelope: a drop that does not go down
+    LeadTopUnknown,   // envelope: a vault or climb with no top depth
+    BadPosition,      // a node (index: the node, value 0) or a link's waypoint (index: the link, value 1) not finite
+    BadSpec,          // the limits or the stair spec cannot be checked (index 0); nothing else is checked
 };
+
+// The rule 4 option a ground path passed: Follow (the ground's 10 m grade holds; drape it) or Bench (build the
+// even-grade chord). Follow when both hold.
+enum class VGroundOption : std::uint8_t { None, Follow, Bench };
 
 struct VFault {
     VFaultKind kind = VFaultKind::SplitRoutes;
@@ -307,6 +349,7 @@ struct VerticalReport {
     std::size_t faultCount = 0; // all faults, also past kMaxFaults
     int independentLoops = 0;   // follower links - nodes + components
     VFault faults[kMaxFaults];
+    VGroundOption ground[VerticalGraph::kMaxLinks] = {}; // per link; None unless a ground path passed rule 4
     bool pass() const { return faultCount == 0; }
     std::size_t count(VFaultKind k) const {
         std::size_t c = 0;
@@ -328,62 +371,104 @@ inline std::uint16_t findRoot(std::uint16_t* parent, std::uint16_t i) {
     return i;
 }
 
-// Rule 4 on one ground path: samples the ground at about 1 m along each leg (as the interim table check does) and
-// keeps the last samples in a ring for the 10 m grade window.
+// Walks link li's plan polyline by distance along it; distances asked must not go down.
+class PolyCursor {
+public:
+    PolyCursor(const VerticalGraph& graph, std::size_t link)
+        : g_(&graph), li_(link), legs_(graph.link(link).pointCount + 1u), p_(graph.vertex(link, 0)),
+          q_(graph.vertex(link, 1)), seg_(std::hypot(q_.x - p_.x, q_.y - p_.y)) {}
+    VPoint at(double d) {
+        while (d > start_ + seg_ && leg_ + 1 < legs_) {
+            start_ += seg_;
+            ++leg_;
+            p_ = q_;
+            q_ = g_->vertex(li_, leg_ + 1);
+            seg_ = std::hypot(q_.x - p_.x, q_.y - p_.y);
+        }
+        double u = seg_ > 0.0 ? (d - start_) / seg_ : 0.0;
+        u = u < 0.0 ? 0.0 : (u > 1.0 ? 1.0 : u);
+        return VPoint{p_.x + u * (q_.x - p_.x), p_.y + u * (q_.y - p_.y)};
+    }
+
+private:
+    const VerticalGraph* g_;
+    std::size_t li_, legs_, leg_ = 0;
+    VPoint p_, q_;
+    double seg_, start_ = 0.0;
+};
+
+// Rule 4 on one ground path (ruling 18270 pt 3.1). Resamples the ground at n + 1 points evenly along the length,
+// n = ceil(length / step), whatever the waypoints. The Follow grade is the steepest ground rise between a sample and
+// the point 10 m further along, over every such window and the last 10 m; a path under 10 m has none. Every vertex
+// must lie on the grid (value: the first vertex off it); the grid is a rectangle, so then every sample does.
 inline void checkGroundPath(const VerticalGraph& g, std::size_t li, const GroundGrid& grid, const VerticalLimits& lim,
                             VerticalReport& r) {
     const VLink& l = g.link(li);
     const double total = g.planLength(li);
     const VNode& A = g.node(l.a);
     const VNode& B = g.node(l.b);
-    constexpr std::size_t kRing = 64;
-    double ringD[kRing], ringZ[kRing];
-    std::size_t taken = 0;
-    double cutFill = 0.0, g10 = 0.0, acc = 0.0, firstZ = 0.0;
     const double window = lim.groundWindow;
-    const std::size_t span = static_cast<std::size_t>(window + 0.5) < kRing ? static_cast<std::size_t>(window + 0.5) : kRing - 1;
-    const auto take = [&](double d, double gz) {
-        if (taken == 0) firstZ = gz;
+    const std::size_t n = static_cast<std::size_t>(std::ceil(total / lim.sampleStep - 1e-9));
+    const double step = n > 0 ? total / static_cast<double>(n) : 0.0;
+    const bool hasWindow = total >= window - 1e-9;
+    for (std::size_t k = 0; k <= l.pointCount + 1u; ++k) {
+        const VPoint v = g.vertex(li, k);
+        if (!grid.covers(v.x, v.y)) { r.add(VFaultKind::OffGrid, li, static_cast<double>(k)); return; }
+    }
+    PolyCursor here(g, li), ahead(g, li);
+    double cutFill = 0.0, g10 = 0.0, firstZ = 0.0, lastZ = 0.0;
+    for (std::size_t k = 0; k <= n; ++k) {
+        const double d = k == n ? total : step * static_cast<double>(k);
+        const VPoint s = here.at(d);
+        const double gz = grid.at(s.x, s.y);
+        if (k == 0) firstZ = gz;
+        lastZ = gz;
         const double pathZ = total > 0.0 ? A.z + (B.z - A.z) * d / total : A.z;
         cutFill = std::fmax(cutFill, std::fabs(pathZ - gz));
-        ringD[taken % kRing] = d;
-        ringZ[taken % kRing] = gz;
-        if (taken >= span) {
-            const std::size_t j = (taken - span) % kRing;
-            const double dd = std::fmax(d - ringD[j], 1e-6);
-            g10 = std::fmax(g10, std::fabs(gz - ringZ[j]) / dd);
+        if (hasWindow && d + window <= total + 1e-9) {
+            const VPoint s1 = ahead.at(d + window);
+            g10 = std::fmax(g10, std::fabs(grid.at(s1.x, s1.y) - gz) / window);
         }
-        ++taken;
-    };
-    const std::size_t legs = l.pointCount + 1u;
-    for (std::size_t k = 0; k < legs; ++k) {
-        const VPoint p = g.vertex(li, k), q = g.vertex(li, k + 1);
-        const double seg = std::hypot(q.x - p.x, q.y - p.y);
-        const int m = seg >= 1.0 ? static_cast<int>(seg) : 1;
-        for (int i = 0; i < m; ++i) {
-            const double t = static_cast<double>(i) / m;
-            take(acc + t * seg, grid.at(p.x + t * (q.x - p.x), p.y + t * (q.y - p.y)));
-        }
-        acc += seg;
     }
-    const VPoint e = g.vertex(li, legs);
-    const double lastZ = grid.at(e.x, e.y);
-    take(total, lastZ);
+    if (hasWindow) { // the last 10 m, so the far end is in a window whatever the step
+        const VPoint s0 = PolyCursor(g, li).at(total - window);
+        g10 = std::fmax(g10, std::fabs(lastZ - grid.at(s0.x, s0.y)) / window);
+    }
     const double grade = total > 0.0 ? std::fabs(B.z - A.z) / total : 0.0;
-    if (taken <= span) g10 = grade; // shorter than the window: the path's own grade stands in (as the table check)
     const double gap = std::fmax(std::fabs(A.z - firstZ), std::fabs(B.z - lastZ));
+    const bool follow = hasWindow && g10 <= lim.groundGrade + 1e-9;
+    const bool bench = grade <= lim.groundGrade + 1e-9 && cutFill <= lim.benchCutFill + 1e-9;
     if (gap > lim.groundGap + 1e-9) r.add(VFaultKind::GroundGap, li, gap);
-    else if (!(g10 <= lim.groundGrade + 1e-9 || (grade <= lim.groundGrade + 1e-9 && cutFill <= lim.benchCutFill + 1e-9)))
-        r.add(VFaultKind::GroundNotFollowed, li, g10);
+    else if (follow) r.ground[li] = VGroundOption::Follow;
+    else if (bench) r.ground[li] = VGroundOption::Bench;
+    else r.add(VFaultKind::GroundNotFollowed, li, hasWindow ? g10 : grade);
 }
+
+inline bool finite3(double x, double y, double z) { return std::isfinite(x) && std::isfinite(y) && std::isfinite(z); }
 } // namespace vertical_detail
 
-// Checks rules 1-4 and the lead-only envelope. Load-time; fixed storage on the stack (about 2 KB), no allocation.
+// Checks rules 1-4 and the lead-only envelope. Stairs lay out from `stair` with each link's rise and run (its width
+// and headroom: the defaults, as the graph holds none). Load-time, no allocation; fixed storage on the stack, about
+// 13 KB (measured: the report and a stair layout, 5 KB each; the union-find and position flags, 2.5 KB).
 inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGrid& grid, const LeadEnvelope& env,
-                                          const VerticalLimits& lim = VerticalLimits{}) {
+                                          const VerticalLimits& lim = VerticalLimits{},
+                                          const StairSpec& stair = StairSpec{}) {
     VerticalReport r;
     r.nodes = g.nodeCount();
     r.links = g.linkCount();
+    {
+        StairSpec probe = stair; // the stair spec alone, at a rise and run that lay out under any sane spec
+        probe.rise = 1.0;
+        probe.run = 1000.0;
+        const bool limitsOk = std::isfinite(lim.stepUp) && std::isfinite(lim.walkGrade) && std::isfinite(lim.bridgeGrade) &&
+                              std::isfinite(lim.groundGap) && std::isfinite(lim.groundGrade) &&
+                              std::isfinite(lim.benchCutFill) && lim.groundWindow > 0.0 && std::isfinite(lim.groundWindow) &&
+                              lim.sampleStep > 0.0 && std::isfinite(lim.sampleStep);
+        if (!limitsOk || layoutStair(probe).fault == StairFault::BadSpec) {
+            r.add(VFaultKind::BadSpec, 0, 0.0);
+            return r;
+        }
+    }
     std::uint16_t parent[VerticalGraph::kMaxNodes];
     std::uint16_t degree[VerticalGraph::kMaxNodes];
     for (std::size_t i = 0; i < r.nodes; ++i) {
@@ -418,9 +503,23 @@ inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGr
         const int need = g.node(i).tag == VNodeTag::Plain ? 2 : 1;
         if (degree[i] < need) r.add(VFaultKind::DeadEnd, i, degree[i]);
     }
+    // Positions: a node or waypoint not finite is a fault, and the links it touches are not judged further.
+    bool badNode[VerticalGraph::kMaxNodes];
+    for (std::size_t i = 0; i < r.nodes; ++i) {
+        const VNode& v = g.node(i);
+        badNode[i] = !vertical_detail::finite3(v.x, v.y, v.z);
+        if (badNode[i]) r.add(VFaultKind::BadPosition, i, 0.0);
+    }
     // Rules 3 and 4, and the envelope.
     for (std::size_t i = 0; i < r.links; ++i) {
         const VLink& l = g.link(i);
+        bool badPoint = false;
+        for (std::size_t k = 1; k <= l.pointCount; ++k) {
+            const VPoint q = g.vertex(i, k);
+            badPoint = badPoint || !vertical_detail::finite3(q.x, q.y, 0.0);
+        }
+        if (badPoint) r.add(VFaultKind::BadPosition, i, 1.0);
+        if (badPoint || badNode[l.a] || badNode[l.b]) continue;
         const double rise = g.rise(i), run = g.planLength(i);
         const double grade = run > 0.0 ? std::fabs(rise) / run : (rise == 0.0 ? 0.0 : INFINITY);
         switch (l.kind) {
@@ -435,13 +534,15 @@ inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGr
             if (grade > lim.bridgeGrade + 1e-9) r.add(VFaultKind::BridgeTooSteep, i, grade);
             break;
         case VLinkKind::Stair: {
-            StairSpec s;
+            StairSpec s = stair;
             s.rise = std::fabs(rise);
             s.run = run;
             const StairPlan p = layoutStair(s);
             if (p.fault == StairFault::NoRiserFits || p.fault == StairFault::NoRise || p.fault == StairFault::TooManyRisers)
                 r.add(VFaultKind::StairNoFit, i, s.rise);
-            break; // a short run is not a fault here: the kit builds a switchback or flights on the face
+            else if (p.fault == StairFault::DoesNotFit || p.fault == StairFault::NoRun)
+                r.add(VFaultKind::StairDoesNotFit, i, run);
+            break;
         }
         default: {
             const VRange& rg = env.range(l.kind);
@@ -449,8 +550,10 @@ inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGr
             if (l.kind == VLinkKind::Drop && !(rise < 0.0)) r.add(VFaultKind::DropUpward, i, rise);
             if (!(rg.hi > 0.0)) r.add(VFaultKind::LeadUnmeasured, i, h);
             else if (h < rg.lo - 1e-9 || h > rg.hi + 1e-9) r.add(VFaultKind::LeadOutOfRange, i, h);
-            if (l.topDepth >= 0.0 && ((l.kind == VLinkKind::Vault && l.topDepth >= env.standDepth) ||
-                                      (l.kind == VLinkKind::Climb && l.topDepth < env.standDepth)))
+            const bool needsTop = l.kind == VLinkKind::Vault || l.kind == VLinkKind::Climb;
+            if (needsTop && !(l.topDepth >= 0.0)) r.add(VFaultKind::LeadTopUnknown, i, l.topDepth);
+            else if ((l.kind == VLinkKind::Vault && l.topDepth >= env.standDepth) ||
+                     (l.kind == VLinkKind::Climb && l.topDepth < env.standDepth))
                 r.add(VFaultKind::LeadWrongTop, i, l.topDepth);
             break;
         }
