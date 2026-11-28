@@ -264,6 +264,9 @@ private:
 	void BeginStopPush(ftcore::Vec2 Pos, ftcore::Vec2 Target, double Feet, double Game);
 	void JudgeEdgeStop(const AFTExploreCharacter& Player, int32 Stop);
 	void EndStopLeg(int32 Stop, double Game);
+	// One line per still: the camera's pose, lens and shot size, the lead's bounds and each follower's state, read in
+	// the frame the still was taken.
+	void LogStillPose();
 	void NextTourLeg(double Game);
 	void EndWorldTour(double Game);
 	// The given-up leg's located line: where the lead stopped and what the pilot's last navmesh query answered.
@@ -450,6 +453,13 @@ private:
 	FDateTime TourStillOldStamp;
 	double TourStillUntil = 0.0;
 	double TourStillCheckAt = 0.0;
+	// The still's own frame: the engine calls LogStillPose from the draw that took the shot, for the stop waiting on it
+	// (-1 for none). The masks are each follower's state as PlaceFollowers last set it: bit I for follower I hidden in
+	// the lens, or with the party (P or LB); fixed words, so nothing is allocated per frame.
+	FDelegateHandle StillShotHandle;
+	int32 StillPoseStop = -1;
+	uint32 FollowerLensMask = 0;
+	uint32 FollowerPartyMask = 0;
 	int32 WorldLineDistrict = -2;
 	FString WorldLine;
 

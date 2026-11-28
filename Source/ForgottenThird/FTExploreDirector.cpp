@@ -4,7 +4,9 @@
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -28,6 +30,7 @@
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "TimerManager.h"
+#include "UnrealClient.h"
 
 #include "ForgottenThird.h"
 #include "FTArenaHost.h"
@@ -108,6 +111,9 @@ constexpr double kTourWetBand = 5.0;
 // A still is looked for on disk this often, for this long (real seconds).
 constexpr double kStillCheckSeconds = 0.25;
 constexpr double kStillWaitSeconds = 5.0;
+// A still's size (px), as HighResShot is asked for it.
+constexpr int32 kStillWidth = 1600;
+constexpr int32 kStillHeight = 900;
 enum class ETourStopPhase : uint8 { Begin, Settle, Walk, Push, Still };
 // An edge's letter to its tally (W, S, N, E), -1 for none.
 int32 EdgeIndex(uint8 Letter)
@@ -347,6 +353,11 @@ void AFTExploreDirector::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		ArenaHost->Destroy();
 		ArenaHost = nullptr;
+	}
+	if (StillShotHandle.IsValid())
+	{
+		FScreenshotRequest::OnScreenshotRequestProcessed().Remove(StillShotHandle);
+		StillShotHandle.Reset();
 	}
 	Super::EndPlay(Reason);
 }
@@ -1054,6 +1065,8 @@ void AFTExploreDirector::PlaceFollowers(AFTExploreCharacter& Player, float Delta
 	LeadStop = LeadWant == 0.f && LeadStop >= 0.f ? LeadStop * 0.01f : -1.f;
 	const float FeetZ = static_cast<float>(Player.GetActorLocation().Z - Player.GetSimpleCollisionHalfHeight());
 	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	FollowerLensMask = 0;
+	FollowerPartyMask = 0;
 	for (int32 I = 0; I < Followers.Num(); ++I)
 	{
 		if (AFTPartyFollower* Follower = Followers[I]; Follower && Slots.IsValidIndex(I))
@@ -1093,6 +1106,9 @@ void AFTExploreDirector::PlaceFollowers(AFTExploreCharacter& Player, float Delta
 					< kFollowerCameraShare * FVector::Dist2D(Camera->GetCameraLocation(), Player.GetActorLocation());
 			// Hidden too while the party is (P or LB), walking the trail all the same.
 			Follower->SetActorHiddenInGame(bInLens || Player.IsPartyHidden());
+			const uint32 Bit = I < 32 ? 1u << I : 0u;
+			FollowerLensMask |= bInLens ? Bit : 0u;
+			FollowerPartyMask |= Player.IsPartyHidden() ? Bit : 0u;
 			if (bLogGap && I == 0 && DeltaSeconds > 0.f)
 			{
 				NearestGap = FMath::Min(NearestGap, static_cast<float>(FVector::Dist2D(Player.GetActorLocation(), Follower->GetActorLocation())));
@@ -2443,6 +2459,12 @@ void AFTExploreDirector::TickTourStop(AFTExploreCharacter& Player, ftcore::Vec2 
 		const FDateTime Stamp = IFileManager::Get().GetTimeStamp(*TourStillFile);
 		if (Stamp != FDateTime::MinValue() && Stamp > TourStillOldStamp)
 		{
+			if (StillPoseStop == Stop)
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("World %s: still for stop %s pose: not logged (the engine never said the shot was taken)."), *WorldId,
+					*TourStopIds[Stop]);
+				StillPoseStop = -1;
+			}
 			UE_LOG(LogForgottenThird, Display, TEXT("World %s: still for stop %s saved: %s."), *WorldId, *TourStopIds[Stop], *TourStillFile);
 			NextTourLeg(Game);
 			return;
@@ -2453,6 +2475,7 @@ void AFTExploreDirector::TickTourStop(AFTExploreCharacter& Player, ftcore::Vec2 
 		}
 		UE_LOG(LogForgottenThird, Warning, TEXT("World %s: still for stop %s not on disk after %.0f s: %s."), *WorldId, *TourStopIds[Stop], kStillWaitSeconds,
 			*TourStillFile);
+		StillPoseStop = -1;
 		NextTourLeg(Game);
 		return;
 	}
@@ -2652,12 +2675,69 @@ void AFTExploreDirector::EndStopLeg(int32 Stop, double Game)
 	}
 	TourStillFile = FPaths::Combine(TourStillsDir, TourStopIds[Stop] + TEXT(".png"));
 	TourStillOldStamp = IFileManager::Get().GetTimeStamp(*TourStillFile);
-	Viewport->Exec(GetWorld(), *FString::Printf(TEXT("HighResShot 1600x900 filename=\"%s\""), *TourStillFile), *GLog);
+	// The shot is drawn and read in a later frame's viewport draw, which then says so: the pose is logged from there.
+	StillPoseStop = Stop;
+	if (!StillShotHandle.IsValid())
+	{
+		StillShotHandle = FScreenshotRequest::OnScreenshotRequestProcessed().AddUObject(this, &AFTExploreDirector::LogStillPose);
+	}
+	Viewport->Exec(GetWorld(), *FString::Printf(TEXT("HighResShot %dx%d filename=\"%s\""), kStillWidth, kStillHeight, *TourStillFile), *GLog);
 	UE_LOG(LogForgottenThird, Display, TEXT("World %s: still for stop %s requested: %s."), *WorldId, *TourStopIds[Stop], *TourStillFile);
 	TourStopPhase = static_cast<uint8>(ETourStopPhase::Still);
 	const double Real = Now();
 	TourStillUntil = Real + kStillWaitSeconds;
 	TourStillCheckAt = Real + kStillCheckSeconds;
+}
+
+void AFTExploreDirector::LogStillPose()
+{
+	// The engine calls this at the end of the viewport draw that took the shot, before the next tick moves anything:
+	// the camera's cached view is the one the still was drawn from, and the hides are the ones it was drawn with.
+	if (!TourStopIds.IsValidIndex(StillPoseStop))
+	{
+		return;
+	}
+	const FString& StopId = TourStopIds[StillPoseStop];
+	StillPoseStop = -1;
+	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const AFTExploreCharacter* Player = GetPlayerCharacter();
+	if (!Camera || !Player)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("World %s: still for stop %s pose: no %s."), *WorldId, *StopId, Camera ? TEXT("lead") : TEXT("camera"));
+		return;
+	}
+	const FMinimalViewInfo& View = Camera->GetCameraCacheView();
+	// The lead's capsule and body mesh, not its whole component box: that would take in what hangs off the camera (its
+	// editor proxy and frustum in a -game run, the portrait card) and so stretch to the lens.
+	const FBox Lead = Player->GetCapsuleComponent()->Bounds.GetBox();
+	const FBox LeadMesh = Player->GetMesh()->Bounds.GetBox();
+	FString Party;
+	for (int32 I = 0; I < Followers.Num(); ++I)
+	{
+		const AFTPartyFollower* Follower = Followers[I];
+		const uint32 Bit = I < 32 ? 1u << I : 0u;
+		const TCHAR* State = (FollowerPartyMask & Bit) ? TEXT("party-hidden") : (FollowerLensMask & Bit) ? TEXT("lens-hidden") : TEXT("drawn");
+		if (!Follower)
+		{
+			Party += FString::Printf(TEXT("%sF%d none"), I ? TEXT("; ") : TEXT(""), I);
+			continue;
+		}
+		const USkeletalMeshComponent* Body = Follower->GetBody();
+		const FBox Box = Body ? Body->Bounds.GetBox() : FBox(ForceInit);
+		const bool bActorHidden = Follower->IsHidden();
+		const bool bMaskHidden = ((FollowerPartyMask | FollowerLensMask) & Bit) != 0u;
+		Party += FString::Printf(TEXT("%sF%d %s%s, bounds (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f)"), I ? TEXT("; ") : TEXT(""), I, State,
+			bActorHidden == bMaskHidden ? TEXT("") : bActorHidden ? TEXT(" (actor hidden)") : TEXT(" (actor drawn)"), Box.Min.X, Box.Min.Y,
+			Box.Min.Z, Box.Max.X, Box.Max.Y, Box.Max.Z);
+	}
+	UE_LOG(LogForgottenThird, Display,
+		TEXT("World %s: still for stop %s pose, in the shot's own frame: camera at (%.1f, %.1f, %.1f) cm, pitch %.3f yaw %.3f roll %.3f deg, ")
+		TEXT("fov %.3f deg (horizontal at that aspect), aspect %.4f%s, shot %dx%d px; lead capsule (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f), ")
+		TEXT("mesh (%.1f, %.1f, %.1f)-(%.1f, %.1f, %.1f) cm; followers (body mesh): %s. All in the engine frame (cm)."),
+		*WorldId, *StopId, View.Location.X, View.Location.Y, View.Location.Z, View.Rotation.Pitch, View.Rotation.Yaw, View.Rotation.Roll, View.FOV,
+		View.AspectRatio, View.bConstrainAspectRatio ? TEXT(" constrained") : TEXT(""), kStillWidth, kStillHeight, Lead.Min.X, Lead.Min.Y, Lead.Min.Z,
+		Lead.Max.X, Lead.Max.Y, Lead.Max.Z, LeadMesh.Min.X, LeadMesh.Min.Y, LeadMesh.Min.Z, LeadMesh.Max.X, LeadMesh.Max.Y, LeadMesh.Max.Z,
+		Followers.Num() ? *Party : TEXT("none"));
 }
 
 void AFTExploreDirector::LogLegStopped(const AFTExploreCharacter& Player, ftcore::Vec2 Pos) const
