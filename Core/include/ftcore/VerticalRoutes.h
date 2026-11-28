@@ -127,9 +127,9 @@ struct VerticalLimits {
     double groundGap = 0.45, groundGrade = 0.14, groundWindow = 10.0, benchCutFill = 1.5;
     double sampleStep = 1.0; // rule 4: resample at most this far apart along the length; 0.01-1 m, else BadSpec
     double stepWindow = 1.0; // rule 4 Follow: the length over which the ground may rise at most stepUp
-    // Rule 4's sample cap per ground path (ruling 19026 pt 3.4): L082 (368 m) at step 0.01 on the 1 m grid needs
-    // at most 36 801 fixed samples plus 368 * sqrt(2) = 521 grid crossings (37 322, plus its waypoints); at the
-    // 0.05 m cell floor 47 210. A 10 m stretch must fit kWindowSamples: 1 001 + 15 = 1 016 there, 1 284 at the floor.
+    // Rule 4's sample cap per ground path (ruling 19026 pt 3.4): the longest ground path (368 m) at step 0.01 on
+    // the 1 m grid needs at most 36 801 fixed samples plus 368 * sqrt(2) = 521 grid crossings (37 322, plus its
+    // waypoints); at the 0.05 m cell floor 47 210. A 10 m stretch must fit kWindowSamples: 1 001 + 15 = 1 016 there, 1 284 at the floor.
     static constexpr double kMaxGroundSamples = 1048576.0;
     static constexpr std::size_t kWindowSamples = 2048;
 };
@@ -544,9 +544,10 @@ inline bool finite3(double x, double y, double z) {
 } // namespace vertical_detail
 
 // Checks rules 1-4 and the lead-only envelope. Stairs lay out from `stair` with each link's rise and run (its width
-// and headroom: the defaults, as the graph holds none). Load-time, no allocation; fixed storage on the stack, about
-// 62 KB at most (measured: the report and a stair layout, 5 KB each; the union-find and position flags, 2.5 KB;
-// the ground check's two 16 KB sample rings and two 8 KB window queues, 48 KB).
+// and headroom: the defaults, as the graph holds none). Load-time, no allocation; fixed storage on the stack. The
+// data is about 62 KB (measured: the report and a stair layout, 5 KB each; the union-find and position flags,
+// 2.5 KB; the ground check's two 16 KB sample rings and two 8 KB window queues, 48 KB). Measured frames: this
+// check and the ground check together take about 80 KB in an MSVC Debug build.
 inline VerticalReport checkVerticalRoutes(const VerticalGraph& g, const GroundGrid& grid, const LeadEnvelope& env,
                                           const VerticalLimits& lim = VerticalLimits{},
                                           const StairSpec& stair = StairSpec{}) {

@@ -1353,7 +1353,7 @@ TEST_CASE("vertical routes rule 4: the sample cap (ruling 19026 pt 3.4)") {
             CHECK(r.ground[0] == VGroundOption::None);
         }
     }
-    // L082's size: 368 m at step 0.01 on the 1 m grid is about 37 000 samples, far under the cap.
+    // The longest ground path (368 m) at step 0.01 on the 1 m grid is about 37 000 samples, far under the cap.
     CHECK(368.0 / 0.01 + 1.0 + 2.0 * 368.0 < VerticalLimits::kMaxGroundSamples / 20.0);
     // A 10 m stretch denser than the windows hold (a zigzag of 0.004 m legs, 2 000 waypoints) is the same fault;
     // with 1 000 waypoints it is judged.
