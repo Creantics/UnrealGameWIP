@@ -106,7 +106,7 @@ void checkPlan(const InteriorSpec& s, const InteriorPlan& p) {
     const double fz = s.floorZ, t = s.wall, tf = s.frontWall > 0.0 ? s.frontWall : s.wall;
     CHECK(p.gapU1 - p.gapU0 == doctest::Approx(s.gapWidth));
     CHECK(p.gapU1 - p.gapU0 - 2.0 * kInteriorAgentRadius >= 2.0 * kInteriorNavCell - 1e-9);
-    CHECK(p.ceilingTop - fz >= kInteriorCeilingMin);
+    CHECK(p.ceilingTop - fz >= kInteriorCeilingMin - 1e-9);
     // The ring at the walls' mid-thickness, every 0.1 m, at 1.0 m and at 2.5 m over the floor.
     const double ru = p.room.hx + t * 0.5, rw = p.room.hy + t * 0.5, rf = p.room.hy + tf * 0.5;
     int open = 0, shut = 0;
@@ -197,7 +197,12 @@ void checkPlan(const InteriorSpec& s, const InteriorPlan& p) {
     CHECK(std::fabs(lu) < p.room.hx);
     CHECK(std::fabs(lw) < p.room.hy);
     CHECK(p.light.z < p.ceilingTop);
-    CHECK(p.light.z > fz + s.gapHeight);
+    // 0.1 m under the ceiling finish, 0.02 m under a fitting's underside; the lintel refusal leaves the door's head
+    // at most 0.02 m over it.
+    CHECK(std::fabs(p.light.z - (p.ceilingTop - kInteriorFinish - 0.1)) < 1e-9);
+    for (const InteriorSlot& sl : p.slots)
+        if (sl.kind == InteriorSlotKind::CeilingFitting) CHECK(std::fabs(p.light.z - (sl.z0 - 0.02)) < 1e-9);
+    CHECK(p.light.z >= fz + s.gapHeight - 0.02 - 1e-9);
 }
 
 } // namespace
@@ -307,7 +312,7 @@ TEST_CASE("interiorRoomPlan: a lobby at the 2.6 m minimum ceiling keeps its fitt
     s.ceiling = kInteriorCeilingMin;
     InteriorPlan p;
     REQUIRE(interiorRoomPlan(s, p));
-    // Not checkPlan: its clear-height check has no tolerance, and floorZ + 2.6 - floorZ comes back under 2.6.
+    checkPlan(s, p);
     REQUIRE(fittingCount(p) == 1);
     const InteriorSlot& f = *fittingOf(p);
     CHECK(f.z1 == doctest::Approx(s.floorZ + kInteriorCeilingMin - kInteriorFinish));
@@ -323,9 +328,9 @@ TEST_CASE("interiorRoomPlan: the room's light point is 0.02 m under its ceiling 
     REQUIRE(interiorRoomPlan(s, p));
     REQUIRE(fittingCount(p) == 1);
     const InteriorSlot& f = *fittingOf(p);
-    CHECK(p.light.x == doctest::Approx(f.foot.x));
-    CHECK(p.light.y == doctest::Approx(f.foot.y));
-    CHECK(p.light.z == doctest::Approx(f.z0 - 0.02));
+    CHECK(std::fabs(p.light.x - f.foot.x) < 1e-9);
+    CHECK(std::fabs(p.light.y - f.foot.y) < 1e-9);
+    CHECK(std::fabs(p.light.z - (f.z0 - 0.02)) < 1e-9);
     CHECK(p.light.z > s.floorZ + s.gapHeight);
 }
 
@@ -350,7 +355,7 @@ TEST_CASE("interiorRoomPlan: the fitting clears the door's head in the tightest 
         InteriorPlan p;
         std::string err;
         REQUIRE_MESSAGE(interiorRoomPlan(s, p, &err), err);
-        // Not checkPlan: at this clear height the light point (0.1 m under the finish) is under the door's head.
+        checkPlan(s, p);
         REQUIRE(fittingCount(p) == 1);
         const InteriorSlot& f = *fittingOf(p);
         CHECK(f.z0 >= s.floorZ + gh - 1e-9);
@@ -387,6 +392,7 @@ TEST_CASE("interiorRoomPlan: the fitting clears the door's head in the tightest 
         CHECK(err.find("kInteriorCeilingMin") != std::string::npos);
         s.ceiling = kInteriorCeilingMin;
         REQUIRE_MESSAGE(interiorRoomPlan(s, p, &err), err);
+        checkPlan(s, p);
         REQUIRE(fittingCount(p) == 1);
         const InteriorSlot& f = *fittingOf(p);
         CHECK(f.z0 >= s.floorZ + high - 1e-9);
