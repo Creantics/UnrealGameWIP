@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -12,6 +13,10 @@
 using namespace ftcore;
 
 namespace {
+
+// Clears a graph in place. In an MSVC Debug build each `g = VerticalGraph{}` in a test body keeps its own ~80 KB
+// temporary in that test's frame; here the temporary lives in this short frame only.
+void freshGraph(VerticalGraph& x) { x = VerticalGraph{}; }
 
 LeadEnvelope measuredEnvelope() {
     LeadEnvelope e;
@@ -62,11 +67,38 @@ void ring(VerticalGraph& g, double side = 20.0) {
     for (int i = 0; i < 4; ++i) g.addLink(i, (i + 1) % 4, VLinkKind::Walk, true);
 }
 
+// The sample steps every rule 4 case of ruling 19026 pt 5 runs at.
+constexpr double kSteps[] = {1.0, 0.5, 0.25, 0.01};
+
+// Two parallel ground walks from a to b (a loop, so rules 1 and 2 hold), checked at sample step `step`.
+VerticalReport walkPair(const GroundGrid& grid, VNode a, VNode b, double step) {
+    static VerticalGraph g;
+    freshGraph(g);
+    g.addNode(a);
+    g.addNode(b);
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    VerticalLimits lim;
+    lim.sampleStep = step;
+    return checkVerticalRoutes(g, grid, measuredEnvelope(), lim);
+}
+
+// A 64 x 64 grid at `cell` from the origin, heights from f(i, j).
+template <class F> GroundGrid fillGrid(float* z, double cell, F f) {
+    for (int j = 0; j < 64; ++j)
+        for (int i = 0; i < 64; ++i) z[j * 64 + i] = static_cast<float>(f(i, j));
+    GroundGrid gr;
+    gr.cell = cell;
+    gr.w = gr.h = 64;
+    gr.z = z;
+    return gr;
+}
+
 } // namespace
 
 TEST_CASE("vertical routes: a closed ring of ground walks passes, one loop") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     static FlatGround ground;
     const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
@@ -79,7 +111,7 @@ TEST_CASE("vertical routes: a closed ring of ground walks passes, one loop") {
 
 TEST_CASE("vertical routes rule 1: a lead-only link as the only way splits the routes") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     // A roof pair (a lookout and its partner) reached only by a climb from the ring.
     const int r0 = g.addNode({30, 0, 2.0});
@@ -106,7 +138,7 @@ TEST_CASE("vertical routes rule 1: a lead-only link as the only way splits the r
 
 TEST_CASE("vertical routes rule 2: dead ends, lookouts and onward ends") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int spur = g.addNode({0, -10, 0});
     g.addLink(0, spur, VLinkKind::Walk);
@@ -117,7 +149,7 @@ TEST_CASE("vertical routes rule 2: dead ends, lookouts and onward ends") {
     CHECK(r.faults[0].value == doctest::Approx(1.0));
 
     static VerticalGraph h;
-    h = VerticalGraph{};
+    freshGraph(h);
     ring(h);
     h.addNode({0, -10, 0, VNodeTag::Lookout});
     h.addLink(0, 4, VLinkKind::Walk);
@@ -129,7 +161,7 @@ TEST_CASE("vertical routes rule 2: dead ends, lookouts and onward ends") {
 
     // A lead-only link does not count toward the degree.
     static VerticalGraph k;
-    k = VerticalGraph{};
+    freshGraph(k);
     ring(k);
     k.addNode({10, 10, 0.8});
     k.addLink(0, 4, VLinkKind::Walk);
@@ -142,7 +174,7 @@ TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     static FlatGround ground;
     static VerticalGraph g;
     // A small step is fine at any grade; a big rise needs 14 % or less.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int up = g.addNode({20, -4, 0.4}); // 0.4 m over 4 m: under the step-up
     g.addLink(1, up, VLinkKind::Walk);
@@ -150,7 +182,7 @@ TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
     CHECK(r.count(VFaultKind::WalkTooSteep) == 0);
 
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int hi = g.addNode({20, -10, 1.5}); // 1.5 m over 10 m = 15 %
     const int steep = g.addLink(1, hi, VLinkKind::Walk);
@@ -160,7 +192,7 @@ TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     CHECK(r.faults[0].index == steep);
     CHECK(r.faults[0].value == doctest::Approx(0.15));
 
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int at14 = g.addNode({20, -10, 1.4}); // exactly 14 %
     g.addLink(1, at14, VLinkKind::Walk);
@@ -169,7 +201,7 @@ TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     CHECK(r.pass());
 
     // Bridges: 8 % passes, 9 % fails.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int b8 = g.addNode({20, -10, 0.8});
     g.addLink(1, b8, VLinkKind::Bridge);
@@ -183,7 +215,7 @@ TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     CHECK(r.count(VFaultKind::BridgeTooSteep) == 1);
 
     // Stairs: a 0.2 m rise has no riser count in 0.15-0.17.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int s = g.addNode({20, -3, 0.2});
     const int bad = g.addLink(1, s, VLinkKind::Stair);
@@ -198,7 +230,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
     // Ends off the ground.
     {
         static FlatGround ground;
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         const int n = g.addNode({30, 10, 0.6});
         const int lifted = g.addLink(1, n, VLinkKind::Walk, true);
@@ -211,7 +243,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
     // A 10 % slope followed exactly passes; a 20 % slope fails on the window grade unless benched.
     {
         static SlopeGround s10(0.10);
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 4.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -221,7 +253,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
     }
     {
         static SlopeGround s20(0.20);
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 8.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -229,7 +261,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         const VerticalReport r = checkVerticalRoutes(g, s20.grid, measuredEnvelope());
         CHECK(r.count(VFaultKind::WalkTooSteep) == 1);
         REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 1);
-        CHECK(r.faults[1].value == doctest::Approx(0.20).epsilon(0.01));
+        CHECK(r.faults[1].value == doctest::Approx(2.0).epsilon(0.01)); // the worst 10 m rise (ruling 19026 pt 5)
     }
     // Knolls under a level path: the ground grade, a bench, and neither.
     {
@@ -242,7 +274,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         GroundGrid knoll;
         knoll.w = knoll.h = 64;
         knoll.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -274,13 +306,13 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         GroundGrid block;
         block.w = block.h = 64;
         block.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
         VerticalReport r = checkVerticalRoutes(g, block, measuredEnvelope());
         CHECK(r.count(VFaultKind::GroundNotFollowed) == 1);
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -302,7 +334,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         GroundGrid ridge;
         ridge.w = ridge.h = 64;
         ridge.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({8, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -321,7 +353,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         CHECK(checkVerticalRoutes(g, ridge, measuredEnvelope()).count(VFaultKind::GroundNotFollowed) == 2);
         for (int j = 0; j < 64; ++j)
             for (int i = 0; i < 64; ++i) z[j * 64 + i] = (i >= 3 && i <= 5) ? 3.0f : 0.0f;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({4, 10, 0.0}); // ends on the ridge's top
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -330,7 +362,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
     }
     // No grid given.
     {
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         const VerticalReport r = checkVerticalRoutes(g, GroundGrid{}, measuredEnvelope());
         CHECK(r.count(VFaultKind::NoGround) == 4);
@@ -340,7 +372,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
 TEST_CASE("vertical routes: lead-only links against the envelope") {
     static FlatGround ground;
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int roof = g.addNode({20, -6, 2.5});
     g.addLink(1, roof, VLinkKind::Stair);
@@ -387,7 +419,7 @@ TEST_CASE("vertical routes: envelope bounds and tops") {
     static FlatGround ground;
     static VerticalGraph g;
     const auto one = [&](VLinkKind k, double height, double top) {
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         const int l = g.addLink(0, 1, k);
         g.link(static_cast<std::size_t>(l)).moveHeight = height;
@@ -416,7 +448,7 @@ TEST_CASE("vertical routes: envelope bounds and tops") {
 
 TEST_CASE("vertical routes: capacity and bad links") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     CHECK(g.addLink(0, 1, VLinkKind::Walk) == -1);
     CHECK_FALSE(g.addPoint(1, 1));
     g.addNode({});
@@ -435,6 +467,8 @@ TEST_CASE("vertical routes: capacity and bad links") {
     CHECK(r.count(VFaultKind::DeadEnd) == 0);
     CHECK(static_cast<std::size_t>(r.faults[VerticalReport::kMaxFaults - 1].index) == VerticalReport::kMaxFaults + 1);
     CHECK_FALSE(r.pass());
+    // A write past the store would land on ground[] (ruling 19026 pt 4): the first links' options stay None.
+    for (std::size_t i = 0; i < 16; ++i) CHECK(r.ground[i] == VGroundOption::None);
 
     // The capacities as ruled: 512 nodes, 1024 links, 2048 waypoints, 256 stored faults.
     CHECK(VerticalGraph::kMaxNodes == 512);
@@ -442,14 +476,14 @@ TEST_CASE("vertical routes: capacity and bad links") {
     CHECK(VerticalGraph::kMaxPoints == 2048);
     CHECK(VerticalReport::kMaxFaults == 256);
     // Link capacity 1024 and point capacity 2048.
-    g = VerticalGraph{};
+    freshGraph(g);
     g.addNode({});
     g.addNode({});
     for (std::size_t i = 0; i < VerticalGraph::kMaxLinks; ++i) CHECK(g.addLink(0, 1, VLinkKind::Walk) == static_cast<int>(i));
     CHECK(g.linkCount() == VerticalGraph::kMaxLinks);
     CHECK(g.addLink(0, 1, VLinkKind::Walk) == -1);
     CHECK(g.linkCount() == VerticalGraph::kMaxLinks);
-    g = VerticalGraph{};
+    freshGraph(g);
     g.addNode({});
     g.addNode({0, 1, 0});
     g.addLink(0, 1, VLinkKind::Walk);
@@ -461,7 +495,7 @@ TEST_CASE("vertical routes: capacity and bad links") {
     CHECK(static_cast<std::size_t>(g.link(0).pointCount) == VerticalGraph::kMaxPoints);
 
     // A failed addLink closes the last link: no waypoint attaches until an addLink succeeds.
-    g = VerticalGraph{};
+    freshGraph(g);
     g.addNode({});
     g.addNode({10, 0, 0});
     REQUIRE(g.addLink(0, 1, VLinkKind::Walk) == 0);
@@ -478,7 +512,7 @@ TEST_CASE("vertical routes: capacity and bad links") {
 
 TEST_CASE("vertical routes: loops over two components") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     for (int i = 0; i < 4; ++i) g.addNode({40.0 + (i == 1 || i == 2 ? 10.0 : 0.0), i >= 2 ? 10.0 : 0.0, 0.0});
     for (int i = 0; i < 4; ++i) g.addLink(4 + i, 4 + (i + 1) % 4, VLinkKind::Walk);
@@ -497,7 +531,7 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
     // The step-up exemption (0.45 m, the navmesh step left open in ruling 18270 pt 4.4): 0.45 m over 1 m passes,
     // 0.46 m over 1 m is a steep walk.
     for (int side = 0; side < 2; ++side) {
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         const int s = g.addNode({21, 0, side == 0 ? 0.45 : 0.46});
         g.addLink(1, s, VLinkKind::Walk);
@@ -507,7 +541,7 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
     }
     // The A end's gap: lifted 0.46 m at the start faults, 0.45 m passes.
     for (int side = 0; side < 2; ++side) {
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         const int s = g.addNode({30, 10, side == 0 ? 0.45 : 0.46});
         g.addLink(s, 1, VLinkKind::Walk, true);
@@ -520,7 +554,7 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
     // own grade; at 14 % it is a bench.
     {
         static SlopeGround s20(0.20);
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({10, 10, 2.0});
         g.addNode({18, 10, 3.6});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -529,7 +563,7 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
         REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 1);
         CHECK(r.count(VFaultKind::WalkTooSteep) == 1);
         static SlopeGround s14(0.14);
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({10, 10, 1.4});
         g.addNode({18, 10, 1.4 + 8 * 0.14});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -551,7 +585,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         GroundGrid ramp;
         ramp.w = ramp.h = 64;
         ramp.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({60, 10, 3.6});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -575,7 +609,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         GroundGrid plateau;
         plateau.w = plateau.h = 64;
         plateau.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -587,7 +621,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
     // Both hold on flat ground: Follow is preferred. A non-ground link reports None.
     {
         static FlatGround ground;
-        g = VerticalGraph{};
+        freshGraph(g);
         ring(g);
         g.addLink(0, 2, VLinkKind::Walk);
         const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
@@ -609,8 +643,8 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
             ground.w = ground.h = 64;
             ground.z = z;
             static VerticalGraph one, many;
-            one = VerticalGraph{};
-            many = VerticalGraph{};
+            freshGraph(one);
+            freshGraph(many);
             for (VerticalGraph* x : {&one, &many}) {
                 x->addNode({1, 3, 0.0});
                 x->addNode({39, 21, 0.0});
@@ -635,7 +669,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
     // A path off the grid: the grid clamps at its edges, so the check must catch it.
     {
         static FlatGround ground;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({10, 10, 0.0});
         g.addNode({30, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -649,7 +683,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         CHECK(r.ground[0] == VGroundOption::None);
         CHECK(r.ground[1] == VGroundOption::Follow);
         // An end node on the grid's edge is on it; past the far edge it is off.
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 0, 0.0});
         g.addNode({63, 0, 0.0});
         g.addNode({63.5, 30, 0.0});
@@ -663,7 +697,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         CHECK(r.faults[0].index == 2);
         CHECK(r.faults[0].value == doctest::Approx(1.0)); // vertex 1, node b
         // A bend 0.4 m off the edge, shorter than a sample step, is still caught.
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({10, 0.5, 0.0});
         g.addNode({12, 0.5, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -681,7 +715,7 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         GroundGrid wall;
         wall.w = wall.h = 64;
         wall.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40, 10, 0.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
@@ -693,8 +727,8 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         REQUIRE(rc.faultCount == 1);
         CHECK(rc.faults[0].kind == VFaultKind::BadSpec);
     }
-    // The last 10 m is a window of its own: a 40.5 m path whose ground climbs 2 m in its last metre. Sample-started
-    // windows end by 39.6 m and see at most 12.6 %; the last window sees 20 %.
+    // The last 10 m: a 40.5 m path whose ground climbs 2 m in its last metre. The windows end at the newest sample,
+    // so the last one sees the full 2 m (ruling 19026 pt 5).
     {
         static float z[64 * 64];
         for (int j = 0; j < 64; ++j)
@@ -702,14 +736,14 @@ TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid
         GroundGrid cliff;
         cliff.w = cliff.h = 64;
         cliff.z = z;
-        g = VerticalGraph{};
+        freshGraph(g);
         g.addNode({0, 10, 0.0});
         g.addNode({40.5, 10, 2.0});
         g.addLink(0, 1, VLinkKind::Walk, true);
         g.addLink(0, 1, VLinkKind::Walk, true);
         const VerticalReport r = checkVerticalRoutes(g, cliff, measuredEnvelope());
         REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
-        CHECK(r.faults[0].value == doctest::Approx(0.2));
+        CHECK(r.faults[0].value == doctest::Approx(2.0));
     }
 }
 
@@ -718,7 +752,7 @@ TEST_CASE("vertical routes: bad positions and bad specs") {
     static VerticalGraph g;
     const double nan = std::nan("");
     // A node not finite: one fault for the node, and the links it touches are not judged.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int bad = g.addNode({nan, 5, 0});
     g.addLink(0, bad, VLinkKind::Walk, true);
@@ -732,7 +766,7 @@ TEST_CASE("vertical routes: bad positions and bad specs") {
     r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
     CHECK(r.count(VFaultKind::BadPosition) == 2);
     // A waypoint not finite: one fault for the link (value 1).
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     g.addLink(0, 2, VLinkKind::Walk, true);
     CHECK(g.addPoint(10, -INFINITY));
@@ -778,7 +812,7 @@ TEST_CASE("vertical routes: bad positions and bad specs") {
     s.rise = nan;
     CHECK(layoutStair(s).fault == StairFault::BadSpec);
     // The checker: a bad stair spec or bad limits give one BadSpec fault and nothing else.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     StairSpec reversed;
     reversed.riserLo = 0.17;
@@ -803,6 +837,22 @@ TEST_CASE("vertical routes: bad positions and bad specs") {
     lim = VerticalLimits{};
     lim.groundGrade = nan;
     CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
+    // The 1 m window (ruling 19026 pt 5): more than 0 and at most the 10 m window.
+    for (const double sw : {0.0, -1.0, 10.0 * (1.0 + 1e-9), nan}) {
+        lim = VerticalLimits{};
+        lim.stepWindow = sw;
+        CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
+    }
+    lim = VerticalLimits{};
+    lim.stepWindow = 10.0;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 0);
+    // An envelope that is not finite is a bad spec too.
+    LeadEnvelope env = measuredEnvelope();
+    env.climb.hi = nan;
+    CHECK(checkVerticalRoutes(g, ground.grid, env).count(VFaultKind::BadSpec) == 1);
+    env = measuredEnvelope();
+    env.standDepth = HUGE_VAL;
+    CHECK(checkVerticalRoutes(g, ground.grid, env).count(VFaultKind::BadSpec) == 1);
     CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).pass());
 }
 
@@ -810,7 +860,7 @@ TEST_CASE("vertical routes: stair links lay out or fault") {
     static FlatGround ground;
     static VerticalGraph g;
     // A stair that lays out passes: 3 m on 10 m.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int top = g.addNode({20, -10, 3.0});
     g.addLink(1, top, VLinkKind::Stair);
@@ -818,7 +868,7 @@ TEST_CASE("vertical routes: stair links lay out or fault") {
     VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
     CHECK(r.pass());
     // 3 m on 3 m does not lay out; a stair straight up has no run.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int t3 = g.addNode({20, -3, 3.0});
     const int shortRun = g.addLink(1, t3, VLinkKind::Stair);
@@ -833,7 +883,7 @@ TEST_CASE("vertical routes: stair links lay out or fault") {
     CHECK(r.faults[0].value == doctest::Approx(3.0));
     CHECK(r.faults[1].index == noRun);
     // Too many risers: 200 m is more than 64 flights of 16.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int sky = g.addNode({20, -40, 200.0});
     const int tall = g.addLink(1, sky, VLinkKind::Stair);
@@ -849,7 +899,7 @@ TEST_CASE("vertical routes: stair links lay out or fault") {
     CHECK(layoutStair(s).ok());
     // Stair links lay out from the spec passed in: 6 m on 8 m is a three-flight switchback with 3.7 m of
     // clearance; it fits at the default 2.1 m and not under a 4 m headroom.
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     const int t6 = g.addNode({20, -8, 6.0});
     g.addLink(1, t6, VLinkKind::Stair);
@@ -1033,7 +1083,7 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
 
 TEST_CASE("vertical routes: the check and the layout allocate nothing") {
     static VerticalGraph g;
-    g = VerticalGraph{};
+    freshGraph(g);
     ring(g);
     g.addPoint(5, 10);
     static FlatGround ground;
@@ -1048,4 +1098,284 @@ TEST_CASE("vertical routes: the check and the layout allocate nothing") {
     CHECK(r.pass()); // the waypoint bends the last ring link; flat ground, so it still passes
     CHECK(p.ok());
     if (ftcore_test::allocHookInstalled()) CHECK(after == before);
+}
+
+TEST_CASE("vertical routes rule 4: the windowed Follow rule at every step (ruling 19026 pt 5)") {
+    static float z[64 * 64];
+    for (const double step : kSteps) {
+        CAPTURE(step);
+        // Four 3 m walls 10 m apart under a level 40 m path: each 1 m holds 3 m, and the bench cuts 3 m.
+        {
+            const GroundGrid gr = fillGrid(z, 1.0, [](int i, int) { return (i % 10 == 5 && i < 40) ? 3.0 : 0.0; });
+            const VerticalReport r = walkPair(gr, {0.25, 10, 0.0}, {40.25, 10, 0.0}, step);
+            REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(r.faults[0].value == doctest::Approx(3.0)); // the grid-line samples see each wall's top
+            CHECK(r.ground[0] == VGroundOption::None);
+        }
+        // A 2 m spike at one node of a 0.5 m grid (x 1.0, y 5.0) under a level path, along x with fixed samples
+        // at x = 0.25 + k, and on a diagonal through the node: the crossing samples land on it.
+        {
+            const GroundGrid gr = fillGrid(z, 0.5, [](int i, int j) { return (i == 2 && j == 10) ? 2.0 : 0.0; });
+            VerticalReport r = walkPair(gr, {0.25, 5.0, 0.0}, {20.25, 5.0, 0.0}, step);
+            REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(r.faults[0].value == doctest::Approx(2.0).epsilon(1e-9));
+            r = walkPair(gr, {0.25, 4.25, 0.0}, {11.25, 15.25, 0.0}, step);
+            REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(r.faults[0].value == doctest::Approx(2.0).epsilon(1e-9));
+            r = walkPair(gr, {1.0, 0.25, 0.0}, {1.0, 20.25, 0.0}, step); // along y: the y-line samples
+            REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(r.faults[0].value == doctest::Approx(2.0).epsilon(1e-9));
+        }
+        // A step on level ground (a 1 m ramp from x 20 to 21), the path 0.25 m off the grid lines: 0.44 m is a
+        // Follow, 0.46 m is over the 1 m step-up (only the grid-line samples, 1 m apart, see all of it) and is a
+        // bench, and so is 1 m.
+        for (const double h : {0.44, 0.46, 1.0}) {
+            CAPTURE(h);
+            const GroundGrid gr = fillGrid(z, 1.0, [h](int i, int) { return i >= 21 ? h : 0.0; });
+            const VerticalReport r = walkPair(gr, {0.25, 10.25, 0.0}, {40.25, 10.25, h}, step);
+            CHECK(r.pass());
+            CHECK(r.ground[0] == (h < 0.45 ? VGroundOption::Follow : VGroundOption::Bench));
+            CHECK(r.ground[1] == r.ground[0]);
+        }
+        // A hump rising over 5 m and falling over 5 m (x 15-25) under a level path: 1.38 m is a Follow, 1.42 m
+        // is over the 10 m limit and a bench.
+        for (const double peak : {1.38, 1.42}) {
+            CAPTURE(peak);
+            const GroundGrid gr = fillGrid(z, 1.0, [peak](int i, int) {
+                const int d = i <= 20 ? i - 15 : 25 - i;
+                return d > 0 ? peak * d / 5.0 : 0.0;
+            });
+            const VerticalReport r = walkPair(gr, {0.25, 10.25, 0.0}, {40.25, 10.25, 0.0}, step);
+            CHECK(r.pass());
+            CHECK(r.ground[0] == (peak < 1.4 ? VGroundOption::Follow : VGroundOption::Bench));
+        }
+        // Ruling 18270 pt 4's level path over a 2.4 m valley (here a V at 12 %, x 10-50): still a Follow, 1.2 m
+        // in the worst 10 m and 0.12 m in the worst 1 m; no bench (it cuts 2.4 m).
+        {
+            const GroundGrid gr = fillGrid(z, 1.0, [](int i, int) {
+                const int d = i <= 30 ? i - 10 : 50 - i;
+                return d > 0 ? -0.12 * d : 0.0;
+            });
+            const VerticalReport r = walkPair(gr, {0.25, 10.25, 0.0}, {59.25, 10.25, 0.0}, step);
+            CHECK(r.pass());
+            CHECK(r.ground[0] == VGroundOption::Follow);
+            VerticalLimits noFollow;
+            noFollow.sampleStep = step;
+            noFollow.groundGrade = 0.11; // 1.1 m per 10 m: the valley is then no Follow and no bench
+            static VerticalGraph g;
+            freshGraph(g);
+            g.addNode({0.25, 10.25, 0.0});
+            g.addNode({59.25, 10.25, 0.0});
+            g.addLink(0, 1, VLinkKind::Walk, true);
+            g.addLink(0, 1, VLinkKind::Walk, true);
+            const VerticalReport n = checkVerticalRoutes(g, gr, measuredEnvelope(), noFollow);
+            REQUIRE(n.count(VFaultKind::GroundNotFollowed) == 2);
+            CHECK(n.faults[0].value == doctest::Approx(1.2).epsilon(1e-5));
+        }
+    }
+}
+
+TEST_CASE("vertical routes: finite huge input faults, never passes (ruling 19026 pt 3)") {
+    static VerticalGraph g;
+    static FlatGround flat;
+    // Pinned probes (pt 3.6). Nodes 1e30 apart, by every link kind: BadPosition.
+    for (const VLinkKind k : {VLinkKind::Walk, VLinkKind::Bridge, VLinkKind::Stair}) {
+        freshGraph(g);
+        g.addNode({0, 0, 0});
+        g.addNode({1e30, 0, 0});
+        g.addLink(0, 1, k, k == VLinkKind::Walk);
+        g.addLink(0, 1, VLinkKind::Walk);
+        const VerticalReport r = checkVerticalRoutes(g, flat.grid, measuredEnvelope());
+        CHECK_FALSE(r.pass());
+        CHECK(r.count(VFaultKind::BadPosition) == 1);
+    }
+    // 2 x 2 grids with cells of 1e12, 1e20 and 1e30, each under a path of that length: the grid is not valid and
+    // the path is not a position.
+    for (const double cell : {1e12, 1e20, 1e30}) {
+        static float z4[4] = {0, 0, 0, 0};
+        GroundGrid gr;
+        gr.cell = cell;
+        gr.w = gr.h = 2;
+        gr.z = z4;
+        CHECK_FALSE(gr.valid());
+        freshGraph(g);
+        g.addNode({0, 0, 0});
+        g.addNode({cell, 0, 0});
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        VerticalReport r = checkVerticalRoutes(g, gr, measuredEnvelope());
+        CHECK_FALSE(r.pass());
+        CHECK(r.count(VFaultKind::BadPosition) == 1);
+        freshGraph(g); // a path inside the coordinate bound on that grid: no ground
+        g.addNode({0, 0, 0});
+        g.addNode({1e6, 0, 0});
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        r = checkVerticalRoutes(g, gr, measuredEnvelope());
+        CHECK(r.count(VFaultKind::NoGround) == 2);
+    }
+    // A stair rise of 1e30: as a link it is not a position; laid out alone it has too many risers.
+    {
+        freshGraph(g);
+        g.addNode({0, 0, 0});
+        g.addNode({10, 0, 1e30});
+        g.addLink(0, 1, VLinkKind::Stair);
+        g.addLink(0, 1, VLinkKind::Stair);
+        CHECK(checkVerticalRoutes(g, flat.grid, measuredEnvelope()).count(VFaultKind::BadPosition) == 1);
+        StairSpec s;
+        s.run = 10.0;
+        for (const double rise : {1e30, 1e10, 1.0e7, 1.0e7 * (1.0 + 1e-9)}) {
+            s.rise = rise;
+            CHECK(layoutStair(s).fault == StairFault::TooManyRisers);
+        }
+    }
+    // maxPerFlight at INT_MAX and INT_MAX - 1: a bad spec, laid out alone and given to the checker.
+    for (const int per : {INT_MAX, INT_MAX - 1}) {
+        StairSpec s;
+        s.rise = 3.0;
+        s.run = 6.0;
+        s.maxPerFlight = per;
+        CHECK(layoutStair(s).fault == StairFault::BadSpec);
+        freshGraph(g);
+        ring(g);
+        const VerticalReport r = checkVerticalRoutes(g, flat.grid, measuredEnvelope(), VerticalLimits{}, s);
+        REQUIRE(r.faultCount == 1);
+        CHECK(r.faults[0].kind == VFaultKind::BadSpec);
+    }
+    // Both sides of every bound (pts 3.3-3.5).
+    {
+        StairSpec s;
+        s.rise = 3.0;
+        s.run = 6.0;
+        s.maxPerFlight = StairSpec::kMaxPerFlight;
+        CHECK(layoutStair(s).fault == StairFault::None);
+        s.maxPerFlight = StairSpec::kMaxPerFlight + 1;
+        CHECK(layoutStair(s).fault == StairFault::BadSpec);
+        s = StairSpec{};
+        s.rise = 1.0;
+        s.run = 2000.0;
+        s.riserLo = s.riserAim = StairSpec::kMinRiser;
+        s.riserHi = 0.02;
+        s.maxPerFlight = StairSpec::kMaxPerFlight;
+        CHECK(layoutStair(s).fault == StairFault::None);
+        s.riserLo = s.riserAim = StairSpec::kMinRiser * (1.0 - 1e-6);
+        CHECK(layoutStair(s).fault == StairFault::BadSpec);
+        s = StairSpec{};
+        s.rise = 3.0;
+        s.run = 20.0;
+        s.riserLo = 0.5;
+        s.riserAim = s.riserHi = StairSpec::kMaxRiser;
+        CHECK(layoutStair(s).fault == StairFault::None);
+        s.riserAim = s.riserHi = StairSpec::kMaxRiser * (1.0 + 1e-6);
+        CHECK(layoutStair(s).fault == StairFault::BadSpec);
+        // The riser count bound: rise / riserLo at 1e9 passes the bound (and then has too many risers); a rise
+        // that needs no more than the flights hold lays out.
+        s = StairSpec{};
+        s.run = 1.0e9;
+        s.rise = 1.0e9 * s.riserLo * (1.0 - 1e-12);
+        CHECK(layoutStair(s).fault == StairFault::TooManyRisers);
+    }
+    {
+        static float z4[4] = {0, 0, 0, 0};
+        GroundGrid gr;
+        gr.w = gr.h = 2;
+        gr.z = z4;
+        gr.cell = GroundGrid::kMinCell;
+        CHECK(gr.valid());
+        gr.cell = GroundGrid::kMinCell * (1.0 - 1e-9);
+        CHECK_FALSE(gr.valid());
+        gr.cell = GroundGrid::kMaxExtent / 2.0;
+        CHECK(gr.valid());
+        gr.cell = GroundGrid::kMaxExtent / 2.0 * (1.0 + 1e-9);
+        CHECK_FALSE(gr.valid());
+        gr.cell = std::nan("");
+        CHECK_FALSE(gr.valid());
+        gr.cell = HUGE_VAL;
+        CHECK_FALSE(gr.valid());
+        gr.cell = 1.0;
+        gr.x0 = -GroundGrid::kMaxOrigin;
+        gr.y0 = GroundGrid::kMaxOrigin;
+        CHECK(gr.valid());
+        gr.x0 = -GroundGrid::kMaxOrigin * (1.0 + 1e-9);
+        CHECK_FALSE(gr.valid());
+        gr.x0 = 0.0;
+        gr.y0 = std::nan("");
+        CHECK_FALSE(gr.valid());
+        gr.y0 = 0.0;
+        gr.w = 100001; // 100 001 m at 1 m
+        CHECK_FALSE(gr.valid());
+        gr.w = 2;
+        gr.h = 100001;
+        CHECK_FALSE(gr.valid());
+    }
+    for (int side = 0; side < 2; ++side) { // the coordinate bound: 1e6 m is a position, just past it is not
+        const double c = VerticalGraph::kMaxCoord * (side == 0 ? 1.0 : 1.0 + 1e-9);
+        freshGraph(g);
+        g.addNode({0, 0, 0});
+        g.addNode({c, -c, 0});
+        g.addNode({0, 0, -c});
+        g.addLink(0, 1, VLinkKind::Bridge);
+        g.addLink(1, 0, VLinkKind::Bridge);
+        g.addLink(0, 2, VLinkKind::Catch);
+        g.addLink(2, 0, VLinkKind::Catch);
+        const VerticalReport r = checkVerticalRoutes(g, flat.grid, measuredEnvelope());
+        CHECK(r.count(VFaultKind::BadPosition) == (side == 0 ? 0u : 2u));
+    }
+}
+
+TEST_CASE("vertical routes rule 4: the sample cap (ruling 19026 pt 3.4)") {
+    // A straight path along y = 0.5 from x = 0.5 on a 1 m grid at step 0.01: 100 L + 1 fixed samples and L
+    // x-line crossings. L 10381 is 1 048 482 samples, under the cap; L 10382 is 1 048 583, over it.
+    static float z[10400 * 2];
+    GroundGrid gr;
+    gr.w = 10400;
+    gr.h = 2;
+    gr.z = z;
+    static VerticalGraph g;
+    for (const int len : {10381, 10382}) {
+        CAPTURE(len);
+        freshGraph(g);
+        g.addNode({0.5, 0.5, 0.0});
+        g.addNode({0.5 + len, 0.5, 0.0});
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        g.addLink(0, 1, VLinkKind::Walk);
+        VerticalLimits lim;
+        lim.sampleStep = 0.01;
+        const VerticalReport r = checkVerticalRoutes(g, gr, measuredEnvelope(), lim);
+        if (len == 10381) {
+            CHECK(r.pass());
+            CHECK(r.ground[0] == VGroundOption::Follow);
+        } else {
+            REQUIRE(r.faultCount == 1);
+            CHECK(r.faults[0].kind == VFaultKind::GroundSampleCap);
+            CHECK(r.faults[0].value == doctest::Approx(101.0 * len + 1.0).epsilon(1e-6));
+            CHECK(r.faults[0].value > VerticalLimits::kMaxGroundSamples);
+            CHECK(r.ground[0] == VGroundOption::None);
+        }
+    }
+    // L082's size: 368 m at step 0.01 on the 1 m grid is about 37 000 samples, far under the cap.
+    CHECK(368.0 / 0.01 + 1.0 + 2.0 * 368.0 < VerticalLimits::kMaxGroundSamples / 20.0);
+    // A 10 m stretch denser than the windows hold (a zigzag of 0.004 m legs, 2 000 waypoints) is the same fault;
+    // with 1 000 waypoints it is judged.
+    static FlatGround flat;
+    for (const int pts : {1000, 2000}) {
+        CAPTURE(pts);
+        freshGraph(g);
+        g.addNode({5.0, 5.5, 0.0});
+        g.addNode({5.0, 5.5 + (pts % 2 == 0 ? 0.004 : 0.0), 0.0});
+        g.addLink(0, 1, VLinkKind::Walk, true);
+        for (int k = 1; k <= pts; ++k) CHECK(g.addPoint(5.0, 5.5 + (k % 2 == 1 ? 0.004 : 0.0)));
+        g.addLink(0, 1, VLinkKind::Walk);
+        VerticalLimits lim;
+        lim.sampleStep = 0.01;
+        const VerticalReport r = checkVerticalRoutes(g, flat.grid, measuredEnvelope(), lim);
+        if (pts == 1000) {
+            CHECK(r.pass());
+            CHECK(r.ground[0] == VGroundOption::Bench); // under 10 m long
+        } else {
+            REQUIRE(r.faultCount == 1);
+            CHECK(r.faults[0].kind == VFaultKind::GroundSampleCap);
+            CHECK(r.faults[0].value == doctest::Approx(-1.0));
+        }
+    }
 }
