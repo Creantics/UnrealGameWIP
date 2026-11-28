@@ -1496,6 +1496,290 @@ bool WriteNavTiles(const ARecastNavMesh& NavMesh, double Side, const FString& Fi
 	return FFileHelper::SaveStringToFile(Csv, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 }
 
+// -IslandCensus: a point the census puts on the navmesh, a goal or a district spawn (plan frame, m).
+struct FCensusPoint
+{
+	FString What;
+	double X = 0.0;
+	double Y = 0.0;
+	double Z = 0.0;
+	bool bHeld = false; // a held goal: listed apart by the reach check, not walked
+};
+
+// -IslandCensus=<folder>: tables on the loaded navmesh, nothing saved. The islands are FTGatherNavIslands' with the
+// sea -Coverage uses (SeaLevel, m; ftcore::kNoSea for none), numbered as CheckCoverage numbers them (#1 the largest).
+// islands.csv: every island with its share of the islands' area and of all the navmesh's; island_bands.csv: counts
+// and area by size. points.csv: each point, whether it projects onto the navmesh (kNavProjectExtent), its height over
+// the spot it projects to, and that poly's island. boundary.csv: every edge of Points[Home]'s island that links to no
+// poly (GetPolyEdges gives an edge once per link), whether it lies on its tile's border, and across it, among the
+// polys of the 3 by 3 tiles round its tile that are off that island, the one nearest in plan from the edge's middle
+// (GetClosestPointOnPoly) with its gap and height step, and the least step within the agent radius. agent.csv: the
+// agent values per resolution. One log line per table; the last gives the measures for the readings. Allocates:
+// build time only.
+bool WriteIslandCensus(const UNavigationSystemV1& Nav, const ARecastNavMesh& NavMesh, double Side, double SeaLevel,
+	const TArray<FCensusPoint>& Points, int32 Home, const FString& Folder)
+{
+	const auto PlanOf = [Side](const FVector& At) { return ftcore::MassingVec{At.X / 100.0 + Side * 0.5, Side * 0.5 - At.Y / 100.0, At.Z / 100.0}; };
+	FFTNavIslands Islands;
+	FTGatherNavIslands(NavMesh, PlanOf, SeaLevel, Islands);
+	const ftcore::NavIslandSet& Set = Islands.Set;
+	const double AllArea = Islands.UnderSea.area + Set.area;
+	bool bAll = true;
+	const auto Save = [&Folder, &bAll](const TCHAR* Name, const FString& Csv) {
+		const FString File = FPaths::Combine(Folder, Name);
+		const bool bWrote = FFileHelper::SaveStringToFile(Csv, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		bAll = bAll && bWrote;
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: %s %s."), bWrote ? TEXT("wrote") : TEXT("couldn't write"), *File);
+	};
+
+	// pt 4 item 1: the islands and their sizes.
+	const double LargestShare = Set.islands.empty() || Set.area <= 0.0 ? 0.0 : Set.islands[0].area / Set.area;
+	{
+		FString Csv = TEXT("island,area_m2,share_of_islands,share_of_all,polys,cx,cy,zmin,zmax\n");
+		for (size_t I = 0; I < Set.islands.size(); ++I)
+		{
+			const ftcore::NavIsland& Is = Set.islands[I];
+			Csv += FString::Printf(TEXT("%d,%.3f,%.6f,%.6f,%d,%.2f,%.2f,%.2f,%.2f\n"), static_cast<int32>(I) + 1, Is.area,
+				Set.area > 0.0 ? Is.area / Set.area : 0.0, AllArea > 0.0 ? Is.area / AllArea : 0.0, static_cast<int32>(Is.polys), Is.cx, Is.cy,
+				Is.zMin, Is.zMax);
+		}
+		Save(TEXT("islands.csv"), Csv);
+		const double Bands[] = {0.0, 1.0, 10.0, 50.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0};
+		constexpr int32 NumBands = UE_ARRAY_COUNT(Bands);
+		int32 Count[NumBands] = {};
+		double Area[NumBands] = {};
+		for (const ftcore::NavIsland& Is : Set.islands)
+		{
+			int32 B = NumBands - 1;
+			while (B > 0 && Is.area < Bands[B])
+			{
+				--B;
+			}
+			++Count[B];
+			Area[B] += Is.area;
+		}
+		FString BandCsv = TEXT("from_m2,to_m2,islands,area_m2,share_of_islands\n");
+		for (int32 B = 0; B < NumBands; ++B)
+		{
+			BandCsv += FString::Printf(TEXT("%.0f,%s,%d,%.3f,%.6f\n"), Bands[B], B + 1 < NumBands ? *FString::Printf(TEXT("%.0f"), Bands[B + 1]) : TEXT("-"),
+				Count[B], Area[B], Set.area > 0.0 ? Area[B] / Set.area : 0.0);
+		}
+		Save(TEXT("island_bands.csv"), BandCsv);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: %d islands, %.3f m2 over %d polys (under the sea %.3f m2 left "
+			"out); the largest, #1, %.3f m2: %.1f%% of the islands' area, %.1f%% of all the navmesh's."), static_cast<int32>(Set.islands.size()), Set.area,
+			static_cast<int32>(Islands.Polys.size()), Islands.UnderSea.area, Set.islands.empty() ? 0.0 : Set.islands[0].area, 100.0 * LargestShare,
+			AllArea > 0.0 && !Set.islands.empty() ? 100.0 * Set.islands[0].area / AllArea : 0.0);
+	}
+
+	// pt 4 item 2: each goal and district spawn on the navmesh.
+	TArray<int64> PointIsland;
+	PointIsland.Init(-1, Points.Num());
+	{
+		FString Csv = TEXT("what,x,y,z,held,on_navmesh,mesh_x,mesh_y,mesh_z,z_over_mesh_m,island,island_area_m2,island_polys\n");
+		int32 On = 0;
+		TMap<int64, int32> PerIsland;
+		for (int32 P = 0; P < Points.Num(); ++P)
+		{
+			const FCensusPoint& Pt = Points[P];
+			FNavLocation Loc;
+			const bool bOn = Nav.ProjectPointToNavigation(Cm(ftcore::massingEnginePoint(Side, Pt.X, Pt.Y, Pt.Z)), Loc, kNavProjectExtent, &NavMesh);
+			const uint32* K = bOn ? Islands.IndexOf.Find(Loc.NodeRef) : nullptr;
+			const int64 Island = K ? static_cast<int64>(Set.islandOf[*K]) : -1;
+			PointIsland[P] = Island;
+			On += bOn ? 1 : 0;
+			PerIsland.FindOrAdd(Island) += 1;
+			const ftcore::MassingVec M = PlanOf(Loc.Location);
+			const ftcore::NavIsland* Is = Island >= 0 ? &Set.islands[static_cast<size_t>(Island)] : nullptr;
+			Csv += FString::Printf(TEXT("%s,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.3f,%.3f,%lld,%.3f,%d\n"), *Pt.What, Pt.X, Pt.Y, Pt.Z, Pt.bHeld ? 1 : 0, bOn ? 1 : 0,
+				bOn ? M.x : 0.0, bOn ? M.y : 0.0, bOn ? M.z : 0.0, bOn ? Pt.Z - M.z : 0.0, Island >= 0 ? Island + 1 : Island, Is ? Is->area : 0.0,
+				Is ? static_cast<int32>(Is->polys) : 0);
+		}
+		Save(TEXT("points.csv"), Csv);
+		FString Groups;
+		for (const TPair<int64, int32>& G : PerIsland)
+		{
+			Groups += G.Key >= 0 ? FString::Printf(TEXT(" #%lld: %d;"), G.Key + 1, G.Value) : FString::Printf(TEXT(" none: %d;"), G.Value);
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: %d of %d points on the navmesh; points per island:%s"), On,
+			Points.Num(), *Groups);
+	}
+
+	// pt 4 item 4: the agent values per resolution (cm and degrees).
+	double MaxStep = 0.0;
+	{
+		FString Csv = TEXT("resolution,cell_size_cm,cell_height_cm,agent_max_step_height_cm,agent_radius_cm,agent_height_cm,agent_max_slope_deg\n");
+		for (uint8 R = 0; R < static_cast<uint8>(ENavigationDataResolution::MAX); ++R)
+		{
+			const ENavigationDataResolution Res = static_cast<ENavigationDataResolution>(R);
+			MaxStep = FMath::Max(MaxStep, static_cast<double>(NavMesh.GetAgentMaxStepHeight(Res)));
+			Csv += FString::Printf(TEXT("%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n"), R, NavMesh.GetCellSize(Res), NavMesh.GetCellHeight(Res),
+				NavMesh.GetAgentMaxStepHeight(Res), NavMesh.AgentRadius, NavMesh.AgentHeight, NavMesh.AgentMaxSlope);
+		}
+		Save(TEXT("agent.csv"), Csv);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: agent radius %.3f cm, height %.3f cm, max slope %.3f deg; "
+			"the largest max step height over the resolutions %.3f cm."), NavMesh.AgentRadius, NavMesh.AgentHeight, NavMesh.AgentMaxSlope, MaxStep);
+	}
+
+	// pt 4 item 3: the boundary of Points[Home]'s island.
+	const int64 HomeIsland = Points.IsValidIndex(Home) ? PointIsland[Home] : -1;
+	if (HomeIsland < 0)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load -IslandCensus: no boundary table: the home point is on no island."));
+		return false;
+	}
+	TArray<FNavTileRef> TileRefs;
+	NavMesh.GetAllNavMeshTiles(TileRefs);
+	TMap<FIntPoint, TArray<FNavTileRef>> TilesAt;
+	TMap<NavNodeRef, FNavTileRef> HomeTile; // each home-island poly's tile
+	TArray<FNavPoly> TilePolys;
+	for (const FNavTileRef& Ref : TileRefs)
+	{
+		int32 X = 0, Y = 0, Layer = 0;
+		if (NavMesh.GetNavMeshTileXY(Ref, X, Y, Layer))
+		{
+			TilesAt.FindOrAdd(FIntPoint(X, Y)).Add(Ref);
+		}
+		TilePolys.Reset();
+		if (NavMesh.GetPolysInTile(Ref, TilePolys))
+		{
+			for (const FNavPoly& P : TilePolys)
+			{
+				const uint32* K = Islands.IndexOf.Find(P.Ref);
+				if (K && static_cast<int64>(Set.islandOf[*K]) == HomeIsland)
+				{
+					HomeTile.Add(P.Ref, Ref);
+				}
+			}
+		}
+	}
+	const double Radius = NavMesh.AgentRadius;
+	FString Csv = TEXT("poly,edge,ax,ay,az,bx,by,bz,length_m,tile_x,tile_y,tile_layer,on_tile_border,near_poly,near_island,near_gap_m,near_step_m,"
+		"low_poly,low_island,low_gap_m,low_step_m\n");
+	int32 Edges = 0;
+	double Length = 0.0, OnBorder = 0.0, BorderLinkable = 0.0, Linkable = 0.0, Unlinkable = 0.0;
+	TArray<FVector> Verts;
+	TArray<FNavigationPortalEdge> Links;
+	for (int32 I = 0; I < Islands.Refs.Num(); ++I)
+	{
+		if (static_cast<int64>(Set.islandOf[static_cast<size_t>(I)]) != HomeIsland)
+		{
+			continue;
+		}
+		const NavNodeRef Ref = Islands.Refs[I];
+		Verts.Reset();
+		Links.Reset();
+		const FNavTileRef* Tile = HomeTile.Find(Ref);
+		if (!Tile || !NavMesh.GetPolyVerts(Ref, Verts) || Verts.Num() < 3 || !NavMesh.GetPolyEdges(Ref, Links))
+		{
+			continue;
+		}
+		int32 TX = 0, TY = 0, TL = 0;
+		NavMesh.GetNavMeshTileXY(*Tile, TX, TY, TL);
+		const FBox Box = NavMesh.GetNavMeshTileBounds(*Tile);
+		for (int32 E = 0; E < Verts.Num(); ++E)
+		{
+			const FVector A = Verts[E], B = Verts[(E + 1) % Verts.Num()];
+			bool bLinked = false;
+			for (const FNavigationPortalEdge& L : Links)
+			{
+				bLinked = bLinked || (L.Left.Equals(A, 0.1) && L.Right.Equals(B, 0.1));
+			}
+			if (bLinked)
+			{
+				continue;
+			}
+			++Edges;
+			const double Len = FVector::Dist2D(A, B) / 100.0;
+			Length += Len;
+			const double Eps = 1.0;
+			const TCHAR* Border = FMath::Abs(A.X - Box.Min.X) < Eps && FMath::Abs(B.X - Box.Min.X) < Eps ? TEXT("plan x-")
+				: FMath::Abs(A.X - Box.Max.X) < Eps && FMath::Abs(B.X - Box.Max.X) < Eps ? TEXT("plan x+")
+				: FMath::Abs(A.Y - Box.Min.Y) < Eps && FMath::Abs(B.Y - Box.Min.Y) < Eps ? TEXT("plan y+")
+				: FMath::Abs(A.Y - Box.Max.Y) < Eps && FMath::Abs(B.Y - Box.Max.Y) < Eps ? TEXT("plan y-")
+				: TEXT("no");
+			const bool bBorder = FCString::Strcmp(Border, TEXT("no")) != 0;
+			OnBorder += bBorder ? Len : 0.0;
+			// Across the edge: the polys off this island in the 3 by 3 tiles round its own, every layer.
+			const FVector Mid = 0.5 * (A + B);
+			NavNodeRef NearRef = INVALID_NAVNODEREF, LowRef = INVALID_NAVNODEREF;
+			double NearGap = TNumericLimits<double>::Max(), NearStep = 0.0, LowGap = 0.0, LowStep = TNumericLimits<double>::Max(), LowSigned = 0.0;
+			for (int32 DX = -1; DX <= 1; ++DX)
+			{
+				for (int32 DY = -1; DY <= 1; ++DY)
+				{
+					const TArray<FNavTileRef>* Near = TilesAt.Find(FIntPoint(TX + DX, TY + DY));
+					if (!Near)
+					{
+						continue;
+					}
+					for (const FNavTileRef& T : *Near)
+					{
+						TilePolys.Reset();
+						if (!NavMesh.GetPolysInTile(T, TilePolys))
+						{
+							continue;
+						}
+						for (const FNavPoly& C : TilePolys)
+						{
+							const uint32* K = Islands.IndexOf.Find(C.Ref);
+							if (C.Ref == Ref || (K && static_cast<int64>(Set.islandOf[*K]) == HomeIsland))
+							{
+								continue;
+							}
+							FVector At;
+							if (!NavMesh.GetClosestPointOnPoly(C.Ref, Mid, At))
+							{
+								continue;
+							}
+							const double Gap = FVector::Dist2D(Mid, At) / 100.0, Step = (At.Z - Mid.Z) / 100.0;
+							if (Gap < NearGap || (Gap == NearGap && FMath::Abs(Step) < FMath::Abs(NearStep)))
+							{
+								NearRef = C.Ref;
+								NearGap = Gap;
+								NearStep = Step;
+							}
+							if (Gap * 100.0 <= Radius && FMath::Abs(Step) < LowStep)
+							{
+								LowRef = C.Ref;
+								LowGap = Gap;
+								LowStep = FMath::Abs(Step);
+								LowSigned = Step;
+							}
+						}
+					}
+				}
+			}
+			const auto IslandOf = [&Islands, &Set](NavNodeRef R) -> int64 {
+				if (R == INVALID_NAVNODEREF)
+				{
+					return 0;
+				}
+				const uint32* K = Islands.IndexOf.Find(R);
+				return K ? static_cast<int64>(Set.islandOf[*K]) + 1 : -1; // -1: a poly left out under the sea
+			};
+			const bool bLinkable = LowRef != INVALID_NAVNODEREF && LowStep * 100.0 <= MaxStep;
+			Linkable += bLinkable ? Len : 0.0;
+			Unlinkable += bLinkable ? 0.0 : Len;
+			BorderLinkable += bLinkable && bBorder ? Len : 0.0;
+			const ftcore::MassingVec PA = PlanOf(A), PB = PlanOf(B);
+			Csv += FString::Printf(TEXT("%llu,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%d,%d,%s,%llu,%lld,%.3f,%.3f,%llu,%lld,%.3f,%.3f\n"),
+				static_cast<unsigned long long>(Ref), E, PA.x, PA.y, PA.z, PB.x, PB.y, PB.z, Len, TX, TY, TL, Border,
+				static_cast<unsigned long long>(NearRef), IslandOf(NearRef), NearRef != INVALID_NAVNODEREF ? NearGap : -1.0, NearStep,
+				static_cast<unsigned long long>(LowRef), IslandOf(LowRef), LowRef != INVALID_NAVNODEREF ? LowGap : -1.0,
+				LowRef != INVALID_NAVNODEREF ? LowSigned : 0.0);
+		}
+	}
+	Save(TEXT("boundary.csv"), Csv);
+	const ftcore::NavIsland& HomeIs = Set.islands[static_cast<size_t>(HomeIsland)];
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: the home island #%lld, %.3f m2 over %d polys: %d edges link to "
+		"no poly, %.2f m; %.2f m of them (%.1f%%) on tile borders. Reading (a)'s measure: %.2f m (%.1f%%) on tile borders with a poly off the "
+		"island within the agent radius (%.1f cm) at a step within %.1f cm; %.2f m in all with one. Reading (b)'s: %.2f m (%.1f%%) with none. "
+		"Reading (c)'s: the largest island holds %.1f%% of the islands' area."), HomeIsland + 1, HomeIs.area, static_cast<int32>(HomeIs.polys), Edges,
+		Length, OnBorder, Length > 0.0 ? 100.0 * OnBorder / Length : 0.0, BorderLinkable, Length > 0.0 ? 100.0 * BorderLinkable / Length : 0.0, Radius,
+		MaxStep, Linkable, Unlinkable, Length > 0.0 ? 100.0 * Unlinkable / Length : 0.0, 100.0 * LargestShare);
+	return bAll;
+}
+
 // The frontage blockers against the built navmesh: how many have walkable navmesh inside them (0 when they cut it, as
 // they should). Each blocker's footprint, turned by its rot, is sampled on an inset 3 by 3 grid (0 and 0.6 of its half
 // sizes each way); a point is projected with a reach of 5 cm across, from 0.3 m under the blocker's foot to 0.25 m under
@@ -2105,7 +2389,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 #if WITH_EDITOR
 	const double RunStart = FPlatformTime::Seconds();
 	FString HeightFile, BoxesFile, WallsFile, GoalsFile, KitFile, DumpFile, EntryText, LookText, WorldText;
-	FString TourFile, CoverageFile, ReadBackFile, NavTilesFile;
+	FString TourFile, CoverageFile, ReadBackFile, NavTilesFile, IslandCensusFolder;
 	FString MapName = TEXT("World_Massing");
 	// -MeshCache=<long package path>: the sloped boxes' meshes cached there (WarmSlopedCache); -BudgetMinutes=N: past N
 	// minutes the cache stops after a saved chunk and the run exits 2 before the map is touched (0: no budget). A long
@@ -2141,6 +2425,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("Tour="), TourFile);
 	FParse::Value(*Params, TEXT("Coverage="), CoverageFile);
 	FParse::Value(*Params, TEXT("NavTiles="), NavTilesFile);
+	FParse::Value(*Params, TEXT("IslandCensus="), IslandCensusFolder);
 	FParse::Value(*Params, TEXT("ReadBack="), ReadBackFile);
 	// The separator flag is off so "x,y,z" keeps its commas.
 	FParse::Value(*Params, TEXT("Entry="), EntryText, false);
@@ -3152,6 +3437,25 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			const bool bWrote = WriteNavTiles(*NavMesh, Side, NavTilesFile, TileFan, TileShoelace, TilePolys);
 			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -NavTiles: %s %s; %d polys, fan %.3f m2, shoelace %.3f m2."),
 				bWrote ? TEXT("wrote") : TEXT("couldn't write"), *NavTilesFile, TilePolys, TileFan, TileShoelace);
+		}
+		if (!IslandCensusFolder.IsEmpty())
+		{
+			// The goals, the district spawns (district 0's is the home island's point) and the entry, as the reach check walks them.
+			TArray<FCensusPoint> CensusPoints;
+			for (const FGoal& Goal : Goals)
+			{
+				CensusPoints.Add({TEXT("goal ") + Goal.Id, Goal.X, Goal.Y, Goal.Z, Goal.HeldAt != INDEX_NONE});
+			}
+			const int32 Home = CensusPoints.Num();
+			for (int32 D = 0; D < Places.Num(); ++D)
+			{
+				CensusPoints.Add({FString::Printf(TEXT("district %d's spawn"), D), Places[D].SpawnX, Places[D].SpawnY, Places[D].SpawnFloor, false});
+			}
+			CensusPoints.Add({TEXT("entry"), Entry[0], Entry[1], Entry[2], false});
+			const bool bCensus = WriteIslandCensus(*Nav, *NavMesh, Side, bSea || bSavedSea ? LoadSeaLevel : ftcore::kNoSea, CensusPoints,
+				Places.Num() > 0 ? Home : INDEX_NONE, IslandCensusFolder);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -IslandCensus: %s in %s."), bCensus ? TEXT("every table written")
+				: TEXT("not every table written"), *IslandCensusFolder);
 		}
 		const int32 LoadCoverageFails = CoverageFile.IsEmpty()
 			? 0
