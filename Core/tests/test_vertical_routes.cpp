@@ -1535,3 +1535,44 @@ TEST_CASE("vertical routes rule 4: a level path over a 2.4 m valley is a Follow 
         CHECK(r.ground[0] == VGroundOption::Follow);
     }
 }
+
+TEST_CASE("vertical routes rule 4: a window ending at the path end is read from behind at the last sample (ruling 19874)") {
+    // The mirrored ramps of the case above, cut so the worst window ends exactly at the path end (a kink on a grid
+    // line) and starts between samples. No window ahead reaches past the end, so only the end behind read at the
+    // last sample finds it.
+    static float z[64 * 64];
+    static float z1[200 * 4];
+    for (const double step : kSteps6) {
+        CAPTURE(step);
+        // The 10 m rule: the worst window is x 13.25-23.25, and the path ends at x 23.25.
+        const double s2 = 0.202 / 7.0;
+        const auto f10 = [s2](double x) { return x <= 7.5 ? 0.0 : x <= 10.5 ? 0.4 * (x - 7.5) : 1.2 + s2 * (x - 10.5); };
+        const GroundGrid gr = fillGrid(z, 0.75, [&](int i, int) { return f10(30.75 - 0.75 * i); });
+        const double xa = 0.45, xb = 23.25;
+        VerticalLimits noBench = groundOnly(step);
+        noBench.benchCutFill = 0.1;
+        const VerticalReport n = walkPairLim(gr, {xa, 7.6, f10(30.75 - xa)}, {xb, 7.6, f10(30.75 - xb)}, noBench);
+        REQUIRE(n.count(VFaultKind::GroundNotFollowed) == 2);
+        CHECK(n.faults[0].value == doctest::Approx(1.402).epsilon(1e-5));
+        // The 1 m rule alone on a 0.075 m grid 200 x 4, mirrored about x 13.65 so the path is over 10 m: the worst
+        // 1 m is x 9.65-10.65, and the path ends at x 10.65.
+        const double g2 = 0.152 / 0.7;
+        const auto f1 = [g2](double x) { return x <= 3.0 ? 0.0 : x <= 3.3 ? (x - 3.0) : 0.3 + g2 * (x - 3.3); };
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 200; ++i)
+                z1[j * 200 + i] = static_cast<float>(f1(13.65 - 0.075 * i));
+        GroundGrid g1;
+        g1.cell = 0.075;
+        g1.w = 200;
+        g1.h = 4;
+        g1.z = z1;
+        const double ya = 0.34, yb = 10.65;
+        VerticalLimits lim = groundOnly(step);
+        lim.groundGrade = 1e3;
+        lim.benchCutFill = 0.01;
+        const VerticalReport r = walkPairLim(g1, {ya, 0.1, f1(13.65 - ya)}, {yb, 0.1, f1(13.65 - yb)}, lim);
+        REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 2);
+        CHECK(r.faults[0].value == doctest::Approx(0.452).epsilon(1e-5));
+        CHECK(r.ground[0] == VGroundOption::None);
+    }
+}
