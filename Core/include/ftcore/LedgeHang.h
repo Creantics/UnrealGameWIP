@@ -19,6 +19,18 @@
 // within 180 - intoFace of it). After a drop no ledge is caught for regrab seconds, so the body falls clear
 // of the one it let go of.
 //
+// Drop to hang (fromTop 1; 0, off, until its clips land): a body walking off a ledge's top slowly, crouch held and
+// the stick pushed out over the edge (within intoFace of the way out, at least stickShare), turns and lowers into a
+// hang on the lip instead of falling, when the drop below is more than the step down (the traversal's maxDrop):
+//   if (ledge.canDropToHang(s, top, maxDrop)) { play the lower clip; ledge.hangFromTop(s); }
+// From there it hangs, climbs and drops as a caught ledge does, except that a stick still held out from the walk
+// off doesn't drop it until the stick has gone under stickShare once (a crouch press drops at once).
+// safeFromHang(edgeDrop, rollDrop) says whether letting go lands within the landing's rollDrop: the drop less
+// hangReach (the hands on the lip to the feet below them). hangReach has no built-in value: it is the lower clip's,
+// and the reader refuses fromTop 1 without it.
+// Open: the input (crouch held while walking off slowly) is a default taken to build on, not a design ruling; a
+// press at the edge is the other choice.
+//
 // Seconds, degrees and cm/s. Fixed size: nothing allocates.
 
 #include "ftcore/Api.h"
@@ -36,6 +48,9 @@ struct LedgeTuning {
     float intoFace = 50.f;    // degrees either side of the way into the face that count as into it
     float dropPush = 80.f;    // cm/s the body is pushed away from the face as it lets go
     float regrab = 0.5f;      // no ledge is caught this long after a drop (s)
+    float fromTop = 0.f;      // 1: a walk off a ledge's top may lower into a hang; 0: off
+    float hangReach = -1.f;   // cm from the hands on the lip to the feet below them; no default (< 0: not given)
+    float topMaxSpeed = 150.f; // cm/s: no faster than this walking off (a placeholder until the clips land)
 };
 
 // What the player asks for, each frame.
@@ -47,11 +62,22 @@ struct LedgeInput {
     float stickOff = 0.f;      // degrees from the way into the face to the way the stick points
 };
 
+// The walk off a ledge's top, each frame the host's edge probe finds one.
+struct LedgeTopInput {
+    float edgeDrop = 0.f;    // cm from the floor stood on down to the floor below the lip
+    bool lip = false;        // the probe found a lip the hands can hang from
+    float speed = 0.f;       // cm/s along the ground
+    bool crouchHeld = false; // crouch held
+    float stick = 0.f;       // how far the stick is pushed (0 to 1)
+    float stickOff = 0.f;    // degrees from the way out over the edge to the way the stick points
+};
+
 struct LedgeState {
     LedgePhase phase = LedgePhase::None;
     float time = 0.f;     // how long it has been in its phase (s)
     float regrab = 0.f;   // left before a ledge may be caught again (s)
     bool through = false; // it climbed straight through at the catch, without hanging
+    bool rearm = false;   // hung from the top: the stick pulled away doesn't drop until it has gone neutral once
     bool holding() const { return phase == LedgePhase::Hanging || phase == LedgePhase::Climbing; }
 };
 
@@ -69,6 +95,14 @@ public:
     FTCORE_API void step(LedgeState& s, const LedgeInput& in, float dt) const;
     // The climb is done (the catch clip handed the body back): None.
     FTCORE_API void finish(LedgeState& s) const;
+    // Whether a walk off a ledge's top lowers into a hang now (fromTop on, hangReach given, not on a ledge, the
+    // regrab gone, a lip, crouch held, the stick out over the edge, slow enough, the drop more than maxDrop cm).
+    FTCORE_API bool canDropToHang(const LedgeState& s, const LedgeTopInput& in, float maxDrop) const;
+    // Lowered from the top: Hanging, not through, the stick rearming.
+    FTCORE_API void hangFromTop(LedgeState& s) const;
+    // Whether letting go of a hang over edgeDrop cm lands within rollDrop: edgeDrop - hangReach <= rollDrop.
+    // False while hangReach isn't given.
+    FTCORE_API bool safeFromHang(float edgeDrop, float rollDrop) const;
     // Whether the stick asks into the face (climb) or away from it (drop).
     FTCORE_API bool stickInto(const LedgeInput& in) const;
     FTCORE_API bool stickAway(const LedgeInput& in) const;

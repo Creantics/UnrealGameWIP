@@ -21,6 +21,7 @@
     "needsDirection": 0
   },
   "ledge": {
-    "hang": 1, "minHang": 0.2, "stickShare": 0.5, "intoFace": 50, "dropPush": 80, "regrab": 0.5
+    "hang": 1, "minHang": 0.2, "stickShare": 0.5, "intoFace": 50, "dropPush": 80, "regrab": 0.5,
+    "fromTop": 0, "topMaxSpeed": 150
   }
 }

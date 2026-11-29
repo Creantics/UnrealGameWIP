@@ -126,13 +126,20 @@ void readDodge(Reader& rd, const JsonValue& s, DodgeTuning& t) {
 
 void readLedge(Reader& rd, const JsonValue& s, LedgeTuning& t) {
     constexpr std::string_view n = "ledge";
-    rd.only(s, n, {"hang", "minHang", "stickShare", "intoFace", "dropPush", "regrab"});
+    rd.only(s, n, {"hang", "minHang", "stickShare", "intoFace", "dropPush", "regrab", "fromTop", "hangReach",
+                   "topMaxSpeed"});
     rd.number(s, n, "hang", t.hang, 0.0, 1.0);
     rd.number(s, n, "minHang", t.minHang, 0.0, 5.0);
     rd.number(s, n, "stickShare", t.stickShare, 0.0, 1.0);
     rd.number(s, n, "intoFace", t.intoFace, 0.0, 90.0);
     rd.number(s, n, "dropPush", t.dropPush, 0.0, 1000.0);
     rd.number(s, n, "regrab", t.regrab, 0.0, 5.0);
+    rd.number(s, n, "fromTop", t.fromTop, 0.0, 1.0);
+    rd.number(s, n, "hangReach", t.hangReach, 0.0, 500.0);
+    rd.number(s, n, "topMaxSpeed", t.topMaxSpeed, 0.0, 1000.0);
+    // hangReach has no default: drop to hang turned on in this file without one, or on with none read yet, is refused.
+    if (rd.ok && t.fromTop >= 0.5f && (t.hangReach < 0.f || (!s["fromTop"].isAbsent() && s["hangReach"].isAbsent())))
+        rd.fail(n, "hangReach", "needed with fromTop 1");
 }
 
 } // namespace

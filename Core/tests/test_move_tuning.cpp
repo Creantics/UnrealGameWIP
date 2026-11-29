@@ -28,6 +28,49 @@ TEST_CASE("The shipped Data/Movement/movement.json reads, and every move's secti
     CHECK(text.find("\"ledge\"") != std::string::npos);
     CHECK(t.ledge.hang == LedgeTuning{}.hang);
     CHECK(t.ledge.regrab == LedgeTuning{}.regrab);
+    // Drop to hang ships off, with no hangReach (it waits for the lower clip).
+    CHECK(text.find("\"fromTop\"") != std::string::npos);
+    CHECK(t.ledge.fromTop == 0.f);
+    CHECK(t.ledge.hangReach < 0.f);
+    CHECK(t.ledge.topMaxSpeed == LedgeTuning{}.topMaxSpeed);
+}
+
+TEST_CASE("Drop to hang's tunables: read and bounded; fromTop 1 is refused without a hangReach") {
+    MoveTuning t;
+    std::string error;
+    // Placeholder figures, not tuned.
+    REQUIRE(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 1, "hangReach": 60, "topMaxSpeed": 120}})", t, &error));
+    CHECK(t.ledge.fromTop == 1.f);
+    CHECK(t.ledge.hangReach == 60.f);
+    CHECK(t.ledge.topMaxSpeed == 120.f);
+
+    MoveTuning u;
+    u.ledge.regrab = 0.7f;
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 1}})", u, &error));
+    CHECK(error == "ledge.hangReach: needed with fromTop 1");
+    CHECK(u.ledge.fromTop == 0.f); // refused: nothing changed
+    CHECK(u.ledge.regrab == 0.7f);
+    // Turned on in this file, a hangReach kept from an earlier read doesn't count: the file must give it.
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 1}})", t, &error));
+    CHECK(error == "ledge.hangReach: needed with fromTop 1");
+    // On from an earlier read with its hangReach, a file that touches neither reads.
+    CHECK(importMoveTuning(R"({"version": 1, "ledge": {"regrab": 0.4}})", t, &error));
+    // On in tuning built in code with no hangReach, a file that touches neither is refused too.
+    MoveTuning v;
+    v.ledge.fromTop = 1.f;
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"regrab": 0.4}})", v, &error));
+    CHECK(error == "ledge.hangReach: needed with fromTop 1");
+    // fromTop 0 needs none.
+    MoveTuning w;
+    CHECK(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 0}})", w, &error));
+    // Bounds.
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 2, "hangReach": 60}})", w, &error));
+    CHECK(error == "ledge.fromTop: out of range");
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"fromTop": 1, "hangReach": -1}})", w, &error));
+    CHECK(error == "ledge.hangReach: out of range");
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"hangReach": 501}})", w, &error));
+    CHECK_FALSE(importMoveTuning(R"({"version": 1, "ledge": {"topMaxSpeed": 1001}})", w, &error));
+    CHECK(error == "ledge.topMaxSpeed: out of range");
 }
 
 TEST_CASE("A member left out keeps its default; one given is read") {
