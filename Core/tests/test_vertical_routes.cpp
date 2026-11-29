@@ -173,24 +173,30 @@ TEST_CASE("vertical routes rule 2: dead ends, lookouts and onward ends") {
 TEST_CASE("vertical routes rule 3: walk, bridge and stair grades") {
     static FlatGround ground;
     static VerticalGraph g;
-    // A small step is fine at any grade; a big rise needs 14 % or less.
+    // A rise over the step-up (0.25 m, ruling 18270 pt 4.4) passes at 14 % or less; over it, it needs a step aid.
     freshGraph(g);
     ring(g);
-    const int up = g.addNode({20, -4, 0.4}); // 0.4 m over 4 m: under the step-up
+    const int up = g.addNode({20, -4, 0.4}); // 0.4 m over 4 m: over the step-up, at 10 %
     g.addLink(1, up, VLinkKind::Walk);
     g.addLink(up, 1, VLinkKind::Walk);
     VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
-    CHECK(r.count(VFaultKind::WalkTooSteep) == 0);
+    CHECK(r.pass());
 
     freshGraph(g);
     ring(g);
-    const int hi = g.addNode({20, -10, 1.5}); // 1.5 m over 10 m = 15 %
+    const int hi = g.addNode({20, -10, 1.5}); // 1.5 m over 10 m = 15 %, no step aid
     const int steep = g.addLink(1, hi, VLinkKind::Walk);
     g.addLink(hi, 2, VLinkKind::Stair);
     r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
-    REQUIRE(r.count(VFaultKind::WalkTooSteep) == 1);
+    REQUIRE(r.count(VFaultKind::StepNoAid) == 1);
+    CHECK(r.count(VFaultKind::WalkTooSteep) == 0); // no longer raised (ruling 22234)
     CHECK(r.faults[0].index == steep);
-    CHECK(r.faults[0].value == doctest::Approx(0.15));
+    CHECK(r.faults[0].value == doctest::Approx(1.5));
+    // The same walk with risers under it (9 of 0.167) or a ramp passes.
+    g.link(static_cast<std::size_t>(steep)).stepAid = VStepAid::Risers;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).pass());
+    g.link(static_cast<std::size_t>(steep)).stepAid = VStepAid::Ramp;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).pass());
 
     freshGraph(g);
     ring(g);
@@ -259,7 +265,7 @@ TEST_CASE("vertical routes rule 4: a ground path follows the ground") {
         g.addLink(0, 1, VLinkKind::Walk, true);
         g.addLink(0, 1, VLinkKind::Stair);
         const VerticalReport r = checkVerticalRoutes(g, s20.grid, measuredEnvelope());
-        CHECK(r.count(VFaultKind::WalkTooSteep) == 1);
+        CHECK(r.count(VFaultKind::StepNoAid) == 1);
         REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 1);
         CHECK(r.faults[1].value == doctest::Approx(2.0).epsilon(0.01)); // the worst 10 m rise (ruling 19026 pt 5)
     }
@@ -528,27 +534,74 @@ TEST_CASE("vertical routes: loops over two components") {
 TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds") {
     static FlatGround ground;
     static VerticalGraph g;
-    // The step-up exemption (0.45 m, the navmesh step left open in ruling 18270 pt 4.4): 0.45 m over 1 m passes,
-    // 0.46 m over 1 m is a steep walk.
+    // The step-up (0.25 m, ruling 18270 pt 4.4): 0.25 m over 1 m passes, 0.26 m over 1 m with no step aid faults.
     for (int side = 0; side < 2; ++side) {
         freshGraph(g);
         ring(g);
-        const int s = g.addNode({21, 0, side == 0 ? 0.45 : 0.46});
+        const int s = g.addNode({21, 0, side == 0 ? 0.25 : 0.26});
         g.addLink(1, s, VLinkKind::Walk);
         g.addLink(s, 1, VLinkKind::Walk);
         const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
-        CHECK(r.count(VFaultKind::WalkTooSteep) == (side == 0 ? 0u : 2u));
+        CHECK(r.count(VFaultKind::StepNoAid) == (side == 0 ? 0u : 2u));
+        CHECK(r.count(VFaultKind::WalkTooSteep) == 0);
     }
-    // The A end's gap: lifted 0.46 m at the start faults, 0.45 m passes.
+    // The A end's gap (0.25 m, ruling 22234 pt 6): lifted 0.26 m at the start faults, 0.25 m passes.
     for (int side = 0; side < 2; ++side) {
         freshGraph(g);
         ring(g);
-        const int s = g.addNode({30, 10, side == 0 ? 0.45 : 0.46});
+        const int s = g.addNode({30, 10, side == 0 ? 0.25 : 0.26});
         g.addLink(s, 1, VLinkKind::Walk, true);
         g.addLink(s, 2, VLinkKind::Walk);
         const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
         CHECK(r.count(VFaultKind::GroundGap) == (side == 0 ? 0u : 1u));
-        if (side == 1) CHECK(r.faults[0].value == doctest::Approx(0.46));
+        if (side == 1) CHECK(r.faults[0].value == doctest::Approx(0.26));
+    }
+    // The A end at the bound itself: the node's z is the checker's own bound expression (groundGap + 1e-9) and the
+    // flat ground is 0, so the gap equals the bound bit for bit; within the gap (>, not >=).
+    {
+        const VerticalLimits lim;
+        const double atBound = lim.groundGap + 1e-9;
+        freshGraph(g);
+        ring(g);
+        const int s = g.addNode({30, 10, atBound});
+        g.addLink(s, 1, VLinkKind::Walk, true);
+        g.addLink(s, 2, VLinkKind::Walk);
+        const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope(), lim);
+        CHECK(r.count(VFaultKind::GroundGap) == 0);
+        CHECK(r.count(VFaultKind::StepNoAid) == 0);
+    }
+    // A step aid under an end gap (ruling 22234 pt 6): each end is judged on its own, and the larger failing end is
+    // the fault's value. A 6 m ground path between two lifted nodes, each joined to the ring.
+    {
+        const auto ends = [&](double za, double zb, VStepAid aid) {
+            freshGraph(g);
+            ring(g);
+            const int a = g.addNode({30, 10, za});
+            const int b = g.addNode({30, 16, zb});
+            g.link(static_cast<std::size_t>(g.addLink(a, b, VLinkKind::Walk, true))).stepAid = aid;
+            g.addLink(a, 1, VLinkKind::Walk);
+            g.addLink(b, 2, VLinkKind::Walk);
+            return checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+        };
+        CHECK(ends(0.30, 0.0, VStepAid::Risers).pass()); // two risers of 0.15
+        CHECK(ends(0.30, 0.0, VStepAid::Ramp).pass());
+        VerticalReport r = ends(0.30, 0.0, VStepAid::None);
+        REQUIRE(r.count(VFaultKind::GroundGap) == 1);
+        CHECK(r.faults[0].value == doctest::Approx(0.30));
+        r = ends(0.30, 0.27, VStepAid::Risers); // 0.30 fits two risers; 0.27 fits none (one is over 0.17, two under 0.15)
+        REQUIRE(r.count(VFaultKind::StepNoRiserFits) == 1);
+        CHECK(r.count(VFaultKind::GroundGap) == 0);
+        CHECK(r.faults[0].value == doctest::Approx(0.27));
+        r = ends(0.0, 0.27, VStepAid::Risers); // the B end alone
+        REQUIRE(r.count(VFaultKind::StepNoRiserFits) == 1);
+        CHECK(r.faults[0].value == doctest::Approx(0.27));
+        r = ends(0.30, 0.27, VStepAid::None); // both fail: the larger is reported
+        REQUIRE(r.count(VFaultKind::GroundGap) == 1);
+        CHECK(r.faults[0].value == doctest::Approx(0.30));
+        r = ends(0.27, 0.30, VStepAid::None);
+        REQUIRE(r.count(VFaultKind::GroundGap) == 1);
+        CHECK(r.faults[0].value == doctest::Approx(0.30));
+        CHECK(ends(0.25, 0.25, VStepAid::None).pass()); // both ends at the gap
     }
     // A steep short path: 8 m on a 20 % slope, draped on the ground, has no window and fails as a bench on its
     // own grade; at 14 % it is a bench.
@@ -561,7 +614,7 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
         g.addLink(0, 1, VLinkKind::Stair);
         VerticalReport r = checkVerticalRoutes(g, s20.grid, measuredEnvelope());
         REQUIRE(r.count(VFaultKind::GroundNotFollowed) == 1);
-        CHECK(r.count(VFaultKind::WalkTooSteep) == 1);
+        CHECK(r.count(VFaultKind::StepNoAid) == 1);
         static SlopeGround s14(0.14);
         freshGraph(g);
         g.addNode({10, 10, 1.4});
@@ -572,6 +625,77 @@ TEST_CASE("vertical routes: step-up, ground gaps and short paths at their bounds
         CHECK(r.pass());
         CHECK(r.ground[0] == VGroundOption::Bench);
     }
+}
+
+TEST_CASE("vertical routes rule 3: a step over 0.25 m takes a riser count or a ramp (rulings 18270 pt 4.4, 22006 pt 4)") {
+    static FlatGround ground;
+    static VerticalGraph g;
+    // A walk 1 m from the ring to a node at height h and back, both with the same aid.
+    const auto step = [&](double h, VStepAid aid) {
+        freshGraph(g);
+        ring(g);
+        const int s = g.addNode({21, 0, h});
+        g.link(static_cast<std::size_t>(g.addLink(1, s, VLinkKind::Walk))).stepAid = aid;
+        g.link(static_cast<std::size_t>(g.addLink(s, 1, VLinkKind::Walk))).stepAid = aid;
+        return checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    };
+    CHECK(step(0.25, VStepAid::None).pass());
+    VerticalReport r = step(0.26, VStepAid::None);
+    REQUIRE(r.count(VFaultKind::StepNoAid) == 2);
+    CHECK(r.faults[0].value == doctest::Approx(0.26));
+    CHECK(step(0.30, VStepAid::Risers).pass()); // 2 x 0.15
+    CHECK(step(0.34, VStepAid::Risers).pass()); // 2 x 0.17
+    r = step(0.27, VStepAid::Risers);           // 1 riser is over 0.17, 2 are under 0.15
+    REQUIRE(r.count(VFaultKind::StepNoRiserFits) == 2);
+    CHECK(r.faults[0].value == doctest::Approx(0.27));
+    CHECK(step(0.35, VStepAid::Risers).count(VFaultKind::StepNoRiserFits) == 2);
+    CHECK(step(0.27, VStepAid::Ramp).pass());
+    // The riser count is held to the flight length (16): 16 x 0.17 = 2.72 m fits, 2.73 m needs 17.
+    CHECK(step(2.72, VStepAid::Risers).pass());
+    CHECK(step(2.73, VStepAid::Risers).count(VFaultKind::StepNoRiserFits) == 2);
+    // The helper on its own: a step of no height takes no riser count (at least one riser).
+    const StairSpec spec;
+    CHECK(vertical_detail::stepAidFault(0.0, VStepAid::Risers, spec) == 2);
+    CHECK(vertical_detail::stepAidFault(0.0, VStepAid::Ramp, spec) == 0);
+    CHECK(vertical_detail::stepAidFault(0.0, VStepAid::None, spec) == 1);
+}
+
+TEST_CASE("vertical routes rule 4: Follow's 1 m rise is followRise1, not the step-up (ruling 22234 pt 7)") {
+    static SlopeGround s10(0.10); // the ground rises 0.10 m in every 1 m
+    static VerticalGraph g;
+    freshGraph(g);
+    g.addNode({0, 10, 0.0});
+    g.addNode({40, 10, 4.0});
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    g.addLink(0, 1, VLinkKind::Walk, true);
+    VerticalLimits lim;
+    CHECK(lim.followRise1 == doctest::Approx(0.45));
+    CHECK(lim.stepUp == doctest::Approx(0.25));
+    lim.stepUp = 0.05; // under the ground's 1 m rise; Follow does not read it
+    VerticalReport r = checkVerticalRoutes(g, s10.grid, measuredEnvelope(), lim);
+    CHECK(r.pass());
+    CHECK(r.ground[0] == VGroundOption::Follow);
+    lim = VerticalLimits{};
+    lim.followRise1 = 0.09; // under the 1 m rise: no Follow; the even grade benches
+    r = checkVerticalRoutes(g, s10.grid, measuredEnvelope(), lim);
+    CHECK(r.pass());
+    CHECK(r.ground[0] == VGroundOption::Bench);
+    lim.followRise1 = 0.11;
+    CHECK(checkVerticalRoutes(g, s10.grid, measuredEnvelope(), lim).ground[0] == VGroundOption::Follow);
+    lim.followRise1 = NAN;
+    CHECK(checkVerticalRoutes(g, s10.grid, measuredEnvelope(), lim).count(VFaultKind::BadSpec) == 1);
+    // At the bound (<=), on ground whose 1 m rise is exact in float and double: 0.0625 m.
+    static SlopeGround s16(0.0625);
+    static VerticalGraph e;
+    freshGraph(e);
+    e.addNode({0, 10, 0.0});
+    e.addNode({40, 10, 2.5});
+    e.addLink(0, 1, VLinkKind::Walk, true);
+    lim = VerticalLimits{};
+    lim.followRise1 = 0.0625;
+    CHECK(checkVerticalRoutes(e, s16.grid, measuredEnvelope(), lim).ground[0] == VGroundOption::Follow);
+    lim.followRise1 = 0.0624;
+    CHECK(checkVerticalRoutes(e, s16.grid, measuredEnvelope(), lim).ground[0] == VGroundOption::Bench);
 }
 
 TEST_CASE("vertical routes rule 4: Follow or Bench, collinear legs, off the grid") {
@@ -927,6 +1051,27 @@ void checkJoined(const StairPlan& p, double rise) {
     }
     CHECK(sum == p.risers);
     CHECK(p.flights[p.flightCount - 1].toZ == doctest::Approx(rise));
+    // n - 1 treads a flight (ruling 22006 pt 2), and each landing's edges meet its flights' ends exactly: a straight
+    // landing from the flight below to the flight above, a far turn landing at both, a near turn landing out to the
+    // later of the two (ruling 22234 pt 9: the near landing's shorter flight takes n - 1 with the rest).
+    for (int i = 0; i < p.flightCount; ++i)
+        CHECK(std::fabs(p.flights[i].toRun - p.flights[i].fromRun) ==
+              doctest::Approx((p.flights[i].risers - 1) * p.tread));
+    for (int i = 0; i < p.landingCount; ++i) {
+        const StairLanding& l = p.landings[i];
+        const StairFlight& below = p.flights[i];
+        const StairFlight& above = p.flights[i + 1];
+        if (!l.spansLanes) {
+            CHECK(l.fromRun == doctest::Approx(below.toRun));
+            CHECK(l.fromRun + l.depth == doctest::Approx(above.fromRun));
+        } else if (below.reversed) {
+            CHECK(l.fromRun == doctest::Approx(0.0));
+            CHECK(l.fromRun + l.depth == doctest::Approx(std::fmax(below.toRun, above.fromRun)));
+        } else {
+            CHECK(l.fromRun == doctest::Approx(below.toRun));
+            CHECK(l.fromRun == doctest::Approx(above.fromRun));
+        }
+    }
     for (int i = 0; i < p.landingCount; ++i) {
         const StairLanding& l = p.landings[i];
         CHECK(l.depth >= 1.5 - 1e-9);
@@ -939,14 +1084,25 @@ void checkJoined(const StairPlan& p, double rise) {
         CHECK(p.flights[i + 1].fromZ == doctest::Approx(l.z));
     }
 }
+
+// A placed stair from its flights' risers, bottom first.
+PlacedStair placed(double rise, double run, bool switchback, const int* risers, int flights) {
+    PlacedStair ps;
+    ps.rise = rise;
+    ps.run = run;
+    ps.switchback = switchback;
+    ps.flightCount = flights;
+    for (int i = 0; i < flights && i < PlacedStair::kMaxFlights; ++i) ps.risers[i] = static_cast<std::uint16_t>(risers[i]);
+    return ps;
+}
 } // namespace
 
 TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     StairSpec s;
     // 3.0 m: ceil(3.0 / 0.165) = 19 risers of 0.158, flights of 10 and 9, one landing; straight needs
-    // 19 * 0.3 + 1.5 = 7.2 m, as the table check counts it.
+    // (19 - 2) * 0.3 + 1.5 = 6.6 m, n - 1 treads a flight (ruling 22006 pt 2).
     s.rise = 3.0;
-    s.run = 7.2;
+    s.run = 6.6;
     StairPlan p = layoutStair(s);
     checkJoined(p, 3.0);
     CHECK(p.risers == 19);
@@ -956,30 +1112,32 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     CHECK(p.flights[0].risers == 10);
     CHECK(p.flights[1].risers == 9);
     CHECK(p.landings[0].z == doctest::Approx(10 * 3.0 / 19));
-    CHECK(p.planRun == doctest::Approx(7.2));
+    CHECK(p.planRun == doctest::Approx(6.6));
     CHECK(p.planWidth == doctest::Approx(1.2));
+    s.run = 6.6 - 1e-6; // just short of it: a switchback
+    CHECK(layoutStair(s).switchback);
 
-    // 7.0 m of run is short of 7.2: a switchback of two flights (10 treads and the far turn landing, 4.5 m).
-    s.run = 7.0;
+    // 6.5 m of run is short of 6.6: a switchback of two flights (9 treads and the far turn landing, 4.2 m).
+    s.run = 6.5;
     p = layoutStair(s);
     checkJoined(p, 3.0);
     CHECK(p.switchback);
     CHECK(p.flightCount == 2);
     CHECK(p.planWidth == doctest::Approx(2.4));
-    CHECK(p.planRun == doctest::Approx(4.5));
+    CHECK(p.planRun == doctest::Approx(4.2));
     CHECK(p.flights[0].lane == 0);
     CHECK(p.flights[1].lane == 1);
     CHECK(p.flights[1].reversed);
     CHECK(p.landings[0].spansLanes);
 
-    // On a 4.0 m run only flights of 3 risers fit, and flights two apart would stack under 2.1 m: no fit.
+    // On a 4.0 m run only flights of 4 risers fit, and flights two apart would stack under 2.1 m: no fit.
     s.run = 4.0;
     CHECK(layoutStair(s).fault == StairFault::DoesNotFit);
     s.headroom = 0.4; // a test value only, to show the split
     p = layoutStair(s);
     checkJoined(p, 3.0);
     CHECK(p.switchback);
-    CHECK(p.flightCount == 7);
+    CHECK(p.flightCount == 5);
     CHECK(p.planRun <= 4.0 + 1e-9);
     s.headroom = StairSpec{}.headroom;
 
@@ -1000,7 +1158,7 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     checkJoined(p, 6.0);
     CHECK(p.switchback);
     CHECK(p.flightCount == 3);
-    CHECK(p.planRun == doctest::Approx(1.5 + 13 * 0.3 + 1.5));
+    CHECK(p.planRun == doctest::Approx(1.5 + 12 * 0.3 + 1.5)); // 6.6
     CHECK(p.landings[1].fromRun == doctest::Approx(0.0));
     CHECK(p.landings[1].depth == doctest::Approx(1.8));
 
@@ -1020,7 +1178,7 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     CHECK(p.flightCount >= 5);
 
     // Ruling 18270 pt 3.2: 7.70 m on a 6.06 m run. 47 risers as 10, 10, 9, 9, 9 in a five-flight
-    // switchback, two near landings of 1.8 m, 6.00 m of run, 2.79 m of headroom.
+    // switchback, two near landings of 1.8 m, 5.70 m of run (n - 1 treads), 2.79 m of headroom.
     s = StairSpec{};
     s.rise = 7.70;
     s.run = 6.06;
@@ -1029,9 +1187,9 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     CHECK(p.switchback);
     CHECK(p.risers == 47);
     REQUIRE(p.flightCount == 5);
-    const int l009[5] = {10, 10, 9, 9, 9};
-    for (int i = 0; i < 5; ++i) CHECK(p.flights[i].risers == l009[i]);
-    CHECK(p.planRun == doctest::Approx(6.00));
+    const int fiveFlights[5] = {10, 10, 9, 9, 9};
+    for (int i = 0; i < 5; ++i) CHECK(p.flights[i].risers == fiveFlights[i]);
+    CHECK(p.planRun == doctest::Approx(5.70));
     int nearCount = 0;
     for (int i = 0; i < p.landingCount; ++i)
         if (p.flights[i].reversed) {
@@ -1081,6 +1239,228 @@ TEST_CASE("stair layout: risers, flights, landings, straight and switchback") {
     CHECK(p.landingCount == 0);
 }
 
+TEST_CASE("stair layout: checkPlacedStair checks the flights as placed (ruling 22234 pts 2-5)") {
+    const StairSpec s;
+    // A 3-flight stair as placed: 3 flights of 16 on 7.70 m in a 7.50 m run, a switchback. 48 risers of 0.160417; the plan is
+    // 15 treads and two turn landings, 7.50 m; the least clearance is 31 risers, 4.973 m.
+    const int threeBy16[3] = {16, 16, 16};
+    StairPlan p = checkPlacedStair(placed(7.70, 7.50, true, threeBy16, 3), s);
+    checkJoined(p, 7.70);
+    CHECK(p.risers == 48);
+    CHECK(p.riser == doctest::Approx(0.160417).epsilon(1e-5));
+    CHECK(p.planRun == doctest::Approx(7.5));
+    CHECK(31 * p.riser == doctest::Approx(4.973).epsilon(1e-3));
+    CHECK(checkPlacedStair(placed(7.70, 7.4999, true, threeBy16, 3), s).fault == StairFault::DoesNotFit);
+    // A 4-flight stair as placed: 4 flights of 16 on 10.63 m in 7.50 m; least clearance 31 risers, 5.149 m.
+    const int fourBy16[4] = {16, 16, 16, 16};
+    p = checkPlacedStair(placed(10.63, 7.50, true, fourBy16, 4), s);
+    checkJoined(p, 10.63);
+    CHECK(p.planRun == doctest::Approx(7.5));
+    CHECK(31 * p.riser == doctest::Approx(5.149).epsilon(1e-3));
+    // The riser band at its bounds: 10 risers on 1.50 m (0.15) and 1.70 m (0.17) pass; 1.49 m and 1.71 m do not.
+    const int ten[1] = {10};
+    CHECK(checkPlacedStair(placed(1.50, 3.0, false, ten, 1), s).ok());
+    CHECK(checkPlacedStair(placed(1.70, 3.0, false, ten, 1), s).ok());
+    CHECK(checkPlacedStair(placed(-1.70, 3.0, false, ten, 1), s).ok()); // the rise's size
+    CHECK(checkPlacedStair(placed(1.49, 3.0, false, ten, 1), s).fault == StairFault::RiserOutOfBand);
+    CHECK(checkPlacedStair(placed(1.71, 3.0, false, ten, 1), s).fault == StairFault::RiserOutOfBand);
+    // A flight of 16 passes; 17 is over the flight length.
+    const int sixteen[1] = {16}, seventeen[1] = {17};
+    CHECK(checkPlacedStair(placed(2.56, 5.0, false, sixteen, 1), s).ok());
+    CHECK(checkPlacedStair(placed(2.72, 5.0, false, seventeen, 1), s).fault == StairFault::FlightTooLong);
+    // A flight over the spec's hard bound is a bad spec, not a long flight.
+    const int overBound[1] = {StairSpec::kMaxPerFlight + 1};
+    CHECK(checkPlacedStair(placed(2.72, 5.0, false, overBound, 1), s).fault == StairFault::BadSpec);
+    // A flight of no risers; no flights or too many; a switchback of one flight; no rise; no run.
+    const int withEmpty[2] = {10, 0};
+    CHECK(checkPlacedStair(placed(1.6, 9.0, false, withEmpty, 2), s).fault == StairFault::NoFlights);
+    CHECK(checkPlacedStair(placed(1.6, 9.0, false, ten, 0), s).fault == StairFault::BadSpec);
+    PlacedStair many = placed(1.6, 9.0, false, ten, 1);
+    many.flightCount = PlacedStair::kMaxFlights + 1;
+    CHECK(checkPlacedStair(many, s).fault == StairFault::BadSpec);
+    CHECK(checkPlacedStair(placed(1.6, 9.0, true, ten, 1), s).fault == StairFault::BadSpec);
+    CHECK(checkPlacedStair(placed(0.0, 9.0, false, ten, 1), s).fault == StairFault::NoRise);
+    CHECK(checkPlacedStair(placed(1.6, 0.0, false, ten, 1), s).fault == StairFault::NoRun);
+    // Straight plans: n - f treads and f - 1 landings. 10 and 10 on 3.2 m need (20 - 2) * 0.3 + 1.5 = 6.9 m.
+    const int twoTen[2] = {10, 10};
+    CHECK(checkPlacedStair(placed(3.2, 6.9, false, twoTen, 2), s).ok());
+    CHECK(checkPlacedStair(placed(3.2, 6.9 - 1e-6, false, twoTen, 2), s).fault == StairFault::DoesNotFit);
+    // Levels (ruling 22234 pt 5): 3, 5, 16 on 24 risers of 0.16 stacks 7 risers (1.12 m) over the bottom landing;
+    // layoutStair's own form for an even split, (2 * 8 - 1) risers = 2.4 m, would pass. Headroom 2.1 m sits between
+    // 7 and 20 risers.
+    const int uneven[3] = {3, 5, 16};
+    CHECK(checkPlacedStair(placed(3.84, 7.5, true, uneven, 3), s).fault == StairFault::Headroom);
+    StairSpec low = s;
+    low.headroom = 7 * 0.16;
+    CHECK(checkPlacedStair(placed(3.84, 7.5, true, uneven, 3), low).ok());
+    // 16, 16, 16, 3 on 51 risers of 0.16: the top pair sets the least, 18 risers; at it fits, half a riser over does
+    // not, half under does.
+    const int topShort[4] = {16, 16, 16, 3};
+    StairSpec at = s;
+    at.headroom = 18 * 0.16;
+    CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).ok());
+    at.headroom = 18.5 * 0.16;
+    CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).fault == StairFault::Headroom);
+    at.headroom = 17.5 * 0.16;
+    CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).ok());
+}
+
+TEST_CASE("stair layout: the near landing reaches the shorter flight's end under n - 1 (ruling 22234 pt 9)") {
+    // 16, 5, 16 as a switchback: the far edge is 1.5 + 15 * 0.3 = 6.0 m; the short reversed flight ends at 4.8 m and
+    // the near landing runs from 0 out to it, 4.8 m deep (with n treads it would stop 0.3 m short).
+    StairSpec s;
+    s.headroom = 0.4;
+    const int r[3] = {16, 5, 16};
+    const StairPlan p = checkPlacedStair(placed(37 * 0.16, 7.5, true, r, 3), s);
+    checkJoined(p, 37 * 0.16);
+    CHECK(p.flights[1].toRun == doctest::Approx(4.8));
+    CHECK(p.landings[1].fromRun == doctest::Approx(0.0));
+    CHECK(p.landings[1].depth == doctest::Approx(4.8));
+    CHECK(p.flights[2].fromRun == doctest::Approx(1.5));
+    // 16, 16, 16, 3: the near landing between the long flights is 1.5 m deep; the top 3-riser flight runs back 2
+    // treads from the far edge, to 5.4 m.
+    const int t[4] = {16, 16, 16, 3};
+    const StairPlan q = checkPlacedStair(placed(51 * 0.16, 7.5, true, t, 4), s);
+    checkJoined(q, 51 * 0.16);
+    CHECK(q.landings[1].depth == doctest::Approx(1.5));
+    CHECK(q.flights[3].fromRun == doctest::Approx(6.0));
+    CHECK(q.flights[3].toRun == doctest::Approx(5.4));
+}
+
+TEST_CASE("stair layout: every split layoutStair picks passes checkPlacedStair (ruling 22234 pt 4)") {
+    // Rises 0.15-15 m by 0.05 m, runs 0.5-30 m by 0.5 m, headroom 0.4, 2.1 and 4.0 m.
+    const double rooms[3] = {0.4, 2.1, 4.0};
+    int laid = 0, multi = 0, failed = 0;
+    for (int ri = 3; ri <= 300; ++ri)
+        for (int ui = 1; ui <= 60; ++ui)
+            for (const double room : rooms) {
+                StairSpec s;
+                s.rise = ri * 0.05;
+                s.run = ui * 0.5;
+                s.headroom = room;
+                const StairPlan p = layoutStair(s);
+                if (!p.ok()) continue;
+                ++laid;
+                if (p.switchback && p.flightCount > 2) ++multi;
+                PlacedStair ps;
+                ps.rise = s.rise;
+                ps.run = s.run;
+                ps.width = s.width;
+                ps.switchback = p.switchback;
+                ps.flightCount = p.flightCount;
+                for (int i = 0; i < p.flightCount; ++i) ps.risers[i] = static_cast<std::uint16_t>(p.flights[i].risers);
+                const StairPlan q = checkPlacedStair(ps, s);
+                const bool same = q.ok() && q.risers == p.risers && q.flightCount == p.flightCount &&
+                                  q.planRun == p.planRun && q.riser == p.riser;
+                if (!same && ++failed <= 3) {
+                    CAPTURE(s.rise);
+                    CAPTURE(s.run);
+                    CAPTURE(room);
+                    CHECK(same);
+                }
+            }
+    CHECK(failed == 0);
+    MESSAGE("sweep: ", laid, " laid out, ", multi, " switchbacks of three or more flights");
+    CHECK(laid > 40000);
+    CHECK(multi > 15000);
+}
+
+TEST_CASE("vertical routes rule 3: a stair's placed flights and its run (ruling 22234 pt 3)") {
+    static FlatGround ground;
+    static VerticalGraph g;
+    freshGraph(g);
+    ring(g);
+    const int t = g.addNode({20, -10, 7.70});
+    const int placedLink = g.addLink(1, t, VLinkKind::Stair); // placed: 3 x 16, a switchback, in 7.50 m
+    for (int k = 0; k < 3; ++k) CHECK(g.addFlight(16));
+    const int plain = g.addLink(t, 1, VLinkKind::Stair); // no flights: layoutStair on the node run, 10 m
+    VLink& pl = g.link(static_cast<std::size_t>(placedLink));
+    pl.switchback = true;
+    pl.stairRun = 7.5;
+    CHECK(g.link(static_cast<std::size_t>(placedLink)).flightCount == 3);
+    CHECK(g.flightRisers(static_cast<std::size_t>(placedLink), 2) == 16);
+    VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    CHECK(r.pass());
+    // The placed stair's run short of its plan.
+    pl.stairRun = 7.4999;
+    r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::StairDoesNotFit) == 1);
+    CHECK(r.faults[0].index == placedLink);
+    CHECK(r.faults[0].value == doctest::Approx(static_cast<double>(StairFault::DoesNotFit)));
+    // No run given: StairNoRun (ruling 22234 pt 3); a bad run: BadPosition, value 2.
+    pl.stairRun = -1.0;
+    r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::StairNoRun) == 1);
+    CHECK(r.faults[0].value == doctest::Approx(-1.0));
+    pl.stairRun = -0.5;
+    r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::BadPosition) == 1);
+    CHECK(r.faults[0].index == placedLink);
+    CHECK(r.faults[0].value == doctest::Approx(2.0));
+    CHECK(r.faultCount == 1); // the link is not judged further
+    pl.stairRun = NAN;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).count(VFaultKind::BadPosition) == 1);
+    pl.stairRun = INFINITY;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).count(VFaultKind::BadPosition) == 1);
+    pl.stairRun = 0.0; // given and zero: no run
+    r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::StairDoesNotFit) == 1);
+    CHECK(r.faults[0].value == doctest::Approx(static_cast<double>(StairFault::NoRun)));
+    pl.stairRun = 7.5;
+    // The unplaced stair takes a run when one is given: 6.0 m lays out (five flights, 5.70 m); 5.0 m does not.
+    VLink& un = g.link(static_cast<std::size_t>(plain));
+    un.stairRun = 6.0;
+    CHECK(checkVerticalRoutes(g, ground.grid, measuredEnvelope()).pass());
+    un.stairRun = 5.0;
+    r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::StairDoesNotFit) == 1);
+    CHECK(r.faults[0].index == plain);
+    CHECK(r.faults[0].value == doctest::Approx(5.0));
+}
+
+TEST_CASE("vertical routes rule 3: placed faults map to the graph's kinds, the StairFault as the value (ruling 22234 pt 3)") {
+    static FlatGround ground;
+    static VerticalGraph g;
+    // 3, 5, 16 placed as a switchback in 7.5 m up to height z, and an unplaced stair back down over 10 m.
+    const auto uneven = [&](double z) {
+        freshGraph(g);
+        ring(g);
+        const int up = g.addNode({20, -10, z});
+        g.addLink(1, up, VLinkKind::Stair);
+        for (const int n : {3, 5, 16}) CHECK(g.addFlight(static_cast<std::uint16_t>(n)));
+        g.link(4).switchback = true;
+        g.link(4).stairRun = 7.5;
+        g.addLink(up, 1, VLinkKind::Stair);
+        return checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    };
+    VerticalReport r = uneven(3.84); // 24 risers of 0.16: 7 risers stacked over the bottom landing
+    REQUIRE(r.count(VFaultKind::StairDoesNotFit) == 1);
+    CHECK(r.faults[0].index == 4);
+    CHECK(r.faults[0].value == doctest::Approx(static_cast<double>(StairFault::Headroom)));
+    CHECK(uneven(3.6).count(VFaultKind::StairDoesNotFit) == 1); // 0.15 risers: in band, the headroom still short
+    r = uneven(3.5);                                              // 0.146: out of band
+    REQUIRE(r.count(VFaultKind::StairNoFit) == 1);
+    CHECK(r.faults[0].index == 4);
+    CHECK(r.faults[0].value == doctest::Approx(static_cast<double>(StairFault::RiserOutOfBand)));
+}
+
+TEST_CASE("vertical routes rule 3: over 64 placed flights is BadSpec (ruling 22234 pt 3)") {
+    static FlatGround ground;
+    static VerticalGraph g;
+    freshGraph(g);
+    ring(g);
+    const int t = g.addNode({20, -10, 65 * 0.16});
+    const int many = g.addLink(1, t, VLinkKind::Stair);
+    for (int k = 0; k < PlacedStair::kMaxFlights + 1; ++k) CHECK(g.addFlight(1));
+    g.link(static_cast<std::size_t>(many)).switchback = true;
+    g.link(static_cast<std::size_t>(many)).stairRun = 100.0;
+    g.addLink(t, 1, VLinkKind::Stair); // unplaced: four flights of 16 in a switchback, 7.5 m of the 10 m run
+    const VerticalReport r = checkVerticalRoutes(g, ground.grid, measuredEnvelope());
+    REQUIRE(r.count(VFaultKind::StairNoFit) == 1);
+    CHECK(r.faults[0].index == many);
+    CHECK(r.faults[0].value == doctest::Approx(static_cast<double>(StairFault::BadSpec)));
+}
+
 TEST_CASE("vertical routes: the check and the layout allocate nothing") {
     static VerticalGraph g;
     freshGraph(g);
@@ -1091,12 +1471,16 @@ TEST_CASE("vertical routes: the check and the layout allocate nothing") {
     StairSpec s;
     s.rise = 6.0;
     s.run = 8.0;
+    const int threeBy16[3] = {16, 16, 16};
+    const PlacedStair ps = placed(7.70, 7.50, true, threeBy16, 3);
     const std::uint64_t before = ftcore_test::allocStats().count;
     const VerticalReport r = checkVerticalRoutes(g, ground.grid, env);
     const StairPlan p = layoutStair(s);
+    const StairPlan q = checkPlacedStair(ps, StairSpec{});
     const std::uint64_t after = ftcore_test::allocStats().count;
     CHECK(r.pass()); // the waypoint bends the last ring link; flat ground, so it still passes
     CHECK(p.ok());
+    CHECK(q.ok());
     if (ftcore_test::allocHookInstalled()) CHECK(after == before);
 }
 
