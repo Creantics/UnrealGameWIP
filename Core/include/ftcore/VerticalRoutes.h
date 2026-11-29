@@ -346,9 +346,10 @@ inline StairPlan layoutStair(const StairSpec& s) {
         for (int g = f > 1 ? f : 2; g <= n && g <= StairPlan::kMaxFlights; ++g) {
             if (planFits(switchbackPlan((n + g - 1) / g, g, s), s.run)) { f = g; fits = true; break; }
         }
-        // Stacked flights (from three on): the two shortest neighbours set the least clearance. This form picks;
-        // a placed split is checked by levels (checkPlacedStair).
-        if (fits && f > 2 && !headroomFits((2 * (n / f) - 1) * (s.rise / n), s.headroom)) fits = false;
+        // Stacked flights (from two on, ruling 23026 route (a)): the two shortest neighbours, and at even f twice the
+        // top flight, set the least clearance; on this split both are 2 * (n / f) risers. This form picks; a placed
+        // split is checked by levels and the top flight (checkPlacedStair).
+        if (fits && f >= 2 && !headroomFits((2 * (n / f) - 1) * (s.rise / n), s.headroom)) fits = false;
         if (!fits) { p.fault = StairFault::DoesNotFit; p.risers = 0; return p; }
         switchback = true;
     }
@@ -362,9 +363,10 @@ inline StairPlan layoutStair(const StairSpec& s) {
 // layoutStair's compares, and lays them out as layoutStair would. The spec's rise, run and width are not read; the
 // stair's are. In order: the spec, the flight count and each flight's bound (BadSpec), the rise (NoRise) and run
 // (NoRun), each flight's risers (NoFlights, FlightTooLong), the riser (RiserOutOfBand), the plan (DoesNotFit), and
-// for a switchback of three or more flights the headroom by levels (ruling 22234 pt 5): the least of
+// for a switchback the headroom (Headroom): by levels from three flights (ruling 22234 pt 5), the least of
 // (risers[k] + risers[k + 1] - 1) * riser over k = 0..f-2, which reads the bottom landing under flight 2 and the
-// upper floor over flight f-2 (Headroom).
+// upper floor over flight f-2; and at even f the top flight (ruling 23026 pt 3). At even f the upper floor's edge lies
+// over flight f-2's tread r[f-2] - r[f-1] when r[f-1] <= r[f-2], which leaves 2 * r[f-1] - 1 risers.
 inline StairPlan checkPlacedStair(const PlacedStair& ps, const StairSpec& s) {
     StairPlan p;
     p.tread = s.tread;
@@ -390,13 +392,18 @@ inline StairPlan checkPlacedStair(const PlacedStair& ps, const StairSpec& s) {
     p.riser = rise / n;
     const double plan = ps.switchback ? switchbackPlan(longest, f, s) : straightPlan(n, f, s);
     if (!planFits(plan, ps.run)) { p.fault = StairFault::DoesNotFit; return p; }
-    if (ps.switchback && f > 2) {
-        int least = ps.risers[0] + ps.risers[1];
-        for (int k = 1; k + 1 < f; ++k) {
+    if (ps.switchback) {
+        int least = 0; // 0: nothing reads
+        for (int k = 0; f > 2 && k + 1 < f; ++k) {
             const int pair = ps.risers[k] + ps.risers[k + 1];
-            least = pair < least ? pair : least;
+            least = least == 0 || pair < least ? pair : least;
         }
-        if (!headroomFits((least - 1) * p.riser, s.headroom)) { p.fault = StairFault::Headroom; return p; }
+        // Even f: the upper floor's edge is over flight f-2's (r[f-2] - r[f-1])-th tread (ruling 23026 pt 3).
+        if (f % 2 == 0 && ps.risers[f - 1] <= ps.risers[f - 2]) {
+            const int top = 2 * ps.risers[f - 1];
+            least = least == 0 || top < least ? top : least;
+        }
+        if (least > 0 && !headroomFits((least - 1) * p.riser, s.headroom)) { p.fault = StairFault::Headroom; return p; }
     }
     for (int i = 0; i < f; ++i) p.flights[i].risers = ps.risers[i];
     stair_detail::placeFlights(p, s, f, ps.switchback);

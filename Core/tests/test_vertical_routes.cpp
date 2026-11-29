@@ -1293,16 +1293,30 @@ TEST_CASE("stair layout: checkPlacedStair checks the flights as placed (ruling 2
     StairSpec low = s;
     low.headroom = 7 * 0.16;
     CHECK(checkPlacedStair(placed(3.84, 7.5, true, uneven, 3), low).ok());
-    // 16, 16, 16, 3 on 51 risers of 0.16: the top pair sets the least, 18 risers; at it fits, half a riser over does
+    // 16, 16, 16, 3 on 51 risers of 0.16 (ruling 23026 pt 3): the upper floor's edge is over flight 2's 13th tread,
+    // so the top flight sets the least, 2 * 3 - 1 = 5 risers (the pairs give 18); at it fits, half a riser over does
     // not, half under does.
     const int topShort[4] = {16, 16, 16, 3};
     StairSpec at = s;
-    at.headroom = 18 * 0.16;
+    at.headroom = 5 * 0.16;
     CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).ok());
-    at.headroom = 18.5 * 0.16;
+    at.headroom = 5.5 * 0.16;
     CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).fault == StairFault::Headroom);
-    at.headroom = 17.5 * 0.16;
+    at.headroom = 4.5 * 0.16;
     CHECK(checkPlacedStair(placed(8.16, 7.5, true, topShort, 4), at).ok());
+    // Two flights (ruling 23026 route (a)): 5, 5 on 1.6 m clears 2 * 5 - 1 = 9 risers (1.44 m), under 2.1 m.
+    const int fiveFive[2] = {5, 5};
+    CHECK(checkPlacedStair(placed(1.6, 7.5, true, fiveFive, 2), s).fault == StairFault::Headroom);
+    // 6, 5: the top flight is the shorter, 2 * 5 - 1 = 9 risers; at it fits, half a riser over does not.
+    const int sixFive[2] = {6, 5};
+    StairSpec two = s;
+    two.headroom = 9 * 0.16;
+    CHECK(checkPlacedStair(placed(1.76, 7.5, true, sixFive, 2), two).ok());
+    two.headroom = 9.5 * 0.16;
+    CHECK(checkPlacedStair(placed(1.76, 7.5, true, sixFive, 2), two).fault == StairFault::Headroom);
+    // 5, 6: the top flight is the longer, so the upper floor ends at the far edge and the top flight reads nothing.
+    const int fiveSix[2] = {5, 6};
+    CHECK(checkPlacedStair(placed(1.76, 7.5, true, fiveSix, 2), s).ok());
 }
 
 TEST_CASE("stair layout: the near landing reaches the shorter flight's end under n - 1 (ruling 22234 pt 9)") {
@@ -1330,7 +1344,7 @@ TEST_CASE("stair layout: the near landing reaches the shorter flight's end under
 TEST_CASE("stair layout: every split layoutStair picks passes checkPlacedStair (ruling 22234 pt 4)") {
     // Rises 0.15-15 m by 0.05 m, runs 0.5-30 m by 0.5 m, headroom 0.4, 2.1 and 4.0 m.
     const double rooms[3] = {0.4, 2.1, 4.0};
-    int laid = 0, multi = 0, failed = 0;
+    int laid = 0, multi = 0, twoFlights = 0, failed = 0;
     for (int ri = 3; ri <= 300; ++ri)
         for (int ui = 1; ui <= 60; ++ui)
             for (const double room : rooms) {
@@ -1342,6 +1356,7 @@ TEST_CASE("stair layout: every split layoutStair picks passes checkPlacedStair (
                 if (!p.ok()) continue;
                 ++laid;
                 if (p.switchback && p.flightCount > 2) ++multi;
+                if (p.switchback && p.flightCount == 2) ++twoFlights;
                 PlacedStair ps;
                 ps.rise = s.rise;
                 ps.run = s.run;
@@ -1360,9 +1375,10 @@ TEST_CASE("stair layout: every split layoutStair picks passes checkPlacedStair (
                 }
             }
     CHECK(failed == 0);
-    MESSAGE("sweep: ", laid, " laid out, ", multi, " switchbacks of three or more flights");
+    MESSAGE("sweep: ", laid, " laid out, ", multi, " switchbacks of three or more flights, ", twoFlights, " of two");
     CHECK(laid > 40000);
     CHECK(multi > 15000);
+    CHECK(twoFlights > 800);
 }
 
 TEST_CASE("vertical routes rule 3: a stair's placed flights and its run (ruling 22234 pt 3)") {
