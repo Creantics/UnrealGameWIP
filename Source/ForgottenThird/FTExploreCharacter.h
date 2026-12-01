@@ -89,6 +89,7 @@
 #include "FTLeadWeapons.h"
 #include "FTLocomotionAnimInstance.h"
 #include "ftcore/AimStance.h"
+#include "ftcore/ExploreCamera.h"
 #include "ftcore/InputBindings.h"
 #include "ftcore/AttackMove.h"
 #include "ftcore/FieldUnstick.h"
@@ -286,6 +287,12 @@ private:
 	void TickUnstick(float DeltaSeconds);
 	// The camera at the aim stance's alpha (0: the usual follow camera).
 	void ApplyAimCamera();
+	// The follow camera's rig (ftcore::ExploreCamera): read from Data/Camera/explore_camera.json (the built-in one if it
+	// is missing or bad) and put on the boom and lens, the pivot and tilt included; the side captures keep their own lens.
+	void LoadFollowRig();
+	void ApplyFollowRig();
+	// The rig's lens blended `AimAlpha` (0..1) toward its aimed one: the arm, shoulder and field of view.
+	void ApplyFollowLens(float AimAlpha);
 	void TickWeaponShots();
 	void SpawnFieldDummy();
 	// Puts on a look, replacing the body, clips, pieces and grooms worn (FTLook).
@@ -556,6 +563,7 @@ private:
 	float AimSpeedBase = 0.f;
 	float AimSpeedSet = -1.f;
 	bool bAimCamera = false;
+	ftcore::ExploreCamera CameraRig;
 	float AimFrom = -1.f;
 	float AttackEvery = 0.f;
 	float AttackTimer = 0.f;

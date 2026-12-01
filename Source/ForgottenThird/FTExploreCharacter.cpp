@@ -86,7 +86,10 @@ constexpr float kRecentreRate = 3.f;
 constexpr float kRecentreMax = 120.f;
 constexpr float kRecentreSpeed = 50.f; // cm/s: slower counts as standing
 constexpr float kSideHold = 1.f;       // -LocoSideView holds the side camera this long (s) after a turn
-constexpr float kArm = 400.f;          // the camera's distance behind the body
+// The side captures (-LocoSideView, -LocoSideAlways, -LocoCamYaw) keep the follow lens they were made with: 4 m behind
+// the capsule's middle, 70 cm right and 60 up, a 70 degree field of view, tilted 10 down. Free roam uses the explore rig
+// (ftcore::ExploreCamera, Data/Camera/explore_camera.json).
+constexpr float kSideModeArm = 400.f;
 constexpr float kSideArm = 450.f;      // and, filming a follower's turn, behind the point between it and the lead (plus their gap)
 // In the air the stick asks for a catch pointing at least this squarely (the cosine) into the face. -LocoCatch jumps at a
 // wall between these distances ahead (cm).
@@ -102,9 +105,9 @@ constexpr float kRollBuffer = 0.2f;
 constexpr float kRollTurnTime = 0.05f;
 // An attack turns the lead to the target it aims at this fast (s, exponential).
 constexpr float kAttackTurnTime = 0.04f;
-// The follow camera's shoulder offset and field of view off aim (the aim stance lerps to Data/Battle/aim.json's).
-const FVector kShoulder(0.0, 70.0, 60.0);
-constexpr float kFov = 70.f;
+const FVector kSideModeShoulder(0.0, 70.0, 60.0);
+constexpr float kSideModeFov = 70.f;
+constexpr float kSideModeTilt = -10.f;
 constexpr float kRollTurnHold = 1.f;
 // A wall a slide meets this squarely or more (the cosine between its way and into the wall) stops it; one met at more
 // of a glance turns it along the wall.
@@ -146,19 +149,16 @@ AFTExploreCharacter::AFTExploreCharacter()
 
 	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
 	Boom->SetupAttachment(RootComponent);
-	// Low and over the right shoulder, the lead filling about 45% of the frame's height (at 16:9), so
-	// the ground moving past reads as speed and the run reads whole.
-	Boom->TargetArmLength = kArm;
-	Boom->SocketOffset = kShoulder;
+	// Close over the right shoulder, the lead on the left third and cut at the thighs (ftcore::ExploreCamera, fitted to
+	// the reference still's shares); BeginPlay reads Data/Camera/explore_camera.json over the built-in rig.
 	Boom->bUsePawnControlRotation = true;
 	Boom->bEnableCameraLag = true;
 	Boom->CameraLagSpeed = 12.f;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(Boom, USpringArmComponent::SocketName);
-	Camera->SetRelativeRotation(FRotator(-10.0, 0.0, 0.0));
 	Camera->bUsePawnControlRotation = false;
-	Camera->SetFieldOfView(kFov);
+	ApplyFollowRig();
 
 	Rim = CreateDefaultSubobject<UFTRimComponent>(TEXT("Rim"));
 	Rim->SetupAttachment(GetCapsuleComponent());
@@ -340,6 +340,7 @@ void AFTExploreCharacter::BeginPlay()
 	bSideAlways = FParse::Value(FCommandLine::Get(), TEXT("LocoCamYaw="), SideAlwaysYaw)
 		|| FParse::Param(FCommandLine::Get(), TEXT("LocoSideAlways"));
 	FParse::Value(FCommandLine::Get(), TEXT("LocoCamPitch="), SideAlwaysPitch);
+	LoadFollowRig();
 	bNoLook = FParse::Param(FCommandLine::Get(), TEXT("LocoNoLook"));
 	bCatchCourse = FParse::Param(FCommandLine::Get(), TEXT("LocoCatch"));
 	bCoursePending = bCatchCourse || FParse::Param(FCommandLine::Get(), TEXT("LocoVaultWall"));
@@ -613,7 +614,58 @@ void AFTExploreCharacter::WatchFrom(USceneComponent* Root)
 {
 	Watched = Root->GetOwner();
 	Boom->AttachToComponent(Root, FAttachmentTransformRules::KeepRelativeTransform);
-	Boom->SetRelativeLocation(FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
+	// The watched body's root is at its feet: the pivot goes the rig's height over them (the side captures: the
+	// capsule's half height, as they were made).
+	const bool bSideLens = bSideView || bSideAlways;
+	Boom->SetRelativeLocation(FVector(0.0, 0.0, bSideLens ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : CameraRig.pivot * 100.0));
+}
+
+void AFTExploreCharacter::LoadFollowRig()
+{
+	ftcore::ExploreCamera Rig;
+	ftcore::ExploreLeadPoints Lead;
+	TArray<uint8> Bytes;
+	const FString File = FPaths::ProjectDir() / TEXT("Data/Camera/explore_camera.json");
+	std::string Error;
+	if (!(IFileManager::Get().FileExists(*File) && FFileHelper::LoadFileToArray(Bytes, *File)
+		&& ftcore::importExploreCamera(FT::BytesAsText(Bytes), Rig, Lead, &Error)))
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Field: no usable Data/Camera/explore_camera.json; the camera uses its built-in rig. %s"), *FT::ToFString(Error));
+		Rig = ftcore::ExploreCamera();
+	}
+	CameraRig = Rig;
+	ApplyFollowRig();
+}
+
+void AFTExploreCharacter::ApplyFollowRig()
+{
+	if (!Boom || !Camera)
+	{
+		return;
+	}
+	if (bSideView || bSideAlways)
+	{
+		Boom->SetRelativeLocation(FVector::ZeroVector);
+		Boom->TargetArmLength = kSideModeArm;
+		Boom->SocketOffset = kSideModeShoulder;
+		Camera->SetRelativeRotation(FRotator(kSideModeTilt, 0.0, 0.0));
+		Camera->SetFieldOfView(kSideModeFov);
+		return;
+	}
+	// The boom hangs off the capsule's middle, which is its half height and the floor hover over the feet.
+	Boom->SetRelativeLocation(FVector(0.0, 0.0, CameraRig.pivot * 100.0 - (CapsuleHalfHeight + FloorHover)));
+	Camera->SetRelativeRotation(FRotator(CameraRig.tilt, 0.0, 0.0));
+	ApplyFollowLens(0.f);
+}
+
+void AFTExploreCharacter::ApplyFollowLens(float AimAlpha)
+{
+	// The pitch only turns the boom (the control rotation does), so the pose's arm, shoulder and field of view are the
+	// same at every pitch.
+	const ftcore::ArenaCameraPose Lens = ftcore::exploreCameraPose(CameraRig, AimAlpha, 0.f);
+	Boom->TargetArmLength = Lens.arm * 100.f;
+	Boom->SocketOffset = FVector(0.0, Lens.side * 100.0, Lens.up * 100.0);
+	Camera->SetFieldOfView(Lens.fov);
 }
 
 void AFTExploreCharacter::StepPortraitShots()
@@ -1871,10 +1923,8 @@ void AFTExploreCharacter::ApplyAimCamera()
 		return;
 	}
 	bAimCamera = A > 0.f;
-	const ftcore::AimRules& Rules = Aim.rules();
-	Boom->TargetArmLength = Aim.blend(kArm, kArm * Rules.armScale);
-	Boom->SocketOffset = FMath::Lerp(kShoulder, FVector(0.0, Rules.shoulderRight, Rules.shoulderUp), double(A));
-	Camera->SetFieldOfView(Aim.blend(kFov, Rules.fov));
+	// The explore rig's own aimed lens (aim.json's arm scale, shoulder and field of view are the arena's).
+	ApplyFollowLens(A);
 }
 
 void AFTExploreCharacter::TickWeaponShots()
@@ -3419,7 +3469,7 @@ void AFTExploreCharacter::Tick(float DeltaSeconds)
 			else
 			{
 				Boom->SetRelativeLocation(FVector(0.0, 0.0, HalfHeight));
-				Boom->TargetArmLength = kArm;
+				Boom->TargetArmLength = kSideModeArm;
 			}
 		}
 	}
