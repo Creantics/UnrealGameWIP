@@ -222,7 +222,7 @@ TEST_CASE("explore camera: the measured points give the span scanned in game, an
         REQUIRE(sh.ahead);
         CHECK(std::fabs(sh.spanRight - sh.spanLeft - kRefSpan) <= kTol);
         // The lead left of centre: its right shoulder short of the centre line.
-        CHECK(sh.spanRight < 0.5f);
+        CHECK(sh.spanRight < 0.45f);
     }
 }
 
