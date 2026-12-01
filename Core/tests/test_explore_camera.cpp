@@ -93,10 +93,10 @@ TEST_CASE("explore camera: looking up, the bottom edge cuts the lead at the thig
 }
 
 TEST_CASE("explore camera: the shoulder span is the lead's as it stands in game, and the still's within the tolerance") {
-    // The start lead's span scanned in game at the shot (look pitch 10, 2000 x 1125: x 444..805 at y 0.56..0.58 from the
-    // top), which the measured points must give within 0.01. The still's figure wears pauldrons; its span is held only
-    // to the tolerance.
-    constexpr float kGameSpan = 0.180f;
+    // The start lead's span scanned in game at the shot, on the row spanAt projects to (2000 x 1125, y 600 px from the
+    // top: x 452..798 at look pitch 10, 449..800 at 20), which the measured points must give within 0.01. The still's
+    // figure wears pauldrons; its span is held only to the tolerance.
+    constexpr float kGameSpan = 0.174f;
     const Shipped s = shipped();
     for (const float pitch : kPitches) {
         CAPTURE(pitch);
