@@ -322,6 +322,14 @@ void AFTExploreCharacter::BeginPlay()
 			WeaponShotsLeft = StripShots;
 		}
 	}
+	// -ExploreFollowShot=<path prefix>: the follow camera's own frame, HUD hidden, at 2000x1125 (<prefix>_p<pitch>.png):
+	// the look is set to -ExploreFollowShotPitch=<deg> (default 15, + up) two seconds before -ExploreFollowShotAt=<s>
+	// (default 10) of play, the lens logged with the shot, then quit.
+	if (FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShot="), FollowShotPrefix) && !FollowShotPrefix.IsEmpty())
+	{
+		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotPitch="), FollowShotPitch);
+		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotAt="), FollowShotAt);
+	}
 	// -LocoCrouch holds a crouch; -LocoCrouchEvery=<s> gets down or up every s seconds (sprinting, as with -LocoRun,
 	// down is a slide).
 	if (FParse::Param(FCommandLine::Get(), TEXT("LocoCrouch")))
@@ -3533,6 +3541,48 @@ void AFTExploreCharacter::Tick(float DeltaSeconds)
 	TickWeapon(DeltaSeconds);
 	TickUnstick(DeltaSeconds);
 	TickWedge();
+	TickFollowShot();
+}
+
+void AFTExploreCharacter::TickFollowShot()
+{
+	UWorld* World = GetWorld();
+	if (FollowShotPrefix.IsEmpty() || !World)
+	{
+		return;
+	}
+	const double Now = World->GetTimeSeconds();
+	APlayerController* Player = Cast<APlayerController>(GetController());
+	if (FollowShotStage == 0 && Now >= FollowShotAt - 2.0 && Player)
+	{
+		// The look is set two seconds ahead, so the boom's lag and temporal AA settle before the shot.
+		Player->SetControlRotation(FRotator(FollowShotPitch, GetActorRotation().Yaw, 0.0));
+		if (AHUD* Hud = Player->GetHUD())
+		{
+			Hud->bShowHUD = false;
+		}
+		FollowShotStage = 1;
+	}
+	else if (FollowShotStage == 1 && Now >= FollowShotAt)
+	{
+		const FString File = FString::Printf(TEXT("%s_p%d.png"), *FollowShotPrefix, FMath::RoundToInt(FollowShotPitch));
+		if (UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport.Get() : nullptr)
+		{
+			Viewport->Exec(World, *FString::Printf(TEXT("HighResShot 2000x1125 filename=\"%s\""), *File), *GLog);
+		}
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("FTExploreCharacter: follow shot %s at %.2f s: control pitch %.1f, arm %.1f cm, socket (%.1f, %.1f, %.1f), boom z %.1f, fov %.1f, lens tilt %.1f."),
+			*File, Now, Player ? Player->GetControlRotation().Pitch : 0.0, Boom->TargetArmLength, Boom->SocketOffset.X,
+			Boom->SocketOffset.Y, Boom->SocketOffset.Z, Boom->GetRelativeLocation().Z, Camera->FieldOfView,
+			Camera->GetRelativeRotation().Pitch);
+		FollowShotStage = 2;
+	}
+	else if (FollowShotStage == 2 && Now >= FollowShotAt + 2.0)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: follow shot taken; quitting."));
+		FollowShotPrefix.Reset();
+		FPlatformMisc::RequestExit(false, TEXT("ExploreFollowShot"));
+	}
 }
 
 void AFTExploreCharacter::BeginLeadGo(const FVector& To, bool bJumpWhenHeld)

@@ -325,6 +325,8 @@ private:
 	// -ExploreWedge: a V trench of two 60-degree slabs ahead, the lead dropped into it (the unstick's test).
 	void SpawnWedge();
 	void TickWedge();
+	// -ExploreFollowShot: one still of the follow camera at a set look pitch, then quit.
+	void TickFollowShot();
 	void AddPortraitLights();
 	// -ExploreLookDev: a neutral set for judging materials (see the .cpp).
 	void EnterLookDev();
@@ -582,6 +584,12 @@ private:
 	int32 WeaponShotSeen = 0;
 	double WeaponShotDue = -1.0; // Strike time of the next shot; below 0: none
 	float WeaponQuitIn = 0.f;
+	// -ExploreFollowShot's prefix, look pitch (degrees, + up), shot time (s of play) and stage (0 waiting, 1 look set,
+	// 2 shot taken).
+	FString FollowShotPrefix;
+	float FollowShotPitch = 15.f;
+	float FollowShotAt = 10.f;
+	int32 FollowShotStage = 0;
 	// -ExploreWeaponStrip=<n>: in place of one shot per attack, n shots StripStep seconds apart from the first walking
 	// light attack after the delay (StripAt: its Strike time; below 0: not begun), each frame's speed and upper share
 	// logged while it runs.
