@@ -217,7 +217,6 @@ void AFTCutsceneDirector::StartStepHere()
 	bBeginPending = false;
 	bControlRestored = false;
 	bWasBlendingOut = false;
-	bOrbitValid = false;
 	PulledShots = 0;
 	WalkedCount = 0;
 	for (int32 K = 0; K < kWalkSlots; ++K)
@@ -526,6 +525,7 @@ void AFTCutsceneDirector::BeginInPlace()
 	{
 		AddTickPrerequisiteComponent(Boom);
 	}
+	BeginCamBlend(true);
 	ApplyInPlace();
 	PC->SetViewTarget(Camera.Get());
 	LogSwitch(TEXT("view to the cine camera"));
@@ -789,50 +789,17 @@ void AFTCutsceneDirector::ApplyInPlace()
 	const UCameraComponent* Live = LeadCamera.Get();
 	if (P < 1.f && Live && Lead.IsValid())
 	{
-		// Between the gameplay camera and the shots: orbit round the lead's feet, turning the bearing and
-		// easing the distance and height, and swing the look from the gameplay view to the shot's.
-		const FVector LivePos = Live->GetComponentLocation();
-		const FVector Feet = LeadFeet();
-		const FVector2D Pivot(Feet.X, Feet.Y);
-		const FVector2D FromXY = FVector2D(LivePos.X, LivePos.Y) - Pivot;
-		const FVector2D ToXY = FVector2D(HeldPos.X, HeldPos.Y) - Pivot;
-		const float RadiusFrom = static_cast<float>(FromXY.Size());
-		const float RadiusTo = static_cast<float>(ToXY.Size());
-		float YawFrom = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(FromXY.Y), static_cast<float>(FromXY.X)));
-		float YawTo = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(ToXY.Y), static_cast<float>(ToXY.X)));
-		// A camera on the lead has no bearing of its own: it takes the other's.
-		if (RadiusFrom < kOrbitMinRadius)
-		{
-			YawFrom = YawTo;
-		}
-		if (RadiusTo < kOrbitMinRadius)
-		{
-			YawTo = YawFrom;
-		}
-		const float Raw = FMath::UnwindDegrees(YawTo - YawFrom);
-		float Delta = Raw;
-		if (!bOrbitValid)
-		{
-			// Near half a turn either way, it goes round the lead's right.
-			if (FMath::Abs(Raw) > kOrbitTieDegrees && FMath::Sin(FMath::DegreesToRadians(YawFrom + 0.5f * Raw - LeadYaw)) <= 0.f)
-			{
-				Delta = Raw - FMath::Sign(Raw) * 360.f;
-			}
-			bOrbitValid = true;
-		}
-		else
-		{
-			// The same way round as the frame before, even past half a turn.
-			Delta = Raw + 360.f * FMath::RoundToFloat((OrbitDelta - Raw) / 360.f);
-		}
-		OrbitDelta = Delta;
-		const float Yaw = FMath::DegreesToRadians(YawFrom + P * Delta);
-		const float Radius = FMath::Lerp(RadiusFrom, RadiusTo, P);
-		Pos = FVector(Pivot.X + Radius * FMath::Cos(Yaw), Pivot.Y + Radius * FMath::Sin(Yaw), FMath::Lerp(LivePos.Z, HeldPos.Z, static_cast<double>(P)));
-		const FVector Chest = Feet + FVector(0.0, 0.0, kChestHeightCm);
-		const FVector LiveLook = LivePos + Live->GetForwardVector() * FVector::Dist(Chest, LivePos);
-		Look = FMath::Lerp(LiveLook, HeldLook, static_cast<double>(P));
-		Fov = FMath::Lerp(Live->FieldOfView, HeldFov, P);
+		// Between the gameplay camera and the shots: Core's orbit about the lead's feet (ftcore::CutsceneCameraBlend,
+		// its side set at BeginCamBlend), toward the shot's lens on the way in, and toward the live gameplay lens,
+		// re-read every frame, on the way out. It keeps the head in frame by itself.
+		ftcore::CutsceneLens Shot;
+		Shot.pose.position = CutsceneToCore(HeldPos);
+		Shot.pose.lookAt = CutsceneToCore(HeldLook);
+		Shot.fov = HeldFov;
+		const ftcore::CutsceneLens L = CamBlend.lens(Player.blendingOut() ? LiveLens() : Shot, CoreLead(), CineAspect());
+		Pos = CutsceneToUnreal(L.pose.position);
+		Look = CutsceneToUnreal(L.pose.lookAt);
+		Fov = L.fov;
 	}
 	if (P > 0.f && GetWorld())
 	{
@@ -848,6 +815,89 @@ void AFTCutsceneDirector::ApplyInPlace()
 	const FVector Forward = Look - Pos;
 	Camera->SetActorLocationAndRotation(Pos, Forward.IsNearlyZero() ? Camera->GetActorRotation() : Forward.Rotation());
 	Cine->SetFieldOfView(Fov);
+	// What is on screen, the sweep included: the way out starts from here.
+	OnScreen.pose.position = CutsceneToCore(Pos);
+	OnScreen.pose.lookAt = CutsceneToCore(Forward.IsNearlyZero() ? Pos + Camera->GetActorForwardVector() * 100.0 : Look);
+	OnScreen.fov = Fov;
+	LastPresence = P;
+}
+
+ftcore::CutsceneLens AFTCutsceneDirector::LiveLens() const
+{
+	const UCameraComponent* Live = LeadCamera.Get();
+	if (!Live)
+	{
+		return OnScreen;
+	}
+	// The gameplay camera as it stands this frame: its own place, view and field of view (not the rig's pose), the
+	// look point out along its view as far as the lead's chest.
+	const FVector LivePos = Live->GetComponentLocation();
+	const FVector Chest = LeadFeet() + FVector(0.0, 0.0, kChestHeightCm);
+	ftcore::CutsceneLens L;
+	L.pose.position = CutsceneToCore(LivePos);
+	L.pose.lookAt = CutsceneToCore(LivePos + Live->GetForwardVector() * FMath::Max(FVector::Dist(Chest, LivePos), 50.0));
+	L.fov = Live->FieldOfView;
+	return L;
+}
+
+ftcore::CutsceneLead AFTCutsceneDirector::CoreLead() const
+{
+	// The head's centre 1.579 m over the feet (CutsceneLead's default, ExploreCamera's headCentre). LeadFeet() is the
+	// capsule's bottom, which the floor hover puts 2.15 cm over the floor.
+	ftcore::CutsceneLead L;
+	L.feet = CutsceneToCore(LeadFeet());
+	return L;
+}
+
+float AFTCutsceneDirector::CineAspect() const
+{
+	const UCineCameraComponent* Cine = Camera ? Camera->GetCineCameraComponent() : nullptr;
+	if (!Cine || Cine->Filmback.SensorHeight <= 0.f)
+	{
+		return 16.f / 9.f;
+	}
+	return Cine->Filmback.SensorWidth / Cine->Filmback.SensorHeight;
+}
+
+void AFTCutsceneDirector::BeginCamBlend(bool bEntry)
+{
+	// In from the gameplay camera over the player's blend in; out from the lens on screen over the player's blend
+	// out, which a skip mid-entry shortens by the presence it had (CutscenePlayer::skip: blendOutTime x presence).
+	const ftcore::CutsceneLens From = bEntry ? LiveLens() : OnScreen;
+	const float Seconds = bEntry ? Player.blendInTime() : Player.blendOutTime() * LastPresence;
+	FVector ToPos = HeldPos;
+	if (bEntry)
+	{
+		ftcore::CameraPose Pose;
+		float Focal = 0.f;
+		ShotPose(Pose, Focal);
+		ToPos = CutsceneToUnreal(Pose.position);
+	}
+	else if (const UCameraComponent* Live = LeadCamera.Get())
+	{
+		ToPos = Live->GetComponentLocation();
+	}
+	// The side: Core's shorter way round the feet (turn 0, re-picked each frame), except near half a turn, where it is
+	// fixed for the whole blend round the lead's right (the old orbit's tie rule), so it cannot flip mid-blend. A
+	// forced side outside the tie zone could send the lens almost a full turn if the short way changed sign, so it is
+	// only set inside it. A lens on the lead has no bearing: the shorter way.
+	const FVector Feet = LeadFeet();
+	const FVector FromPos = CutsceneToUnreal(From.pose.position);
+	const FVector2D FromXY(FromPos.X - Feet.X, FromPos.Y - Feet.Y);
+	const FVector2D ToXY(ToPos.X - Feet.X, ToPos.Y - Feet.Y);
+	float Turn = 0.f;
+	if (FromXY.Size() >= kOrbitMinRadius && ToXY.Size() >= kOrbitMinRadius)
+	{
+		const float YawFrom = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(FromXY.Y), static_cast<float>(FromXY.X)));
+		const float YawTo = FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(ToXY.Y), static_cast<float>(ToXY.X)));
+		const float Raw = FMath::UnwindDegrees(YawTo - YawFrom);
+		if (FMath::Abs(Raw) > kOrbitTieDegrees)
+		{
+			const bool bOtherWay = FMath::Sin(FMath::DegreesToRadians(YawFrom + 0.5f * Raw - LeadYaw)) <= 0.f;
+			Turn = bOtherWay ? -FMath::Sign(Raw) : FMath::Sign(Raw);
+		}
+	}
+	CamBlend.begin(Seconds > 0.f ? ftcore::CutsceneBlendKind::Orbit : ftcore::CutsceneBlendKind::Cut, From, Seconds, Turn);
 }
 
 bool AFTCutsceneDirector::CueOrigin(const ftcore::CutsceneWaveCue& Cue, FVector& Out) const
@@ -1137,6 +1187,9 @@ void AFTCutsceneDirector::Tick(float DeltaSeconds)
 	LastRealTime = Now;
 	const AWorldSettings* Settings = GetWorld() ? GetWorld()->GetWorldSettings() : nullptr;
 	const double Speed = ftcore::StubScreen::speedFactor(bFast, Settings ? Settings->GetEffectiveTimeDilation() : 1.0);
+	// The shots' clock before this frame's update: a natural end hands the blend out only what is left of the frame.
+	const bool bWasPlaying = Player.playing();
+	const double PlanBefore = Player.planTime();
 	if (Player.active())
 	{
 		Player.update(static_cast<double>(DeltaSeconds) * Speed);
@@ -1148,7 +1201,17 @@ void AFTCutsceneDirector::Tick(float DeltaSeconds)
 	{
 		// The way back aims at the gameplay camera as it was, and picks its side afresh.
 		RestoreControl();
-		bOrbitValid = false;
+		// From the lens on screen, over the player's blend out (a skip mid-entry shortens it by the presence it had).
+		// The player's clock already ran its blend out this frame: all of the frame after a skip (pressed before the
+		// update), only the part past the shots' end after a natural end. The blend takes the same seconds.
+		const double FrameSeconds = static_cast<double>(DeltaSeconds) * Speed;
+		const double OutSeconds = bWasPlaying ? FMath::Max(0.0, FrameSeconds - (Player.planTime() - PlanBefore)) : FrameSeconds;
+		BeginCamBlend(false);
+		CamBlend.step(static_cast<float>(OutSeconds));
+	}
+	else if (bInPlace && (Player.blendingIn() || Player.blendingOut()))
+	{
+		CamBlend.step(static_cast<float>(static_cast<double>(DeltaSeconds) * Speed));
 	}
 	bWasBlendingOut = Player.blendingOut();
 	if (Player.finished())

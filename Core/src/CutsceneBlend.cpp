@@ -30,7 +30,9 @@ float bearingStep(float from, float to, float turn) {
     return d;
 }
 
-float smooth(float t) { return t * t * (3.f - 2.f * t); }
+// Quintic smootherstep: its speed and its acceleration are both 0 at each end, so the first and last steps are tiny
+// (about 5.3/N^2 of the peak over N steps) and the lens neither starts nor stops with a jolt.
+float smooth(float t) { return t * t * t * (t * (t * 6.f - 15.f) + 10.f); }
 
 // The lens at bearing `bearing` (degrees, around the lead's feet), `reach` m out level and `height` m over the feet,
 // looking at the point `look` (relative to the feet).
@@ -118,7 +120,7 @@ CutsceneLens CutsceneCameraBlend::lens(const CutsceneLens& to, const CutsceneLea
     const float reach = reachA + s * (reachB - reachA);
     const float height = a.z + s * (b.z - a.z);
     const CutsceneVec3 look = mix(sub(from_.pose.lookAt, feet), sub(to.pose.lookAt, feet), s);
-    const float fov = from_.fov + tt * (to.fov - from_.fov);
+    const float fov = from_.fov + s * (to.fov - from_.fov);
     CutsceneLens l = placed(feet, bearing, reach, height, look, fov);
     const CutsceneVec3 head{feet.x, feet.y, feet.z + lead.headHeight};
     if (headIn(l, aspect, head)) return l;

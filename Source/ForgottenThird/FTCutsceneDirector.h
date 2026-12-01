@@ -50,6 +50,7 @@
 #include "CollisionQueryParams.h"
 
 #include "ftcore/Cutscene.h"
+#include "ftcore/CutsceneBlend.h"
 
 #include "FTCutsceneDirector.generated.h"
 
@@ -177,9 +178,6 @@ private:
 	FVector HeldPos = FVector::ZeroVector;
 	FVector HeldLook = FVector::ZeroVector;
 	float HeldFov = 90.f;
-	// The orbit's turn from the gameplay camera's bearing to the shot's (degrees), kept from frame to
-	// frame so it never flips side mid-blend.
-	float OrbitDelta = 0.f;
 	float LeadYaw = 0.f;
 	// In place: the frame the stage was laid with (the wave cues' marks go through it).
 	ftcore::StageFrame StageAt;
@@ -196,5 +194,15 @@ private:
 	bool bBeginPending = false;
 	bool bControlRestored = false;
 	bool bWasBlendingOut = false;
-	bool bOrbitValid = false;
+
+	// In place: the camera between play and the shots (ftcore::CutsceneCameraBlend), on the player's clock. Begun with
+	// the blend in (from the gameplay camera) and again when the blend out starts (from the lens on screen, over the
+	// player's blend out time, which a skip shortens by the presence it had); stepped by the same game seconds.
+	ftcore::CutsceneCameraBlend CamBlend;
+	ftcore::CutsceneLens OnScreen;  // the lens ApplyInPlace set last (Core metres)
+	float LastPresence = 0.f;      // Player.presence() when ApplyInPlace last ran
+	void BeginCamBlend(bool bEntry);
+	ftcore::CutsceneLens LiveLens() const;
+	ftcore::CutsceneLead CoreLead() const;
+	float CineAspect() const;
 };

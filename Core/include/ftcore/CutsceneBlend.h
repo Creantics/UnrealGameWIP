@@ -10,9 +10,10 @@
 // blend converges on it.
 //
 // The orbit is taken in the lead's frame, not the world's: the lens's bearing around the lead's feet, its level
-// distance from them and its height over them are each eased (smoothstep), the bearing the shorter way round unless the
-// scene names a side; the point the lens looks at is eased between the two poses' look points, both taken relative to
-// the lead; the field of view goes linearly. So the lens swings around the lead instead of cutting a chord through it.
+// distance from them and its height over them are eased, the bearing the shorter way round unless the scene names a
+// side; the point the lens looks at is eased between the two poses' look points, both taken relative to the lead; the
+// field of view is eased too. Every channel takes the one weight, a quintic smootherstep, so all of them start and stop
+// together without a jolt. So the lens swings around the lead instead of cutting a chord through it.
 // If the lead's head would leave the frame, the swing's distance is let out (up to 3 times) until it is in, and failing
 // that the look point turns toward the head.
 //
