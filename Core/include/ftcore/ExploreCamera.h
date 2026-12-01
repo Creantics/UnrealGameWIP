@@ -96,6 +96,24 @@ FTCORE_API ArenaCameraPose exploreCameraPose(const ExploreCamera& cam, float aim
 // none to spare (0); one past the rig's reach as plenty.
 FTCORE_API ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, float controlPitch, float roomBack, float roomRight);
 
+// The room around the boom's root, metres, each for the lens's centre (its clearance off), as swept from the root: `back`
+// and `right` level along the boom's yaw; `up` straight up (to a ceiling); `backRight` level along the diagonal between
+// back and right (an angled pole, a door's edge). Each sweep holds the lens on its side of the plane square to the sweep
+// at the distance it met: so for the diagonal, the lens's distance behind plus its side offset at most backRight times
+// the square root of 2. Not a number counts as none to spare (0); a room past the rig's reach as plenty.
+struct ExploreCloseRoom {
+    float back = 1e30f;
+    float right = 1e30f;
+    float up = 1e30f;
+    float backRight = 1e30f;
+};
+
+// exploreCloseCameraPose fitted to all four rooms: the longest arm whose lens is inside each (never under 0.1 m), the
+// close lens blended in by how far the arm came in. Under a ceiling the close lens's raise (closeUp) gives way first,
+// never lower than the open lens's own offset; the arm shortens for the rest. The five-argument form is this with the
+// up and diagonal rooms plenty.
+FTCORE_API ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, float controlPitch, const ExploreCloseRoom& room);
+
 // The room the lens keeps this frame: `measured` at once when it is less than `held`, otherwise `held` grown by `grow`
 // m/s over `dt` s up to `measured`, so the lens does not snap back out as a wall falls away. A held room not a number
 // (the first frame) takes the measured one.

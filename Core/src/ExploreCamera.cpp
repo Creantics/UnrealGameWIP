@@ -62,9 +62,19 @@ ArenaCameraPose exploreCameraPose(const ExploreCamera& cam, float aim, float con
 }
 
 ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, float controlPitch, float roomBack, float roomRight) {
+    ExploreCloseRoom room;
+    room.back = roomBack;
+    room.right = roomRight;
+    return exploreCloseCameraPose(cam, aim, controlPitch, room);
+}
+
+ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, float controlPitch, const ExploreCloseRoom& room) {
     const ArenaCameraPose open = exploreCameraPose(cam, aim, controlPitch);
-    const float back = std::isnan(roomBack) ? 0.f : std::max(roomBack, 0.f);
-    const float right = std::isnan(roomRight) ? 0.f : std::max(roomRight, 0.f);
+    const auto spare = [](float r) { return std::isnan(r) ? 0.f : std::max(r, 0.f); };
+    const float back = spare(room.back), right = spare(room.right), up = spare(room.up), backRight = spare(room.backRight);
+    constexpr float kRad = 3.14159265f / 180.f;
+    const float sb = std::sin(open.boomPitch * kRad), cb = std::cos(open.boomPitch * kRad);
+    constexpr float kRootHalf = 0.70710678f;
     // The pose at arm `arm`: the close lens blended in by how far the arm came in from the open one.
     const auto at = [&](float arm) {
         ArenaCameraPose p = open;
@@ -74,22 +84,31 @@ ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, floa
         p.side = std::min(lerp(open.side, cam.closeSide, t), cam.closeSideShare * arm);
         p.side = std::min(p.side, right);
         p.up = lerp(open.up, cam.closeUp, t);
+        // Under a ceiling the close raise gives way (the lens's height over the root is -sb * arm + cb * up), down to
+        // the open lens's own offset.
+        if (p.up > open.up && cb > 1e-3f) p.up = std::max(open.up, std::min(p.up, (up + sb * arm) / cb));
+        // Toward the back right the side offset gives way before the arm (the lens's distance behind does not depend on
+        // it), as against a wall on the right.
+        p.side = std::min(p.side, std::max(0.f, backRight / kRootHalf - (cb * arm + sb * p.up)));
         p.fov = lerp(open.fov, cam.closeFov, t);
         p.tilt = lerp(open.tilt, cam.closeTilt, t);
         return p;
     };
-    // How far behind the root the lens sits, level (yaw 0: back is -x).
-    const auto behind = [](const ArenaCameraPose& p) { return -arenaCameraLens(p).x; };
-    if (behind(open) <= back && open.side <= right) return open;
-    if (behind(open) <= back) return at(open.arm);
-    // The lens's distance behind grows with the arm (the raised lens adds little as it comes in), so bisect for the
-    // longest arm that fits.
+    // Where the lens sits from the root (yaw 0: back is -x, right +y, up +z), and whether it is inside every room.
+    const auto fits = [&](const ArenaCameraPose& p) {
+        const ArenaLensAt l = arenaCameraLens(p);
+        return -l.x <= back && l.z <= up && (-l.x + l.y) * kRootHalf <= backRight;
+    };
+    if (fits(open) && open.side <= right) return open;
+    if (fits(at(open.arm))) return at(open.arm);
+    // The lens's distance behind, its height looking down and its reach toward the back right all grow with the arm (the
+    // raised lens adds little as it comes in), so bisect for the longest arm that fits.
     constexpr float kMinArm = 0.1f;
     float lo = kMinArm, hi = open.arm;
-    if (behind(at(lo)) > back) return at(lo);
+    if (!fits(at(lo))) return at(lo);
     for (int i = 0; i < 24; ++i) {
         const float m = 0.5f * (lo + hi);
-        if (behind(at(m)) <= back) lo = m;
+        if (fits(at(m))) lo = m;
         else hi = m;
     }
     return at(lo);

@@ -354,6 +354,81 @@ TEST_CASE("explore camera: a wall on the right holds the side offset inside the 
     CHECK(none.side == 0.f);
 }
 
+TEST_CASE("explore camera: under a low ceiling the lens stays under it and the head and shoulder readable") {
+    // Room over the boom's root (1.34 m over the soles) for the lens's centre, its 12 cm clearance off: ceilings 2.1,
+    // 2.3, 2.5 and 2.8 m over the floor. With nothing behind, and backed onto a wall too.
+    const Shipped s = shipped();
+    for (const float up : {0.64f, 0.84f, 1.04f, 1.34f}) {
+        for (const float back : {kInf, 0.88f, 0.48f}) {
+            for (const float pitch : kClosePitches) {
+                CAPTURE(up);
+                CAPTURE(back);
+                CAPTURE(pitch);
+                ExploreCloseRoom room;
+                room.back = back;
+                room.up = up;
+                const ArenaCameraPose p = exploreCloseCameraPose(s.cam, 0.f, pitch, room);
+                const ArenaLensAt l = arenaCameraLens(p);
+                CHECK(l.z <= up + 1e-4f);
+                CHECK(-l.x <= back + 1e-4f);
+                const CloseRead r = readClose(p, s.lead);
+                CAPTURE(r.head.x);
+                CAPTURE(r.head.y);
+                CAPTURE(r.top.y);
+                CAPTURE(r.fill);
+                CHECK(readable(r));
+            }
+        }
+    }
+    // Without the up sweep, looking down under a 2.1 m ceiling, the rig's lens is in it.
+    CHECK(arenaCameraLens(exploreCloseCameraPose(s.cam, 0.f, -30.f, kInf, kInf)).z > 0.64f);
+    // A ceiling the open lens clears changes nothing.
+    ExploreCloseRoom high;
+    high.up = 1.34f;
+    CHECK(samePose(exploreCloseCameraPose(s.cam, 0.f, 10.f, high), exploreCameraPose(s.cam, 0.f, 10.f)));
+}
+
+TEST_CASE("explore camera: a pole angled in behind-right holds the lens on the near side of it") {
+    // Room along the back-right diagonal, from a pole a hand behind the shoulder out to one past the rig's lens; with
+    // the back free and backed onto a wall.
+    const Shipped s = shipped();
+    for (const float diag : {0.40f, 0.55f, 0.70f, 0.90f, 1.2f, 1.6f}) {
+        for (const float back : {kInf, 0.88f, 0.48f}) {
+            for (const float pitch : kClosePitches) {
+                CAPTURE(diag);
+                CAPTURE(back);
+                CAPTURE(pitch);
+                ExploreCloseRoom room;
+                room.back = back;
+                room.backRight = diag;
+                const ArenaCameraPose p = exploreCloseCameraPose(s.cam, 0.f, pitch, room);
+                const ArenaLensAt l = arenaCameraLens(p);
+                CHECK((-l.x + l.y) * 0.70710678f <= diag + 1e-4f);
+                CHECK(-l.x <= back + 1e-4f);
+                const CloseRead r = readClose(p, s.lead);
+                CAPTURE(r.head.x);
+                CAPTURE(r.head.y);
+                CAPTURE(r.top.y);
+                CAPTURE(r.fill);
+                CHECK(readable(r));
+            }
+        }
+    }
+    // Without the diagonal sweep the rig's lens is past a pole 0.9 m out on the diagonal, though the back and right
+    // sweeps both pass it by.
+    const ArenaLensAt rig = arenaCameraLens(exploreCloseCameraPose(s.cam, 0.f, 0.f, kInf, kInf));
+    CHECK((-rig.x + rig.y) * 0.70710678f > 0.9f);
+    // Rooms not a number are none to spare; the five-argument form is the four-room one with plenty up and across.
+    ExploreCloseRoom none;
+    none.up = std::nanf("");
+    none.backRight = std::nanf("");
+    CHECK(exploreCloseCameraPose(s.cam, 0.f, 0.f, none).arm == doctest::Approx(0.1f));
+    ExploreCloseRoom wall;
+    wall.back = 0.63f;
+    wall.right = 0.48f;
+    CHECK(samePose(exploreCloseCameraPose(s.cam, 0.f, 10.f, wall), exploreCloseCameraPose(s.cam, 0.f, 10.f, 0.63f, 0.48f)));
+}
+
 TEST_CASE("explore camera: the room comes back at its rate and goes at once") {
     CHECK(exploreRoomFollow(2.f, 0.5f, 0.016f, 2.f) == 0.5f);
     CHECK(exploreRoomFollow(0.5f, 2.f, 0.1f, 2.f) == doctest::Approx(0.7f));
