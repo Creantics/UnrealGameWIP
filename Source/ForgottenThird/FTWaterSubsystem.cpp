@@ -1,13 +1,22 @@
 #include "FTWaterSubsystem.h"
+#include "FTWaterSurfaceDraw.h"
 
 #include "FTCharacterFillSubsystem.h"
 #include "FTExploreDirector.h"
+#include "FTLookSubsystem.h"
+#include "FTRainSubsystem.h"
+#include "FTText.h"
+#include "FTWorldClockSubsystem.h"
 #include "FTSceneLook.h"
 #include "FTVfxComponent.h"
 #include "ForgottenThird.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
+#include "Engine/StaticMesh.h"
+#include "HAL/PlatformTime.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -16,19 +25,64 @@
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Misc/PackageName.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 
 #include "ftcore/Vfx.h"
+#include "ftcore/WaterDraw.h"
+
+#include <string>
 
 namespace
 {
 // The eye counts as in the water from this far over the surface (m): the near plane's lower edge and a frame's
 // travel; the material cuts at the line itself.
 constexpr float kWaterViewMargin = 0.5f;
+
+TAutoConsoleVariable<int32> CVarWaterSurface(TEXT("ft.Water.Surface"), 0,
+	TEXT("1: the wade, swim and eye read the tide and waves of Data/Water/water.json (ftcore::WaterSurfaceModel); 0: each body flat at its level."),
+	ECVF_Default);
+TAutoConsoleVariable<float> CVarWaterCanalSkyLow(TEXT("r.FT.Water.CanalSkyLow"), ftcore::kWaterCanalSkyLow,
+	TEXT("The canal's sky reflection, 0..1, on a tier with no screen-space and no Lumen reflections (Low; ftcore::waterCanalSky): the engine adds the open sky there with nothing to hide it, so a walled canal reads cream. 1 turns this off."),
+	ECVF_Default);
+// On by default: at Low the rings cost under 0.3 ms after drift in two of three interleaved pairs (water block 1).
+TAutoConsoleVariable<int32> CVarWaterRainRings(TEXT("r.FT.Water.RainRings"), 1,
+	TEXT("1 (the default) lays rain rings on the sea's and the canals' surfaces, as many as the rain is hard (the water collection's RainRings; ftcore::waterRainRings). 0: the water's surfaces take no rain."),
+	ECVF_Default);
+// The sea's underwater fog: the ceiling on its lamp-lit Lum by full day (the noon maximum measured in game and a margin);
+// by night the ceiling is 0, so the fog takes no lamp light. 0 or under: no ceiling (the control).
+TAutoConsoleVariable<float> CVarWaterLumCeilGain(TEXT("r.FT.Water.LumCeilGain"), 0.f,
+	TEXT("The sea's underwater fog's Lum ceiling by full day; times the world clock's daylight (ftcore::WaterBodies::lumCeiling), only with ft.Water.Surface 1 and the eye in a sea. 0 or under: none."),
+	ECVF_Default);
+
+// The floaters: an instance counts as afloat within this far of its sea's level (m; a buoy's top mark stands 1 m up).
+constexpr float kFloatLevelReachM = 1.5f;
+// The roads build's cylinder (FTBuildRoads), which the floaters are laid as.
+const TCHAR* const kFloatMeshPath = TEXT("/Engine/BasicShapes/Cylinder.Cylinder");
+// The floaters' cost is logged as a mean over this many ticks (not in shipping).
+constexpr int32 kFloatTimedFrames = 600;
+
+// The tier's reflections as the single-layer water sees them, from the engine's own switches (looked up once).
+ftcore::WaterReflectTier ReadReflectTier()
+{
+	static IConsoleVariable* const WaterReflection = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Water.SingleLayer.Reflection"));
+	static IConsoleVariable* const SsrQuality = IConsoleManager::Get().FindConsoleVariable(TEXT("r.SSR.Quality"));
+	static IConsoleVariable* const LumenAllow = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow"));
+	static IConsoleVariable* const Method = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ReflectionMethod"));
+	ftcore::WaterReflectTier Tier;
+	Tier.waterReflection = WaterReflection ? WaterReflection->GetInt() : 1;
+	// A switch not found reads as reflections on, so the canal is left as it is.
+	Tier.ssrQuality = SsrQuality ? SsrQuality->GetInt() : 1;
+	Tier.lumenReflections = (!LumenAllow || LumenAllow->GetInt() != 0) && (!Method || Method->GetInt() == 1);
+	return Tier;
+}
 // The lead's half width where the surface meets it (cm): the surfaces draw the churn and the contact line around it.
 constexpr double kLeadWaterlineCm = 24.0;
 // The underwater view by the body's kind (linear colours): the water's own colour near the surface and far down, and
@@ -179,6 +233,24 @@ void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("Water: %d ways out (%d ladders, %d flights of steps); a jump at any other wall is the fallback."),
 			static_cast<int32>(Water.exitCount()), Ladders, static_cast<int32>(Water.exitCount()) - Ladders);
+		// The tide and the waves (Data/Water/water.json; its defaults when it is missing or refused).
+		const FString File = FPaths::ProjectDir() / TEXT("Data/Water/water.json");
+		TArray<uint8> Bytes;
+		std::string Error;
+		if (!IFileManager::Get().FileExists(*File) || !FFileHelper::LoadFileToArray(Bytes, *File) ||
+			!ftcore::parseWaterSpec(FT::BytesAsText(Bytes), Surface.spec, &Error))
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Water: Data/Water/water.json missing or refused (%s); the built-in tide and waves."), *FT::ToFString(Error).TrimEnd());
+		}
+		UpdateSurface(true);
+		// A level streamed in later may bring the floaters: looked for again on the next tick the model is on, until found.
+		LevelAddedHandle = FWorldDelegates::LevelAddedToWorld.AddWeakLambda(this, [this](ULevel*, UWorld* Into)
+		{
+			if (Into == GetWorld() && FloatGroups.Num() == 0)
+			{
+				bFloatSearch = true;
+			}
+		});
 		// What the surfaces read (rings, the lead, the sun under water) and the splash; each is done without if missing.
 		const FString Path = FTScene::LookWaterCollection;
 		SurfaceParams = LoadObject<UMaterialParameterCollection>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path)), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -193,6 +265,13 @@ void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			UE_LOG(LogForgottenThird, Warning, TEXT("Water: no water_splash effect (FTBuildVfx -Only=water_splash builds it)."));
 		}
 	}
+}
+
+void UFTWaterSubsystem::Deinitialize()
+{
+	FWorldDelegates::LevelAddedToWorld.Remove(LevelAddedHandle);
+	LevelAddedHandle.Reset();
+	Super::Deinitialize();
 }
 
 float UFTWaterSubsystem::WaterTime() const
@@ -242,9 +321,388 @@ void UFTWaterSubsystem::ApplyTune()
 #endif
 }
 
+void UFTWaterSubsystem::UpdateSurface(bool bForce)
+{
+	UWorld* World = GetWorld();
+	const bool bOn = CVarWaterSurface.GetValueOnGameThread() != 0;
+	if (bOn != bSurfaceOn)
+	{
+		bSurfaceOn = bOn;
+		Water.setSurface(bOn ? &Surface : nullptr);
+		UE_LOG(LogForgottenThird, Display, TEXT("Water: the surface model is %s."), bOn ? TEXT("on (tide and waves)") : TEXT("off (flat at each level)"));
+		bForce = true;
+	}
+	if (!World)
+	{
+		return;
+	}
+	// Off: the bodies read flat at their levels (setSurface(nullptr)) and nothing else is done; the next flip on forces
+	// the sets and the waves through.
+	if (!bSurfaceOn)
+	{
+		if (Draw)
+		{
+			Draw->SetShown(false);
+		}
+		return;
+	}
+	if (const UFTWorldClockSubsystem* Clock = World->GetSubsystem<UFTWorldClockSubsystem>())
+	{
+		Surface.totalHours = static_cast<double>(Clock->GetClock().day) * 24.0 + Clock->GetClock().hours;
+	}
+	const UFTLookSubsystem* LookSys = World->GetSubsystem<UFTLookSubsystem>();
+	static const ftcore::SceneLook kNoLook{};
+	const ftcore::SceneLook& Look = LookSys ? LookSys->GetLook() : kNoLook;
+	const UFTRainSubsystem* Rain = World->GetSubsystem<UFTRainSubsystem>();
+	const float Storm = Rain ? FMath::Clamp(Rain->GetIntensity(), 0.f, 1.f) : 0.f;
+	// The sets are rebuilt when the weather moves enough to show (a few times a minute at most in a turning storm).
+	if (bForce || FMath::Abs(Storm - SurfaceStorm) > 0.02f || FMath::Abs(Look.windMps - SurfaceWind) > 0.1f ||
+		FMath::Abs(Look.seaSwellM - SurfaceSwell) > 0.02f)
+	{
+		Surface.sets = ftcore::waterWaveSets(Look, Storm, Surface.spec.waves);
+		SurfaceStorm = Storm;
+		SurfaceWind = Look.windMps;
+		SurfaceSwell = Look.seaSwellM;
+		bForce = true;
+	}
+	// The tiles: built the first time the model is on, its waves pushed when the sets move, its tide when it moves.
+	if (!Draw)
+	{
+		Draw = NewObject<UFTWaterSurfaceDraw>(this);
+		if (Draw->Build(*World, Water, Surface.spec.waves))
+		{
+			bForce = true;
+		}
+		// A body whose flat plane stays (or every body, with no tiles) is read flat too, so the swim matches the picture.
+		// A bit per body only: none past the bodies' count.
+		const std::size_t BodyCount = Water.count();
+		const uint32 BodyBits = BodyCount >= 32 ? 0xFFFFFFFFu : (1u << BodyCount) - 1u;
+		Water.setSurfaceFlat(~Draw->DrawnBodies() & BodyBits);
+	}
+	if (bForce)
+	{
+		Draw->PushWaves(Surface);
+	}
+	else
+	{
+		Draw->PushTide(Surface);
+	}
+	Draw->SetShown(true);
+}
+
+void UFTWaterSubsystem::TickFloaters()
+{
+	if (!bSurfaceOn)
+	{
+		if (bFloatsRiding)
+		{
+			ShowFloaters(false);
+		}
+		return;
+	}
+	if (bFloatSearch && FloatGroups.Num() == 0)
+	{
+		bFloatSearch = false;
+		FindFloaters();
+	}
+	if (FloatGroups.Num() == 0)
+	{
+		return;
+	}
+	if (!bFloatsRiding)
+	{
+		ShowFloaters(true);
+	}
+	RideFloaters();
+}
+
+bool UFTWaterSubsystem::FindFloaters()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return false;
+	}
+	static const FName RoadTag(TEXT("FTRoad"));
+	// Once, when the model is first on (and after a level streams in until found): allocating here is fine.
+	TArray<FFloatGroup> Groups;
+	TArray<FFloatPoint> Points;
+	TMap<UMaterialInterface*, int32> PerMaterial;
+	int32 Mixed = 0;
+	double MinX = TNumericLimits<double>::Max(), MinY = TNumericLimits<double>::Max();
+	double MaxX = TNumericLimits<double>::Lowest(), MaxY = TNumericLimits<double>::Lowest();
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		It->ForEachComponent<UInstancedStaticMeshComponent>(false, [&](UInstancedStaticMeshComponent* Comp)
+		{
+			if (!Comp || Comp->IsA<UHierarchicalInstancedStaticMeshComponent>() || !Comp->ComponentHasTag(RoadTag) ||
+				Comp->GetCollisionEnabled() != ECollisionEnabled::NoCollision || !Comp->GetStaticMesh() ||
+				Comp->GetStaticMesh()->GetPathName() != kFloatMeshPath || Comp->GetInstanceCount() == 0)
+			{
+				return;
+			}
+			int32 StartCull = 0, EndCull = 0;
+			Comp->GetCullDistances(StartCull, EndCull);
+			if (EndCull != 0)
+			{
+				return;
+			}
+			const int32 Count = Comp->GetInstanceCount();
+			FFloatGroup Group;
+			Group.Built = Comp;
+			Group.bBuiltVisible = Comp->GetVisibleFlag();
+			Group.Base.Reserve(Count);
+			Group.Point.Reserve(Count);
+			int32 Afloat = 0;
+			for (int32 I = 0; I < Count; ++I)
+			{
+				FTransform At;
+				if (!Comp->GetInstanceTransform(I, At, true))
+				{
+					continue;
+				}
+				const FVector L = At.GetLocation();
+				const ftcore::Vec2 P{static_cast<float>(L.X * 0.01), static_cast<float>(L.Y * 0.01)};
+				const int32 Body = Water.bodyAt(P);
+				if (Body < 0 || Water.body(static_cast<std::size_t>(Body)).kind != ftcore::WaterKind::Sea ||
+					!(FMath::Abs(static_cast<float>(L.Z * 0.01) - Water.body(static_cast<std::size_t>(Body)).level) <= kFloatLevelReachM))
+				{
+					continue;
+				}
+				++Afloat;
+				// A buoy's pieces stand on one place: one point for them all (to the centimetre).
+				int32 Found = INDEX_NONE;
+				for (int32 K = 0; K < Points.Num(); ++K)
+				{
+					if (Points[K].Body == Body && FMath::Abs(Points[K].P.x - P.x) < 0.01f && FMath::Abs(Points[K].P.y - P.y) < 0.01f)
+					{
+						Found = K;
+						break;
+					}
+				}
+				if (Found == INDEX_NONE)
+				{
+					FFloatPoint Point;
+					Point.P = P;
+					Point.Body = Body;
+					Found = Points.Add(Point);
+				}
+				Group.Base.Add(At);
+				Group.Point.Add(Found);
+				MinX = FMath::Min(MinX, L.X);
+				MaxX = FMath::Max(MaxX, L.X);
+				MinY = FMath::Min(MinY, L.Y);
+				MaxY = FMath::Max(MaxY, L.Y);
+			}
+			if (Afloat == 0)
+			{
+				return;
+			}
+			if (Afloat != Count)
+			{
+				// Floaters and other pieces in one component: the built one can't be hidden without the rest.
+				Mixed += Count - Afloat;
+				return;
+			}
+			PerMaterial.FindOrAdd(Comp->GetMaterial(0)) += Count;
+			Group.Work = Group.Base;
+			Groups.Add(MoveTemp(Group));
+		});
+	}
+	if (Groups.Num() == 0 && Mixed == 0)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Water: no floaters in the sea; nothing rides."));
+		return false;
+	}
+	int32 Pieces = 0;
+	for (const FFloatGroup& Group : Groups)
+	{
+		Pieces += Group.Base.Num();
+	}
+	// The pen the build lays from these extents (the side lines along x from 4 m off the quay, the outer line along y).
+	const double OutM = Groups.Num() > 0 ? FMath::RoundToDouble(MaxX - MinX) * 0.01 : 0.0;
+	const double AlongM = Groups.Num() > 0 ? FMath::RoundToDouble(MaxY - MinY) * 0.01 : 0.0;
+	const ftcore::WaterPenCount Pen = ftcore::waterPenCount(OutM, AlongM);
+	TArray<int32> Counts;
+	PerMaterial.GenerateValueArray(Counts);
+	Counts.Sort(TGreater<int32>());
+	bool bMatch = Mixed == 0 && Pen.pieces > 0 && static_cast<std::size_t>(Pieces) == Pen.pieces && Counts.Num() <= static_cast<int32>(Pen.perTint.size());
+	for (int32 K = 0; bMatch && K < static_cast<int32>(Pen.perTint.size()); ++K)
+	{
+		bMatch = static_cast<std::size_t>(K < Counts.Num() ? Counts[K] : 0) == Pen.perTint[K];
+	}
+	FString Per;
+	for (const int32 C : Counts)
+	{
+		Per += FString::Printf(TEXT("%s%d"), Per.IsEmpty() ? TEXT("") : TEXT("/"), C);
+	}
+	FString Want;
+	for (const std::size_t C : Pen.perTint)
+	{
+		if (C > 0)
+		{
+			Want += FString::Printf(TEXT("%s%d"), Want.IsEmpty() ? TEXT("") : TEXT("/"), static_cast<int32>(C));
+		}
+	}
+	if (!bMatch)
+	{
+		UE_LOG(LogForgottenThird, Warning,
+			TEXT("Water: the floaters found don't match the pen the build lays (%d pieces in %d components, per material %s, %d in mixed components; a %.2f x %.2f m pen lays %d, per material %s): left as built."),
+			Pieces, Groups.Num(), *Per, Mixed, OutM, AlongM, static_cast<int32>(Pen.pieces), *Want);
+		return false;
+	}
+	FloatGroups = MoveTemp(Groups);
+	FloatPoints = MoveTemp(Points);
+	UE_LOG(LogForgottenThird, Display, TEXT("Water: %d floaters (%d places, %d components, per material %s) match a %.2f x %.2f m pen: they ride the surface."),
+		Pieces, FloatPoints.Num(), FloatGroups.Num(), *Per, OutM, AlongM);
+	return true;
+}
+
+void UFTWaterSubsystem::ShowFloaters(bool bRiding)
+{
+	bFloatsRiding = bRiding;
+	for (FFloatGroup& Group : FloatGroups)
+	{
+		UInstancedStaticMeshComponent* Built = Group.Built.Get();
+		if (!Built)
+		{
+			continue;
+		}
+		UInstancedStaticMeshComponent* Riding = Group.Riding.Get();
+		if (bRiding && !Riding)
+		{
+			// The movable copy on the built one's holder: its mesh, materials, shadow, traced and lit as it is.
+			AActor* Holder = Built->GetOwner();
+			Riding = Holder ? NewObject<UInstancedStaticMeshComponent>(Holder, NAME_None, RF_Transient) : nullptr;
+			if (!Riding)
+			{
+				continue;
+			}
+			Riding->SetMobility(EComponentMobility::Movable);
+			Riding->SetStaticMesh(Built->GetStaticMesh());
+			for (int32 Slot = 0; Slot < Built->GetNumMaterials(); ++Slot)
+			{
+				Riding->SetMaterial(Slot, Built->GetMaterial(Slot));
+			}
+			Riding->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Riding->SetCanEverAffectNavigation(false);
+			Riding->SetCastShadow(Built->CastShadow);
+			Riding->bCastDynamicShadow = Built->bCastDynamicShadow;
+			Riding->SetVisibleInRayTracing(Built->bVisibleInRayTracing);
+			Riding->bAffectDistanceFieldLighting = Built->bAffectDistanceFieldLighting;
+			Riding->bAffectDynamicIndirectLighting = Built->bAffectDynamicIndirectLighting;
+			Riding->bReceivesDecals = Built->bReceivesDecals;
+			Riding->LightingChannels = Built->LightingChannels;
+			// The same per-instance random, in the same instance order.
+			Riding->InstancingRandomSeed = Built->InstancingRandomSeed;
+			if (USceneComponent* Root = Holder->GetRootComponent())
+			{
+				Riding->SetupAttachment(Root);
+			}
+			Riding->RegisterComponent();
+			Holder->AddInstanceComponent(Riding);
+			Riding->AddInstances(Group.Base, false, true, false);
+			if (Built->NumCustomDataFloats > 0)
+			{
+				Riding->SetNumCustomDataFloats(Built->NumCustomDataFloats);
+				const int32 N = Built->NumCustomDataFloats;
+				for (int32 I = 0; I < Group.Base.Num() && (I + 1) * N <= Built->PerInstanceSMCustomData.Num(); ++I)
+				{
+					Riding->SetCustomData(I, TArrayView<const float>(Built->PerInstanceSMCustomData.GetData() + I * N, N));
+				}
+			}
+			Group.Riding = Riding;
+		}
+		if (Riding)
+		{
+			Riding->SetVisibility(bRiding);
+		}
+		// The built one is never changed, only hidden while the copy rides: off again, it shows exactly as built.
+		Built->SetVisibility(bRiding ? false : Group.bBuiltVisible);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Water: the floaters %s."), bRiding ? TEXT("ride the surface") : TEXT("stand as built"));
+}
+
+void UFTWaterSubsystem::RideFloaters()
+{
+#if !UE_BUILD_SHIPPING
+	const uint64 Start = FPlatformTime::Cycles64();
+#endif
+	const float T = WaterTime();
+	for (FFloatPoint& Point : FloatPoints)
+	{
+		Point.LiftCm = Water.floatLiftM(static_cast<std::size_t>(Point.Body), Point.P, T) * 100.f;
+	}
+	for (FFloatGroup& Group : FloatGroups)
+	{
+		UInstancedStaticMeshComponent* Riding = Group.Riding.Get();
+		if (!Riding)
+		{
+			continue;
+		}
+		for (int32 I = 0; I < Group.Base.Num(); ++I)
+		{
+			FVector At = Group.Base[I].GetLocation();
+			At.Z += FloatPoints[Group.Point[I]].LiftCm;
+			Group.Work[I].SetLocation(At);
+		}
+		Riding->BatchUpdateInstancesTransforms(0, TArrayView<const FTransform>(Group.Work), true, true, true);
+	}
+#if !UE_BUILD_SHIPPING
+	FloatCycles += FPlatformTime::Cycles64() - Start;
+	if (++FloatFrames >= kFloatTimedFrames)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Water: the floaters cost %.4f ms a tick on the game thread (mean of %d; %d places)."),
+			FPlatformTime::ToMilliseconds64(FloatCycles) / FloatFrames, FloatFrames, FloatPoints.Num());
+		FloatCycles = 0;
+		FloatFrames = 0;
+	}
+#endif
+}
+
+void UFTWaterSubsystem::Splash(const FVector& WhereCm, float Strength)
+{
+	UWorld* World = GetWorld();
+	if (!SplashSystem || !World || !(Strength > 0.f))
+	{
+		return;
+	}
+	if (UNiagaraComponent* Effect = UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, SplashSystem, WhereCm, FRotator::ZeroRotator, FVector::OneVector, true, true,
+			ENCPoolMethod::AutoRelease))
+	{
+		static const FName SpeedScale(UTF8_TO_TCHAR(ftcore::kVfxUserSpeedScale));
+		static const FName ShapeScale(UTF8_TO_TCHAR(ftcore::kVfxUserShapeScale));
+		Effect->SetVariableFloat(SpeedScale, FMath::Lerp(0.55f, 1.25f, Strength));
+		Effect->SetVariableVec3(ShapeScale, FVector(FMath::Lerp(0.7f, 1.3f, Strength)));
+	}
+}
+
+void UFTWaterSubsystem::Cue(const ftcore::WaterCueEvent& Event, bool bFromLead)
+{
+	const float Want = ftcore::waterCueStir(Rings, Event, bFromLead);
+	if (Want > 0.f)
+	{
+		const ftcore::Vec2 P{Event.at[0], Event.at[1]};
+		float SurfaceM = Event.at[2];
+		Water.surfaceHeight(P, WaterTime(), SurfaceM);
+		Splash(FVector(Event.at[0] * 100.0, Event.at[1] * 100.0, SurfaceM * 100.0 + 2.0), Want);
+	}
+}
+
+void UFTWaterSubsystem::Touch(const ftcore::WaterToucher& In)
+{
+	if (Touchers < kMaxTouchers)
+	{
+		Touched[Touchers++] = In;
+	}
+}
+
 void UFTWaterSubsystem::Tick(float DeltaTime)
 {
+	UpdateSurface(false);
+	TickFloaters();
 	PushSurface(DeltaTime);
+	Touchers = 0; // the field reads them in PushSurface; the bodies send them again next tick
 	UWorld* World = GetWorld();
 	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
 	if (!Player || !Player->PlayerCameraManager)
@@ -307,6 +765,21 @@ void UFTWaterSubsystem::SetView(bool bWet, float SurfaceCm, int32 Body)
 		Underwater->SetVectorParameterValue(TEXT("Tint"), View.Tint);
 		Underwater->SetVectorParameterValue(TEXT("DeepTint"), View.Deep);
 		Underwater->SetVectorParameterValue(TEXT("Extinct"), View.Extinct);
+		// The sea's fog takes no more lamp light than the day allows (none at night); never binds off the sea, with the
+		// model off or with no gain. A world with no running clock reads full day.
+		const UWorld* World = GetWorld();
+		const UFTWorldClockSubsystem* Clock = World ? World->GetSubsystem<UFTWorldClockSubsystem>() : nullptr;
+		const float Daylight = Clock && Clock->IsRunning() ? Clock->GetDaylight() : 1.f;
+		const float Ceil = Water.lumCeiling(Body, Daylight, CVarWaterLumCeilGain.GetValueOnGameThread());
+		Underwater->SetScalarParameterValue(TEXT("LumCeil"), Ceil);
+		const bool bBinds = Ceil < ftcore::kWaterNoLumCeiling;
+		if (!bLumCeilLogged || (LumCeilLogged < 0.f) != !bBinds || (bBinds && FMath::Abs(Ceil - LumCeilLogged) > 0.01f))
+		{
+			bLumCeilLogged = true;
+			LumCeilLogged = bBinds ? Ceil : -1.f;
+			UE_LOG(LogForgottenThird, Display, TEXT("Water: the sea fog's Lum ceiling is %s (daylight %.3f, gain %g)."),
+				bBinds ? *FString::Printf(TEXT("%.4f"), Ceil) : TEXT("off"), Daylight, CVarWaterLumCeilGain.GetValueOnGameThread());
+		}
 	}
 	if (static_cast<bool>(Volume->bEnabled) != bWet)
 	{
@@ -322,6 +795,36 @@ void UFTWaterSubsystem::PushSurface(float DeltaTime)
 	if (!Params)
 	{
 		return;
+	}
+	// The canal's sky (ftcore::waterCanalSky): written when the tier or r.FT.Water.CanalSkyLow moves it, before
+	// -WaterTune so a tune of CanalSky stands until they do.
+	static const FName CanalSkyName(TEXT("CanalSky"));
+	const ftcore::WaterReflectTier Tier = ReadReflectTier();
+	const float CanalSky = ftcore::waterCanalSky(Tier, CVarWaterCanalSkyLow.GetValueOnGameThread());
+	if (CanalSky != CanalSkyWritten)
+	{
+		CanalSkyWritten = CanalSky;
+		const bool bSet = Params->SetScalarParameterValue(CanalSkyName, CanalSky);
+		UE_LOG(LogForgottenThird, Display, TEXT("Water: the canal's sky at %.3f (%s)%s."), CanalSky,
+			ftcore::waterSkyOnly(Tier) ? TEXT("a tier that reflects only the sky") : TEXT("reflections traced"),
+			bSet ? TEXT("") : TEXT("; the water collection has no CanalSky (FTBuildLookMaterials -Water builds it)"));
+	}
+	// Rain on the water (ftcore::waterRainRings): the rain's intensity in steps while r.FT.Water.RainRings is 1 and the
+	// view is above the water, else 0 (so the masters' rain block costs nothing under water); written when a step moves,
+	// logged when it starts or stops.
+	static const FName RainRingsName(TEXT("RainRings"));
+	const UFTRainSubsystem* RainSys = World->GetSubsystem<UFTRainSubsystem>();
+	const float RainRings = ftcore::waterRainRings(CVarWaterRainRings.GetValueOnGameThread() != 0, bUnder, RainSys ? RainSys->GetIntensity() : 0.f);
+	if (RainRings != RainRingsWritten)
+	{
+		const bool bLog = RainRingsWritten < 0.f || (RainRings > 0.f) != (RainRingsWritten > 0.f);
+		RainRingsWritten = RainRings;
+		const bool bSet = Params->SetScalarParameterValue(RainRingsName, RainRings);
+		if (bLog || !bSet)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Water: rain rings at %.3f%s."), RainRings,
+				bSet ? TEXT("") : TEXT("; the water collection has no RainRings (FTBuildLookMaterials -Water builds it)"));
+		}
 	}
 	if (!bTuned)
 	{
@@ -387,22 +890,10 @@ void UFTWaterSubsystem::LeadWater(AActor& Lead, const ftcore::WaterState& State,
 	const ftcore::WaterKind BodyKind = State.body >= 0 ? Water.body(static_cast<std::size_t>(State.body)).kind : ftcore::WaterKind::Pool;
 	Wet.step(bIn ? State.immersion : 0.f, Height * 0.01f, DeltaSeconds, 1.f, ftcore::waterSilt(BodyKind));
 	const FName Kind(State.body >= 0 ? ANSI_TO_TCHAR(ftcore::waterKindName(BodyKind)) : TEXT("none"));
-	UWorld* World = GetWorld();
 	if (Event.entered)
 	{
 		// The splash: bigger and faster for a harder fall.
-		if (SplashSystem && World)
-		{
-			const FVector Where(At.X, At.Y, State.surface * 100.0 + 2.0);
-			if (UNiagaraComponent* Splash = UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, SplashSystem, Where, FRotator::ZeroRotator, FVector::OneVector, true, true,
-					ENCPoolMethod::AutoRelease))
-			{
-				static const FName SpeedScale(UTF8_TO_TCHAR(ftcore::kVfxUserSpeedScale));
-				static const FName ShapeScale(UTF8_TO_TCHAR(ftcore::kVfxUserShapeScale));
-				Splash->SetVariableFloat(SpeedScale, FMath::Lerp(0.55f, 1.25f, Event.splash));
-				Splash->SetVariableVec3(ShapeScale, FVector(FMath::Lerp(0.7f, 1.3f, Event.splash)));
-			}
-		}
+		Splash(FVector(At.X, At.Y, State.surface * 100.0 + 2.0), Event.splash);
 		UE_LOG(LogForgottenThird, Display, TEXT("Water: splash %.2f (fall %.1f m/s) into the %s at (%.0f, %.0f) cm."), Event.splash, Fall, *Kind.ToString(), At.X, At.Y);
 		OnLeadSplash.Broadcast(Event.splash, Fall, Kind);
 	}

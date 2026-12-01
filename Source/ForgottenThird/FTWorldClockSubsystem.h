@@ -155,6 +155,9 @@ public:
 	float GetNightAmount() const { return Night; }
 	// The street lamps' switch-on, 0 by day to 1 once all are on (ftcore::nightLampFraction, on the sun's elevation).
 	float GetLampFraction() const { return LampFraction; }
+	// The sky frame's daylight (FTNight::FrameAt: ftcore::duskDaylight on the sun's elevation times 1 - the night's
+	// amount): 1 by full day, 0 by night. The sea's underwater fog reads it (UFTWaterSubsystem, its Lum ceiling).
+	float GetDaylight() const { return Daylight; }
 	// The time curves (Data/time_curves.csv): the share of the daytime crowd out now, and how dangerous the streets are.
 	UFUNCTION(BlueprintPure, Category = "FT|Time")
 	float GetCrowdDensity() const;
@@ -216,6 +219,7 @@ private:
 	bool bActive = false;
 	double AppliedHours = -1.0;
 	float Night = 0.f;
+	float Daylight = 1.f;
 	bool bExposureLocked = false;
 	// The exposure blend last written to the volumes (-1: write on the next step), and the lamps' switch-on now.
 	float AppliedExposureBlend = -1.f;

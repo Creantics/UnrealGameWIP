@@ -412,6 +412,7 @@ void UFTWorldClockSubsystem::Apply(bool bForce)
 	Night = ftcore::nightAmount(Spec, Clock.hours);
 	const FRotator Rotation = FTClock::SunRotation(Spec, Clock.hours);
 	const FTNight::FSkyFrame Sky = FTNight::FrameAt(Spec, Clock.hours);
+	Daylight = Sky.Daylight;
 	const ftcore::NightFrame& Frame = Sky.Night;
 	const float SunElevation = ftcore::sunElevationDeg(Spec, Clock.hours);
 	// The day's shadow floor (eased out on the sun's elevation before the lamps start; 0 by night); only in a world

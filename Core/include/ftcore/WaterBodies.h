@@ -44,6 +44,7 @@ namespace ftcore {
 struct RoadWater;     // ftcore/Roads.h
 struct RoadWaterExit; // ftcore/Roads.h
 struct SeaWaves;  // ftcore/SeaWaves.h
+struct WaterSurfaceModel; // ftcore/WaterWaves.h
 
 inline constexpr float kWaterWadeDepth = 0.7f;   // m: a column up to this is a wade
 inline constexpr float kWaterSwimDepth = 1.2f;   // m: a column over this is a swim
@@ -69,6 +70,8 @@ inline constexpr float kWaterLadderReach = 0.9f; // m: a body this near a ladder
 inline constexpr float kWaterStepsWidth = 0.9f;  // m: a flight of steps stands this far off its wall's face
 inline constexpr float kWaterStepsFootIn = 0.3f; // m: a flight's foot (WaterExit::foot) lies this far in from the wall's face
 inline constexpr std::size_t kWaterMaxPoints = 8;
+// The underwater fog's Lum ceiling that never binds (WaterBodies::lumCeiling): its Lum is a display-range value.
+inline constexpr float kWaterNoLumCeiling = 1.0e6f;
 
 enum class WaterKind : std::uint8_t { Canal, Pool, Lake, Sea };
 enum class WaterShape : std::uint8_t {
@@ -201,6 +204,13 @@ public:
     // The waves a body with `waves` rides (not owned; null: flat). SeaWaves works in centimetres from this set's
     // origin; the heights come back in metres over the body's level.
     void setWaves(const SeaWaves* waves) { waves_ = waves; }
+    // The whole surface model (tides, waves for every body, wall lap; not owned; null: setWaves' sea or flat). When set,
+    // every body's surface is waterSurfaceM and setWaves is not read.
+    void setSurface(const WaterSurfaceModel* model) { surface_ = model; }
+    // Bodies the model leaves flat at their level (bit i for body i), as the drawn water does where a body's flat plane
+    // stays (UFTWaterSurfaceDraw); 0: every body rides the model.
+    void setSurfaceFlat(std::uint32_t mask) { surfaceFlat_ = mask; }
+    std::uint32_t surfaceFlat() const { return surfaceFlat_; }
 
     // The body that is the water at p (the overlap rule above), -1 where none is.
     FTCORE_API int bodyAt(Vec2 p) const;
@@ -208,6 +218,13 @@ public:
     FTCORE_API bool surfaceHeight(Vec2 p, float t, float& out) const;
     // Body i's surface over p at t (its level, or its waves').
     FTCORE_API float surfaceOf(std::size_t i, Vec2 p, float t) const;
+    // Body i's surface at rest: its level and, with the surface model set, its tide (no waves). waterState's mode, wet
+    // line and dry test read it, so a wave passing a wader neither flips its mode nor splashes it in and out.
+    FTCORE_API float restSurfaceOf(std::size_t i) const;
+    // How far a floater on body i at p (a buoy, the float line) rides off the height it was built at, at t (m): the
+    // surface model's surface there (its tide and waves) less the body's level. Exactly 0 with no surface model (setWaves'
+    // old sea is not read), for a body the model leaves flat, for i past the bodies, or where the surface is not finite.
+    FTCORE_API float floatLiftM(std::size_t i, Vec2 p, float t) const;
     // The column over the body's own bed at p (at rest; a canal's by its section), 0 where no body is.
     FTCORE_API float depth(Vec2 p) const;
     // The ways out. addExit is false (and nothing added) when the set is full or the exit's way out is no direction.
@@ -229,6 +246,11 @@ public:
     // An eye at (p, z): under when a body covers p, z is below its surface plus `margin` and not under its bed. Of
     // several, the one it is deepest in.
     FTCORE_API WaterCamera camera(Vec2 p, float z, float t, float margin = 0.f) const;
+    // The ceiling on the underwater fog's lamp-lit Lum for an eye in body `body` (camera's body; -1: none): `gain` times
+    // the clock's daylight (0 at night, 1 by full day; clamped, a NaN reads 0) when that body is a sea riding the surface
+    // model; kWaterNoLumCeiling (never binds) with no surface model, for any other kind or no body, for a sea the model
+    // leaves flat, and for a gain that is not over 0 or not finite. At night the sea's fog then takes no lamp light.
+    FTCORE_API float lumCeiling(int body, float daylight, float gain) const;
     // The free swim at p in the body that is the water there (bodyAt). Only a swimDeep body has an outer edge: its dive
     // area's sides with open water past them (kWaterDiveSideProbe m out still in the body; a side on a wall or a bank
     // pushes nothing, the wall stops the swimmer), the nearest of them; for a half-plane with no dive area, its buoy
@@ -241,7 +263,21 @@ private:
     std::array<WaterBody, kWaterMaxBodies> bodies_{};
     std::array<WaterExit, kWaterMaxExits> exits_{};
     const SeaWaves* waves_ = nullptr;
+    const WaterSurfaceModel* surface_ = nullptr;
+    std::uint32_t surfaceFlat_ = 0;
+    static_assert(kWaterMaxBodies <= 32, "surfaceFlat_ holds a bit per body");
 };
+
+// A sea slip's buoy pen as roadSeaSlipBuild lays it (its sea_buoy and sea_float pieces) with side lines `outM` m long
+// (from their quay ends, 4 m off the quay, to the outer line) and an outer line `alongM` m long: the pieces in all and
+// how many wear each tint, most first (the rest 0). The engine's floaters are checked against it before they ride
+// (UFTWaterSubsystem): a set found that does not match is logged and left where it was built. Allocates (the build):
+// once at a world's start, not per frame. Nothing (0 pieces) for outM 1 m or less or alongM 0 or less.
+struct WaterPenCount {
+    std::size_t pieces = 0;
+    std::array<std::size_t, 8> perTint{};
+};
+FTCORE_API WaterPenCount waterPenCount(double outM, double alongM);
 
 // The walk's speed share in a column `depth` m deep (not swimming): 1 at 0, kWaterWadeFactor at kWaterWadeDepth,
 // kWaterDeepFactor from kWaterSwimDepth on.
