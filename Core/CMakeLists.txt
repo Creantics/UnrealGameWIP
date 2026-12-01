@@ -217,6 +217,7 @@ add_library(ftcore STATIC
     src/ArenaCamera.cpp
     src/CameraPreset.cpp
     src/ExploreCamera.cpp
+    src/CutsceneBlend.cpp
     src/ArenaGun.cpp
     src/StoneBearer.cpp
     src/BeatChoreo.cpp
@@ -582,6 +583,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_arena_look.cpp
         tests/test_camera_preset.cpp
         tests/test_explore_camera.cpp
+        tests/test_cutscene_blend.cpp
         tests/test_arena_boss_break.cpp
         tests/test_arena_partner.cpp
         tests/test_third_never_lead.cpp
