@@ -3780,7 +3780,7 @@ void AFTExploreCharacter::TickFollowShot()
 	{
 		if (bFollowShotWall)
 		{
-			// -ExploreFollowShotWall: the lead is set with its back 60 cm off the nearest flat wall within 30 m (a ray
+			// -ExploreFollowShotWall: the lead is set with its root 60 cm (its back about 45) off the nearest flat wall within 30 m (a ray
 			// at chest height every 11.25 degrees; flat: rays 1 m either side meet it within 15 cm), facing away from
 			// it, so the rig's lens would be in the wall and the close lens is fitted to the room there.
 			const FVector Chest = GetActorLocation() + FVector(0.0, 0.0, 40.0);
@@ -3811,7 +3811,7 @@ void AFTExploreCharacter::TickFollowShot()
 				const FVector Normal = FVector(Best.ImpactNormal.X, Best.ImpactNormal.Y, 0.0).GetSafeNormal();
 				const FVector Place = FVector(Best.ImpactPoint.X, Best.ImpactPoint.Y, GetActorLocation().Z) + Normal * 60.0;
 				SetActorLocationAndRotation(Place, FRotator(0.0, Normal.Rotation().Yaw, 0.0), false, nullptr, ETeleportType::TeleportPhysics);
-				UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: follow shot wall: %s at %.0f cm; the lead set at (%.0f, %.0f, %.0f) facing %.0f, its back 60 cm off it."),
+				UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: follow shot wall: %s at %.0f cm; the lead set at (%.0f, %.0f, %.0f) facing %.0f, its root 60 cm off it (its back about 45)."),
 					Best.GetActor() ? *Best.GetActor()->GetName() : TEXT("?"), Best.Distance, Place.X, Place.Y, Place.Z, Normal.Rotation().Yaw);
 			}
 			else
