@@ -14,6 +14,14 @@
 // by its alpha, the pivot and tilt kept: nearer, with the lead still left of the centre reticle. The arena's aim reads
 // Data/Battle/aim.json's shoulder instead; this rig's aim is the explore camera's own.
 //
+// Close quarters (exploreCloseCameraPose): with a wall nearer behind the lead than the lens, the lens does not slide in
+// along its own line (a spring arm's pull-in keeps the side offset's share of the arm, so at half a metre the lens is
+// straight behind the shoulder blades, the head over the frame's top and the jacket's back filling it). It shortens to
+// the room there is and blends, as it does, toward a close lens: over the right shoulder (closeSide, never more than
+// closeSideShare of the arm), raised (closeUp), wider (closeFov) and tipped down (closeTilt), fully in at closeArm. A
+// wall on the right holds the side offset inside it. The doctest holds the head and the shoulder in the frame, the
+// head seen over the shoulder and the body's box filling at most a set share of the frame, from 0.4 m of room up.
+//
 // The lead's points (ExploreLeadPoints) are measured on the start lead as it stands in game (-ExploreFollowShotMeasure,
 // FTExploreCharacter.cpp): its 13 skeletal meshes skinned on the CPU at the shot, from the soles. Body
 // Content/Characters/Devin/MH/Real4/BodyHide/TripoRR2/SKM_MHC_DevinReal4_BodyMesh.uasset (sha256 cd435957b0e43514...),
@@ -41,6 +49,13 @@ struct ExploreCamera {
     float aimSide = 0.45f;
     float aimUp = 0.1f;
     float aimFov = 62.f;
+    float closeArm = 0.7f;        // m: at this arm or shorter, the close lens is fully in
+    float closeSide = 0.4f;       // m, right of the boom
+    float closeSideShare = 0.6f;  // the side offset at most this share of the arm
+    float closeUp = 0.2f;         // m, up in the boom's frame
+    float closeFov = 92.f;        // degrees, horizontal
+    float closeTilt = -3.f;       // degrees on top of the boom's pitch
+    float roomGrow = 2.f;         // m/s: how fast room given back to the lens is taken (lost room is given up at once)
 };
 
 // The lead's points the shares are taken at, metres over the soles (halfWidth: the outer shoulder's distance from the
@@ -74,17 +89,31 @@ struct ExploreLeadShares {
 // (degrees, + up; the boom's pitch) and aim `aim` (0..1, the stance's alpha; held to that range, NaN 0), yaw 0.
 FTCORE_API ArenaCameraPose exploreCameraPose(const ExploreCamera& cam, float aim, float controlPitch);
 
+// exploreCameraPose with `roomBack` m free behind the boom's root (level, along the boom's yaw: how far the lens's centre
+// may go, its clearance taken off) and `roomRight` m free to its right. With room for the rig's lens it is that pose
+// exactly; with less, the arm is the longest whose lens fits (never under 0.1 m) and the lens blends toward the close
+// one by how far the arm came in (see above), its side offset held inside roomRight. A room not a number counts as
+// none to spare (0); one past the rig's reach as plenty.
+FTCORE_API ArenaCameraPose exploreCloseCameraPose(const ExploreCamera& cam, float aim, float controlPitch, float roomBack, float roomRight);
+
+// The room the lens keeps this frame: `measured` at once when it is less than `held`, otherwise `held` grown by `grow`
+// m/s over `dt` s up to `measured`, so the lens does not snap back out as a wall falls away. A held room not a number
+// (the first frame) takes the measured one.
+FTCORE_API float exploreRoomFollow(float held, float measured, float dt, float grow);
+
 // The lead standing at the pivot, facing away from the lens at yaw 0, seen by `pose` in a frame `aspect` wide per unit
 // of height.
 FTCORE_API ExploreLeadShares exploreLeadShares(const ArenaCameraPose& pose, float aspect, const ExploreLeadPoints& lead);
 
 // Reads Data/Camera/explore_camera.json over `cam` and `lead` (a key absent keeps its value):
-//   {"version": 1, "rig": {"arm": 2.3, ...}, "aim": {"arm": 1.6, ...}, "lead": {"height": 1.68, ...}}
+//   {"version": 1, "rig": {"arm": 2.3, ...}, "aim": {"arm": 1.6, ...}, "close": {"arm": 0.7, ...},
+//    "lead": {"height": 1.68, ...}}
 // False with a reason in `error`, and both unchanged, on a bad file: not JSON, not an object, an unknown section or
 // key, a value not a number or out of its range (rig arm 0.5..10, pivot 0.3..3, side -2..2, up -1..2, fov 30..120,
-// tilt -45..45; aim arm 0.3..10, side -2..2, up -1..2, fov 20..120; lead heights 0..2.5, halfWidth 0.05..0.6), an
-// aimed arm longer than the rig's, or lead points out of order (knee < fingertips < spanAt < shoulder < headCentre <
-// height).
+// tilt -45..45; aim arm 0.3..10, side -2..2, up -1..2, fov 20..120; close arm 0.2..3, side -2..2, sideShare 0..2, up
+// -1..2, fov 30..120, tilt -45..45, grow 0.1..20; lead heights 0..2.5, halfWidth 0.05..0.6), an aimed arm longer than
+// the rig's, a close arm not shorter than the aimed one, or lead points out of order (knee < fingertips < spanAt <
+// shoulder < headCentre < height).
 FTCORE_API bool importExploreCamera(std::string_view json, ExploreCamera& cam, ExploreLeadPoints& lead, std::string* error);
 
 } // namespace ftcore

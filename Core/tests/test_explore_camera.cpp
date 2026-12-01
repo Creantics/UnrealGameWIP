@@ -4,7 +4,9 @@
 #include <ostream> // doctest prints std::string_view through operator<<
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 
 using namespace ftcore;
@@ -29,7 +31,9 @@ constexpr float kLookUps[] = {10.f, 20.f};
 
 bool sameCamera(const ExploreCamera& a, const ExploreCamera& b) {
     return a.arm == b.arm && a.pivot == b.pivot && a.side == b.side && a.up == b.up && a.fov == b.fov && a.tilt == b.tilt &&
-           a.aimArm == b.aimArm && a.aimSide == b.aimSide && a.aimUp == b.aimUp && a.aimFov == b.aimFov;
+           a.aimArm == b.aimArm && a.aimSide == b.aimSide && a.aimUp == b.aimUp && a.aimFov == b.aimFov &&
+           a.closeArm == b.closeArm && a.closeSide == b.closeSide && a.closeSideShare == b.closeSideShare &&
+           a.closeUp == b.closeUp && a.closeFov == b.closeFov && a.closeTilt == b.closeTilt && a.roomGrow == b.roomGrow;
 }
 
 bool sameLead(const ExploreLeadPoints& a, const ExploreLeadPoints& b) {
@@ -60,6 +64,105 @@ void checkStillShares(const ArenaCameraPose& pose, const ExploreLeadPoints& lead
     CHECK(std::fabs(s.shoulderY - kShoulderY) <= kTol);
     CHECK(std::fabs(s.fingertipsY - kFingertipsY) <= kTol);
 }
+
+// Close quarters. The lead's body as a box, metres from the floor under the pivot (x ahead of the lead, y right): 0.15 m
+// either side of the centre line front to back (the stocky start lead in its jacket, its back taken generously),
+// halfWidth either side, floor to the shoulder line. The share of a 48 x 27 grid of rays through the frame that meet it
+// is the share of the frame the body fills.
+constexpr float kBodyHalfDepth = 0.15f;
+constexpr float kInf = std::numeric_limits<float>::infinity();
+
+// Where along o + t d (t >= 0) the ray first meets the body's box; below 0 when it misses.
+float hitBody(const float o[3], const float d[3], const ExploreLeadPoints& lead) {
+    const float lo[3] = {-kBodyHalfDepth, -lead.halfWidth, 0.f};
+    const float hi[3] = {kBodyHalfDepth, lead.halfWidth, lead.shoulder};
+    float t0 = 0.f, t1 = kInf;
+    for (int k = 0; k < 3; ++k) {
+        if (std::fabs(d[k]) < 1e-9f) {
+            if (o[k] < lo[k] || o[k] > hi[k]) return -1.f;
+            continue;
+        }
+        float a = (lo[k] - o[k]) / d[k], b = (hi[k] - o[k]) / d[k];
+        if (a > b) std::swap(a, b);
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+        if (t0 > t1) return -1.f;
+    }
+    return t0;
+}
+
+struct CloseRead {
+    ArenaFramePoint head, top, shoulder;
+    bool headSeen = false; // the line from the lens to the head's centre clear of the body's box
+    float fill = 0.f;      // the share of the frame the body's box fills
+};
+
+CloseRead readClose(const ArenaCameraPose& pose, const ExploreLeadPoints& lead) {
+    CloseRead r;
+    r.head = arenaFramePoint(pose, kAspect, {0.f, 0.f, lead.headCentre});
+    r.top = arenaFramePoint(pose, kAspect, {0.f, 0.f, lead.height});
+    // The top of the right shoulder, toward the back.
+    r.shoulder = arenaFramePoint(pose, kAspect, {-0.1f, 0.2f, lead.shoulder});
+    const ArenaLensAt l = arenaCameraLens(pose);
+    const float o[3] = {l.x, l.y, pose.pivot + l.z};
+    const float toHead[3] = {-o[0], -o[1], lead.headCentre - o[2]};
+    const float t = hitBody(o, toHead, lead);
+    r.headSeen = t < 0.f || t > 1.f;
+    constexpr float kRad = 3.14159265f / 180.f;
+    const float p = (pose.boomPitch + pose.tilt) * kRad;
+    const float th = std::tan(0.5f * pose.fov * kRad), tv = th / kAspect;
+    int hit = 0;
+    for (int i = 0; i < 48; ++i) {
+        for (int j = 0; j < 27; ++j) {
+            const float sx = (i + 0.5f) / 48.f * 2.f - 1.f, sy = (j + 0.5f) / 27.f * 2.f - 1.f;
+            const float d[3] = {std::cos(p) - std::sin(p) * sy * tv, sx * th, std::sin(p) + std::cos(p) * sy * tv};
+            if (hitBody(o, d, lead) >= 0.f) ++hit;
+        }
+    }
+    r.fill = hit / float(48 * 27);
+    return r;
+}
+
+// The head and the right shoulder in the frame, the head seen past the body and the body filling at most 0.4 of the
+// frame (the bounds fixed before the close lens was tuned).
+bool readable(const CloseRead& r) {
+    return r.head.ahead && r.top.ahead && r.shoulder.ahead && r.head.x > 0.12f && r.head.x < 0.55f && r.head.y > 0.5f &&
+           r.head.y < 0.9f && r.top.y < 0.99f && r.shoulder.x > 0.02f && r.shoulder.x < 0.98f && r.shoulder.y > 0.02f &&
+           r.shoulder.y < 0.9f && r.headSeen && r.fill <= 0.4f;
+}
+
+// How far behind the boom's root the lens sits, level.
+float behind(const ArenaCameraPose& pose) { return -arenaCameraLens(pose).x; }
+
+// A spring arm's own pull-in: the whole lens offset scaled down along its line until the lens fits `room` behind.
+ArenaCameraPose pulledIn(const ArenaCameraPose& open, float room) {
+    float lo = 0.f, hi = 1.f;
+    ArenaCameraPose p = open;
+    const auto scaled = [&](float m) {
+        p.arm = open.arm * m;
+        p.side = open.side * m;
+        p.up = open.up * m;
+    };
+    for (int i = 0; i < 40; ++i) {
+        const float m = 0.5f * (lo + hi);
+        scaled(m);
+        if (behind(p) <= room) lo = m;
+        else hi = m;
+    }
+    scaled(lo);
+    return p;
+}
+
+bool samePose(const ArenaCameraPose& a, const ArenaCameraPose& b) {
+    return a.yaw == b.yaw && a.boomPitch == b.boomPitch && a.tilt == b.tilt && a.arm == b.arm && a.pivot == b.pivot &&
+           a.side == b.side && a.up == b.up && a.fov == b.fov;
+}
+
+// Room behind the boom's root (for the lens's centre, its 12 cm clearance off), metres. The lead's back 60 cm off a
+// wall (the wall still that failed; the back 0.15 m behind the root): 0.63. Back to the wall of a 2 m corridor, looking
+// across it: 0.88. Down to a lead backed nearly onto a wall, and out to where the rig's own lens fits.
+constexpr float kRooms[] = {0.40f, 0.48f, 0.55f, 0.63f, 0.75f, 0.88f, 1.0f, 1.3f, 1.8f};
+constexpr float kClosePitches[] = {-30.f, -20.f, 0.f, 10.f, 20.f, 30.f};
 
 } // namespace
 
@@ -174,6 +277,92 @@ TEST_CASE("explore camera: aimed, the lens comes in and the lead stays in frame 
     CHECK(exploreCameraPose(s.cam, std::nanf(""), 0.f).arm == s.cam.arm);
 }
 
+TEST_CASE("explore camera: with room behind and to the right, the close pose is the rig exactly") {
+    const Shipped s = shipped();
+    for (const float aim : {0.f, 0.5f, 1.f}) {
+        for (const float pitch : kClosePitches) {
+            CAPTURE(aim);
+            CAPTURE(pitch);
+            const ArenaCameraPose open = exploreCameraPose(s.cam, aim, pitch);
+            CHECK(samePose(exploreCloseCameraPose(s.cam, aim, pitch, kInf, kInf), open));
+            CHECK(samePose(exploreCloseCameraPose(s.cam, aim, pitch, behind(open) + 0.01f, open.side + 0.01f), open));
+        }
+    }
+    // Looking along a 2 m corridor (1 m either side, the lens's clearance off): nothing changes.
+    CHECK(samePose(exploreCloseCameraPose(s.cam, 0.f, 10.f, kInf, 0.88f), exploreCameraPose(s.cam, 0.f, 10.f)));
+}
+
+TEST_CASE("explore camera: near a wall the lens fits the room and keeps the head and shoulder readable") {
+    const Shipped s = shipped();
+    for (const float aim : {0.f, 1.f}) {
+        for (const float pitch : kClosePitches) {
+            for (const float room : kRooms) {
+                CAPTURE(aim);
+                CAPTURE(pitch);
+                CAPTURE(room);
+                const ArenaCameraPose p = exploreCloseCameraPose(s.cam, aim, pitch, room, kInf);
+                CHECK(behind(p) <= room + 1e-4f);
+                CHECK(p.arm <= exploreCameraPose(s.cam, aim, pitch).arm);
+                const CloseRead r = readClose(p, s.lead);
+                CAPTURE(r.head.x);
+                CAPTURE(r.head.y);
+                CAPTURE(r.top.y);
+                CAPTURE(r.fill);
+                CHECK(readable(r));
+            }
+        }
+    }
+}
+
+TEST_CASE("explore camera: near a wall the spring arm's own pull-in loses the head; the close lens does not") {
+    // The wall still that failed: the lens pulled straight in along its line, its side offset shrinking with the arm,
+    // so it sits behind the shoulder blades, the head over the top and the jacket's back filling the frame.
+    const Shipped s = shipped();
+    for (const float pitch : {0.f, 10.f}) {
+        for (const float room : {0.48f, 0.63f}) {
+            CAPTURE(pitch);
+            CAPTURE(room);
+            const CloseRead old = readClose(pulledIn(exploreCameraPose(s.cam, 0.f, pitch), room), s.lead);
+            CAPTURE(old.top.y);
+            CAPTURE(old.fill);
+            CHECK_FALSE(readable(old));
+            CHECK((old.top.y > 1.f || old.fill > 0.4f));
+            CHECK(readable(readClose(exploreCloseCameraPose(s.cam, 0.f, pitch, room, kInf), s.lead)));
+        }
+    }
+}
+
+TEST_CASE("explore camera: a wall on the right holds the side offset inside the room") {
+    const Shipped s = shipped();
+    // 0.48 m free on the right (a 1.2 m corridor less the clearance), with the back free and to a wall.
+    for (const float pitch : kClosePitches) {
+        for (const float back : {kInf, 0.63f, 0.48f}) {
+            CAPTURE(pitch);
+            CAPTURE(back);
+            const ArenaCameraPose p = exploreCloseCameraPose(s.cam, 0.f, pitch, back, 0.48f);
+            CHECK(p.side <= 0.48f);
+            CHECK(behind(p) <= back + 1e-4f);
+            CHECK(readable(readClose(p, s.lead)));
+        }
+    }
+    // No room on the right: the lens straight behind.
+    CHECK(exploreCloseCameraPose(s.cam, 0.f, 0.f, kInf, 0.f).side == 0.f);
+    // A room not a number is none to spare.
+    const ArenaCameraPose none = exploreCloseCameraPose(s.cam, 0.f, 0.f, std::nanf(""), std::nanf(""));
+    CHECK(none.arm == doctest::Approx(0.1f));
+    CHECK(none.side == 0.f);
+}
+
+TEST_CASE("explore camera: the room comes back at its rate and goes at once") {
+    CHECK(exploreRoomFollow(2.f, 0.5f, 0.016f, 2.f) == 0.5f);
+    CHECK(exploreRoomFollow(0.5f, 2.f, 0.1f, 2.f) == doctest::Approx(0.7f));
+    CHECK(exploreRoomFollow(1.9f, 2.f, 0.1f, 2.f) == 2.f);
+    CHECK(exploreRoomFollow(std::nanf(""), 1.2f, 0.016f, 2.f) == 1.2f);
+    CHECK(exploreRoomFollow(0.5f, std::nanf(""), 0.016f, 2.f) == 0.f);
+    CHECK(exploreRoomFollow(0.5f, 2.f, -1.f, 2.f) == 0.5f);
+    CHECK(exploreRoomFollow(0.5f, kInf, 0.1f, 2.f) == doctest::Approx(0.7f));
+}
+
 TEST_CASE("explore camera: a bad file is refused and changes nothing") {
     const auto refused = [](const char* json, const char* why) {
         ExploreCamera cam;
@@ -193,6 +382,9 @@ TEST_CASE("explore camera: a bad file is refused and changes nothing") {
     refused(R"({"rig": {"fov": 150}})", "explore_camera.rig.fov: out of range");
     refused(R"({"aim": 2})", "explore_camera.aim: not an object");
     refused(R"({"rig": {"arm": 1.0}, "aim": {"arm": 1.6}})", "explore_camera.aim.arm: longer than the rig's");
+    refused(R"({"close": {"zoom": 1}})", "explore_camera.close.zoom: not a known tunable");
+    refused(R"({"close": {"fov": 150}})", "explore_camera.close.fov: out of range");
+    refused(R"({"close": {"arm": 1.6}})", "explore_camera.close.arm: not shorter than the aimed one");
     refused(R"({"lead": {"knee": 0.7}})", "explore_camera.lead: points out of order");
     refused(R"({"lead": {"halfWidth": 0.01}})", "explore_camera.lead.halfWidth: out of range");
     // A key absent keeps its value.

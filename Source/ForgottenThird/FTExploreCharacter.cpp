@@ -334,6 +334,8 @@ void AFTExploreCharacter::BeginPlay()
 		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotPitch="), FollowShotPitch);
 		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotAt="), FollowShotAt);
 		bFollowShotWall = FParse::Param(FCommandLine::Get(), TEXT("ExploreFollowShotWall"));
+		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotCorridor="), FollowShotCorridor);
+		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotCorridorYaw="), FollowShotCorridorYaw);
 		bFollowShotMeasure = FParse::Param(FCommandLine::Get(), TEXT("ExploreFollowShotMeasure"));
 	}
 	// -LocoCrouch holds a crouch; -LocoCrouchEvery=<s> gets down or up every s seconds (sprinting, as with -LocoRun,
@@ -668,18 +670,47 @@ void AFTExploreCharacter::ApplyFollowRig()
 	}
 	// The boom hangs off the capsule's middle, which is its half height and the floor hover over the feet.
 	Boom->SetRelativeLocation(FVector(0.0, 0.0, CameraRig.pivot * 100.0 - (CapsuleHalfHeight + FloorHover)));
-	Camera->SetRelativeRotation(FRotator(CameraRig.tilt, 0.0, 0.0));
-	ApplyFollowLens(0.f);
+	constexpr float kOpen = std::numeric_limits<float>::infinity();
+	ApplyFollowLens(0.f, 0.f, kOpen, kOpen);
 }
 
-void AFTExploreCharacter::ApplyFollowLens(float AimAlpha)
+void AFTExploreCharacter::ApplyFollowLens(float AimAlpha, float ControlPitch, float RoomBack, float RoomRight)
 {
-	// The pitch only turns the boom (the control rotation does), so the pose's arm, shoulder and field of view are the
-	// same at every pitch.
-	const ftcore::ArenaCameraPose Lens = ftcore::exploreCameraPose(CameraRig, AimAlpha, 0.f);
+	// The pitch only turns the boom (the control rotation does); here it says how far back the lens reaches, for the fit.
+	const ftcore::ArenaCameraPose Lens = ftcore::exploreCloseCameraPose(CameraRig, AimAlpha, ControlPitch, RoomBack, RoomRight);
 	Boom->TargetArmLength = Lens.arm * 100.f;
 	Boom->SocketOffset = FVector(0.0, Lens.side * 100.0, Lens.up * 100.0);
 	Camera->SetFieldOfView(Lens.fov);
+	if (!FMath::IsNearlyEqual(Camera->GetRelativeRotation().Pitch, double(Lens.tilt), 1e-3))
+	{
+		Camera->SetRelativeRotation(FRotator(Lens.tilt, 0.0, 0.0));
+	}
+}
+
+void AFTExploreCharacter::MeasureCloseRoom(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	if (!World || !Boom)
+	{
+		return;
+	}
+	// Level, along the look's yaw, from the boom's root (where the spring arm's own probe starts), with its probe and
+	// channel: far enough to clear the rig's lens, so with nothing met the lens is the rig's.
+	const FVector Root = Boom->GetComponentLocation();
+	const FRotator Yaw(0.0, GetControlRotation().Yaw, 0.0);
+	const FVector Back = -Yaw.Vector();
+	const FVector Right = FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(ExploreCloseRoom), false, this);
+	const FCollisionShape Probe = FCollisionShape::MakeSphere(Boom->ProbeSize);
+	const auto Swept = [&](const FVector& Dir, float Reach) {
+		FHitResult Hit;
+		return World->SweepSingleByChannel(Hit, Root, Root + Dir * (Reach * 100.0), FQuat::Identity, Boom->ProbeChannel, Probe, Params)
+			? static_cast<float>(Hit.Distance / 100.0) : Reach;
+	};
+	SweptRoomBack = Swept(Back, CameraRig.arm + FMath::Abs(CameraRig.up) + 0.5f);
+	SweptRoomRight = Swept(Right, FMath::Max3(CameraRig.side, CameraRig.aimSide, CameraRig.closeSide) + 0.5f);
+	HeldRoomBack = ftcore::exploreRoomFollow(HeldRoomBack, SweptRoomBack, DeltaSeconds, CameraRig.roomGrow);
+	HeldRoomRight = ftcore::exploreRoomFollow(HeldRoomRight, SweptRoomRight, DeltaSeconds, CameraRig.roomGrow);
 }
 
 void AFTExploreCharacter::StepPortraitShots()
@@ -1795,7 +1826,7 @@ void AFTExploreCharacter::TickAim(float DeltaSeconds, ftcore::FieldBody Body)
 	bPressLight |= Press.light;
 	bPressHeavy |= Press.heavy;
 	Aim.tick(DeltaSeconds, bHeld, Body);
-	ApplyAimCamera();
+	ApplyAimCamera(DeltaSeconds);
 	// The walk speed: whatever the movement handlers last set, scaled while aiming.
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	if (Move->MaxWalkSpeed != AimSpeedSet)
@@ -1924,21 +1955,25 @@ void AFTExploreCharacter::TickUnstick(float DeltaSeconds)
 	}
 }
 
-void AFTExploreCharacter::ApplyAimCamera()
+void AFTExploreCharacter::ApplyAimCamera(float DeltaSeconds)
 {
 	// The look and side cameras of the capture flags own the boom; the aim leaves them be.
 	if (!Boom || !Camera || !Boom->bUsePawnControlRotation || bSideAlways || bSideView)
 	{
 		return;
 	}
-	const float A = Aim.alpha();
-	if (A <= 0.f && !bAimCamera)
+	// In the van its own camera is the view: the lead's lens is left as the rig's, the room taken afresh on the way out.
+	constexpr float kOpen = std::numeric_limits<float>::infinity();
+	if (Van.IsValid())
 	{
+		HeldRoomBack = HeldRoomRight = std::numeric_limits<float>::quiet_NaN();
+		ApplyFollowLens(0.f, 0.f, kOpen, kOpen);
 		return;
 	}
-	bAimCamera = A > 0.f;
-	// The explore rig's own aimed lens (aim.json's arm scale, shoulder and field of view are the arena's).
-	ApplyFollowLens(A);
+	// The explore rig's own aimed lens (aim.json's arm scale, shoulder and field of view are the arena's), fitted to the
+	// room near a wall; the spring arm's own collision stays on under it for what the two sweeps miss.
+	MeasureCloseRoom(DeltaSeconds);
+	ApplyFollowLens(Aim.alpha(), static_cast<float>(FRotator::NormalizeAxis(GetControlRotation().Pitch)), HeldRoomBack, HeldRoomRight);
 }
 
 void AFTExploreCharacter::TickWeaponShots()
@@ -3229,7 +3264,7 @@ void AFTExploreCharacter::BoardVan(AFTPartyVan* InVan)
 	ResetHeldInput(); // before Van is set, or the run and jump resets are routed to the van and lost
 	Aim.reset();
 	AttackHold.reset();
-	ApplyAimCamera();
+	ApplyAimCamera(0.f);
 	Van = InVan;
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
@@ -3668,6 +3703,19 @@ void LogFollowShotMeasure(const AActor& Figure, const FString& Name)
 		if (Prim && Prim->IsVisible() && Prim->GetClass()->GetName() == TEXT("GroomComponent"))
 		{
 			HairTop = FMath::Max(HairTop, float(Prim->Bounds.GetBox().Max.Z - Frame.GetLocation().Z));
+			// Each groom's parent and its binding's target: a bound groom renders only on the mesh it was bound to.
+			const FObjectPropertyBase* BindingProp = FindFProperty<FObjectPropertyBase>(Prim->GetClass(), TEXT("BindingAsset"));
+			const UObject* Binding = BindingProp ? BindingProp->GetObjectPropertyValue_InContainer(Prim) : nullptr;
+			const FObjectPropertyBase* TargetProp =
+				Binding ? FindFProperty<FObjectPropertyBase>(Binding->GetClass(), TEXT("TargetSkeletalMesh")) : nullptr;
+			const UObject* Target = TargetProp ? TargetProp->GetObjectPropertyValue_InContainer(Binding) : nullptr;
+			const USkeletalMeshComponent* Parent = Cast<USkeletalMeshComponent>(Prim->GetAttachParent());
+			const USkeletalMesh* ParentMesh = Parent ? Parent->GetSkeletalMeshAsset() : nullptr;
+			UE_LOG(LogForgottenThird, Display,
+				TEXT("FTExploreCharacter: measure %s: groom %s on %s (mesh %s), binding %s targets %s, box top %.1f cm over the actor."),
+				*Name, *Prim->GetName(), Prim->GetAttachParent() ? *Prim->GetAttachParent()->GetName() : TEXT("none"),
+				ParentMesh ? *ParentMesh->GetName() : TEXT("none"), Binding ? *Binding->GetName() : TEXT("none"),
+				Target ? *Target->GetName() : TEXT("none"), Prim->Bounds.GetBox().Max.Z - Frame.GetLocation().Z);
 		}
 	}
 	const auto BoneZ = [&](const TCHAR* BoneName)
@@ -3734,7 +3782,7 @@ void AFTExploreCharacter::TickFollowShot()
 		{
 			// -ExploreFollowShotWall: the lead is set with its back 60 cm off the nearest flat wall within 30 m (a ray
 			// at chest height every 11.25 degrees; flat: rays 1 m either side meet it within 15 cm), facing away from
-			// it, so the lens behind the lead is in the wall and the boom's collision pulls it in.
+			// it, so the rig's lens would be in the wall and the close lens is fitted to the room there.
 			const FVector Chest = GetActorLocation() + FVector(0.0, 0.0, 40.0);
 			FCollisionQueryParams Query(SCENE_QUERY_STAT(FollowShotWall), false, this);
 			const FCollisionObjectQueryParams Statics(ECC_WorldStatic);
@@ -3771,6 +3819,33 @@ void AFTExploreCharacter::TickFollowShot()
 				UE_LOG(LogForgottenThird, Warning, TEXT("FTExploreCharacter: follow shot wall: no flat wall within 30 m; the lead stays."));
 			}
 		}
+		if (FollowShotCorridor > 0.f)
+		{
+			// -ExploreFollowShotCorridor: two walls 20 cm thick, 10 m long and 3 m high, FollowShotCorridor cm apart inside,
+			// square across the lead's facing turned FollowShotCorridorYaw degrees, the lead midway with its back to one.
+			UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+			const FVector Feet = GetActorLocation() - FVector(0.0, 0.0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			const FRotator Across(0.0, GetActorRotation().Yaw + FollowShotCorridorYaw, 0.0);
+			for (const double Sign : {-1.0, 1.0})
+			{
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				const FVector At = Feet + Across.Vector() * (Sign * (0.5 * FollowShotCorridor + 10.0)) + FVector(0.0, 0.0, 150.0);
+				AStaticMeshActor* Side = Cube ? World->SpawnActor<AStaticMeshActor>(At, Across, Params) : nullptr;
+				if (!Side)
+				{
+					UE_LOG(LogForgottenThird, Warning, TEXT("FTExploreCharacter: follow shot corridor: a wall did not spawn."));
+					continue;
+				}
+				Side->SetMobility(EComponentMobility::Movable);
+				Side->GetStaticMeshComponent()->SetStaticMesh(Cube);
+				// The cube is 100 cm a side: x across the corridor, y along it.
+				Side->SetActorScale3D(FVector(0.2, 10.0, 3.0));
+			}
+			UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: follow shot corridor: %.0f cm wide, its walls at yaw %.0f, the lead facing %.0f (%.0f off square), its back %.0f cm off the wall behind along its facing."),
+				FollowShotCorridor, Across.Yaw, GetActorRotation().Yaw, FollowShotCorridorYaw,
+				0.5 * FollowShotCorridor / FMath::Max(FMath::Abs(FMath::Cos(FMath::DegreesToRadians(FollowShotCorridorYaw))), 0.05));
+		}
 		// The look is set two seconds ahead, so the boom's lag and temporal AA settle before the shot.
 		Player->SetControlRotation(FRotator(FollowShotPitch, GetActorRotation().Yaw, 0.0));
 		if (AHUD* Hud = Player->GetHUD())
@@ -3796,6 +3871,9 @@ void AFTExploreCharacter::TickFollowShot()
 			TEXT("FTExploreCharacter: follow shot %s: lens %.1f cm from the boom's root (unblocked %.1f), collision %s, pulled in %s."), *File,
 			FVector::Dist(Camera->GetComponentLocation(), Pivot), FVector::Dist(Boom->GetUnfixedCameraPosition(), Pivot),
 			Boom->bDoCollisionTest ? TEXT("on") : TEXT("off"), Boom->IsCollisionFixApplied() ? TEXT("yes") : TEXT("no"));
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("FTExploreCharacter: follow shot %s: close room back %.2f m, right %.2f m (held; swept %.2f, %.2f), probe %.0f cm."), *File,
+			HeldRoomBack, HeldRoomRight, SweptRoomBack, SweptRoomRight, Boom->ProbeSize);
 #if WITH_EDITORONLY_DATA
 		if (bFollowShotMeasure)
 		{

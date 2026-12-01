@@ -108,6 +108,8 @@
 #include "FTLook.h"
 #include "FTTraversalProbe.h"
 
+#include <limits>
+
 #include "FTExploreCharacter.generated.h"
 
 class AFTExploreDirector;
@@ -285,14 +287,20 @@ private:
 	// The way out of a too-steep slope or a wedge (ftcore::FieldUnstick, Data/Movement/unstick.json): the slide
 	// downhill, and the step back to safe ground with a short fade.
 	void TickUnstick(float DeltaSeconds);
-	// The camera at the aim stance's alpha (0: the usual follow camera).
-	void ApplyAimCamera();
+	// The follow camera each frame: at the aim stance's alpha (0: the usual lens), fitted to the room behind and to the
+	// right of the boom's root (MeasureCloseRoom, ftcore::exploreCloseCameraPose). DeltaSeconds 0 sets it without
+	// growing the held room.
+	void ApplyAimCamera(float DeltaSeconds);
+	// Two level sweeps of the boom's probe from its root along the look's yaw, back and right: the room the lens has
+	// there (m, its clearance off; the sweep's reach when nothing is met), held by ftcore::exploreRoomFollow.
+	void MeasureCloseRoom(float DeltaSeconds);
 	// The follow camera's rig (ftcore::ExploreCamera): read from Data/Camera/explore_camera.json (the built-in one if it
 	// is missing or bad) and put on the boom and lens, the pivot and tilt included; the side captures keep their own lens.
 	void LoadFollowRig();
 	void ApplyFollowRig();
-	// The rig's lens blended `AimAlpha` (0..1) toward its aimed one: the arm, shoulder and field of view.
-	void ApplyFollowLens(float AimAlpha);
+	// The rig's lens blended `AimAlpha` (0..1) toward its aimed one at the look's pitch `ControlPitch` (degrees, + up),
+	// fitted to RoomBack and RoomRight (m; see ftcore::exploreCloseCameraPose): the arm, shoulder, field of view and tilt.
+	void ApplyFollowLens(float AimAlpha, float ControlPitch, float RoomBack, float RoomRight);
 	void TickWeaponShots();
 	void SpawnFieldDummy();
 	// Puts on a look, replacing the body, clips, pieces and grooms worn (FTLook).
@@ -564,8 +572,12 @@ private:
 	FVector ReticlePoint = FVector::ZeroVector;
 	float AimSpeedBase = 0.f;
 	float AimSpeedSet = -1.f;
-	bool bAimCamera = false;
 	ftcore::ExploreCamera CameraRig;
+	// The room the lens keeps behind and to the right of the boom's root (m; NaN: none held yet) and the last sweeps'.
+	float HeldRoomBack = std::numeric_limits<float>::quiet_NaN();
+	float HeldRoomRight = std::numeric_limits<float>::quiet_NaN();
+	float SweptRoomBack = 0.f;
+	float SweptRoomRight = 0.f;
 	float AimFrom = -1.f;
 	float AttackEvery = 0.f;
 	float AttackTimer = 0.f;
@@ -591,8 +603,11 @@ private:
 	float FollowShotAt = 10.f;
 	int32 FollowShotStage = 0;
 	// -ExploreFollowShotWall: the lead set with its back to the nearest flat wall first. -ExploreFollowShotMeasure: the
-	// lead's and followers' points logged at the shot.
+	// lead's and followers' points logged at the shot. -ExploreFollowShotCorridor=<cm>: two walls that far apart put up
+	// across the lead (its back to one) at -ExploreFollowShotCorridorYaw=<deg> off square (0: straight across).
 	bool bFollowShotWall = false;
+	float FollowShotCorridor = 0.f;
+	float FollowShotCorridorYaw = 0.f;
 	bool bFollowShotMeasure = false;
 	// -ExploreWeaponStrip=<n>: in place of one shot per attack, n shots StripStep seconds apart from the first walking
 	// light attack after the delay (StripAt: its Strike time; below 0: not begun), each frame's speed and upper share
