@@ -299,8 +299,8 @@ private:
 	void LoadFollowRig();
 	void ApplyFollowRig();
 	// The rig's lens blended `AimAlpha` (0..1) toward its aimed one at the look's pitch `ControlPitch` (degrees, + up),
-	// fitted to RoomBack and RoomRight (m; see ftcore::exploreCloseCameraPose): the arm, shoulder, field of view and tilt.
-	void ApplyFollowLens(float AimAlpha, float ControlPitch, float RoomBack, float RoomRight);
+	// fitted to `Room` (m; see ftcore::exploreCloseCameraPose): the arm, shoulder, field of view and tilt.
+	void ApplyFollowLens(float AimAlpha, float ControlPitch, const ftcore::ExploreCloseRoom& Room);
 	void TickWeaponShots();
 	void SpawnFieldDummy();
 	// Puts on a look, replacing the body, clips, pieces and grooms worn (FTLook).
@@ -573,11 +573,12 @@ private:
 	float AimSpeedBase = 0.f;
 	float AimSpeedSet = -1.f;
 	ftcore::ExploreCamera CameraRig;
-	// The room the lens keeps behind and to the right of the boom's root (m; NaN: none held yet) and the last sweeps'.
-	float HeldRoomBack = std::numeric_limits<float>::quiet_NaN();
-	float HeldRoomRight = std::numeric_limits<float>::quiet_NaN();
-	float SweptRoomBack = 0.f;
-	float SweptRoomRight = 0.f;
+	// The room the lens keeps behind, to the right, up and toward the back right of the boom's root (m; NaN: none held
+	// yet) and the last sweeps'.
+	static constexpr ftcore::ExploreCloseRoom NoRoomHeld{std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN(),
+		std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
+	ftcore::ExploreCloseRoom HeldRoom = NoRoomHeld;
+	ftcore::ExploreCloseRoom SweptRoom;
 	float AimFrom = -1.f;
 	float AttackEvery = 0.f;
 	float AttackTimer = 0.f;
@@ -608,6 +609,11 @@ private:
 	bool bFollowShotWall = false;
 	float FollowShotCorridor = 0.f;
 	float FollowShotCorridorYaw = 0.f;
+	// -ExploreFollowShotCeiling=<cm>: a 4 m square slab that far over the lead's soles, out over the lens.
+	// -ExploreFollowShotPole=<cm>: a 10 cm pole that far out from the boom's root along the back-right diagonal at the
+	// root's height, leaning 25 degrees along that diagonal.
+	float FollowShotCeiling = 0.f;
+	float FollowShotPole = 0.f;
 	bool bFollowShotMeasure = false;
 	// -ExploreWeaponStrip=<n>: in place of one shot per attack, n shots StripStep seconds apart from the first walking
 	// light attack after the delay (StripAt: its Strike time; below 0: not begun), each frame's speed and upper share
