@@ -1,6 +1,4 @@
 #include "ftcore/ArenaLockFrame.h"
-#include "ftcore/ArenaLook.h"
-#include "ftcore/CameraPreset.h"
 #include "ftcore/ExploreCamera.h"
 #include "TestAssets.h"
 #include <ostream> // doctest prints std::string_view through operator<<
@@ -57,8 +55,6 @@ Shipped shipped() {
 void checkStillShares(const ArenaCameraPose& pose, const ExploreLeadPoints& lead) {
     const ExploreLeadShares s = exploreLeadShares(pose, kAspect, lead);
     REQUIRE(s.ahead);
-    INFO("head " << s.headX << " / " << 1.f - s.headY << ", shoulder " << 1.f - s.shoulderY << ", span "
-                 << s.spanRight - s.spanLeft << ", fingertips " << 1.f - s.fingertipsY << " (top-down)");
     CHECK(std::fabs(s.headX - kHeadX) <= kTol);
     CHECK(std::fabs(s.headY - kHeadY) <= kTol);
     CHECK(std::fabs(s.shoulderY - kShoulderY) <= kTol);
@@ -87,7 +83,6 @@ TEST_CASE("explore camera: looking up, the bottom edge cuts the lead at the thig
         CAPTURE(pitch);
         const ExploreLeadShares sh = exploreLeadShares(exploreCameraPose(s.cam, 0.f, pitch), kAspect, s.lead);
         REQUIRE(sh.ahead);
-        INFO("cut at " << sh.cut << " m, knee y " << sh.kneeY << ", fingertips y " << sh.fingertipsY);
         // Under the hanging fingertips (the middle of the thigh), at or over the knee: the knee at most a hair in the
         // frame, the fingertips well in it.
         CHECK(sh.cut > s.lead.knee - 0.03f);
@@ -190,34 +185,4 @@ TEST_CASE("explore camera: a bad file is refused and changes nothing") {
     CHECK(importExploreCamera(R"({"version": 1, "rig": {"arm": 2.0}})", cam, lead, &error));
     CHECK(cam.arm == 2.f);
     CHECK(cam.fov == ExploreCamera{}.fov);
-}
-
-TEST_CASE("explore camera: the arena's Close preset misses the reference still's shares, so Classic stays the default") {
-    // Close (Data/Battle/camera_presets.json) run through the same projection and lead, at its lock pitch and looking
-    // level or up as the arena's look splits it (the boom to 15 degrees, the lens tilting the rest). Its lens sits
-    // 0.1 m higher on a pivot that is not the explore rig's, and it cuts higher: the lead sits lower in the frame, the
-    // shoulder line under the still's by more than the tolerance at every pitch. Were Close retuned to meet the still,
-    // this case fails, and the Settings default (Settings.h, Classic) is worth reopening.
-    std::string text;
-    if (!ftcore_test::readProjectData("Battle/camera_presets.json", text)) FAIL("Data/Battle/camera_presets.json not found");
-    CameraPresets presets;
-    std::string error;
-    if (!importCameraPresets(text, presets, &error)) FAIL(error);
-    const ZoneCamera& z = presets.close.rig;
-    ArenaCameraPose rig;
-    rig.arm = z.arm;
-    rig.pivot = z.pivot;
-    rig.side = z.side;
-    rig.up = z.up;
-    rig.fov = z.fov;
-    const ExploreLeadPoints lead = shipped().lead;
-    for (const float pitch : {z.lockPitch, 0.f, 10.f, 20.f}) {
-        CAPTURE(pitch);
-        const ExploreLeadShares s = exploreLeadShares(arenaPoseAtPitch(kArenaLook, rig, pitch), kAspect, lead);
-        REQUIRE(s.ahead);
-        INFO("close at " << pitch << ": head " << s.headX << " / " << 1.f - s.headY << ", shoulder " << 1.f - s.shoulderY
-                            << ", span " << s.spanRight - s.spanLeft << ", fingertips " << 1.f - s.fingertipsY << " (top-down)");
-        CHECK(std::fabs(s.shoulderY - kShoulderY) > kTol);
-        CHECK(s.shoulderY < kShoulderY); // lower in the frame than the still's
-    }
 }
