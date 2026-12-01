@@ -15,18 +15,22 @@ namespace {
 
 constexpr float kAspect = 16.f / 9.f;
 
-// The reference still's shares (a 2000 x 1125 frame, measured on gridded crops; y here from the bottom, as
-// arenaFramePoint gives it): the head's centre at x 650 / y 430 px from the top, the shoulder line at y 530, the outer
-// shoulders at x 445 and 795, the fingertips at y 1005, and the bottom edge across the lower thighs.
-constexpr float kHeadX = 0.325f;
-constexpr float kHeadY = 1.f - 0.382f;
-constexpr float kShoulderY = 1.f - 0.471f;
-constexpr float kFingertipsY = 1.f - 0.893f;
-constexpr float kStillSpan = 0.175f;
-// How far a share may sit from the still's (of the frame's width or height), fixed before any lens was run through it.
+// The REF-CAM 1201 target: the mean shares of seven open-ground walking frames (handoff CAMREF_1201, read on a 0.05
+// grid; y here from the bottom, as arenaFramePoint gives it, the table's top-down shares turned over): the head's
+// centre 0.365 in and 0.458 down, the shoulder line 0.564 down, the outer shoulders 0.159 apart, the hanging fingertips
+// 0.924 down (their frames spread 0.87..0.955), the bottom edge across the thighs.
+constexpr float kHeadX = 0.365f;
+constexpr float kHeadY = 1.f - 0.458f;
+constexpr float kShoulderY = 1.f - 0.564f;
+constexpr float kFingertipsY = 1.f - 0.924f;
+constexpr float kRefSpan = 0.159f;
+// The lowest fingertips the frames show (0.955 down): looking up, the hands stay at least this far in.
+constexpr float kLowestFingertipsY = 1.f - 0.955f;
+// How far a share may sit from the target's (of the frame's width or height), fixed before any lens was run through it.
 constexpr float kTol = 0.03f;
-// The still looks up: the reference pitches the shares are held at, and the look-up pitches the cut is held at.
-constexpr float kPitches[] = {0.f, 10.f, 20.f};
+// The frames look about level (within 10 degrees, by eye): the pitches the shares are held at, and the look-up
+// pitches the cut is held at.
+constexpr float kPitches[] = {-10.f, 0.f, 10.f};
 constexpr float kLookUps[] = {10.f, 20.f};
 
 bool sameCamera(const ExploreCamera& a, const ExploreCamera& b) {
@@ -55,7 +59,7 @@ Shipped shipped() {
     return s;
 }
 
-// The lead's shares under `pose` held to the still's.
+// The lead's shares under `pose` held to the target's.
 void checkStillShares(const ArenaCameraPose& pose, const ExploreLeadPoints& lead) {
     const ExploreLeadShares s = exploreLeadShares(pose, kAspect, lead);
     REQUIRE(s.ahead);
@@ -173,7 +177,7 @@ TEST_CASE("explore camera: the shipped file is the built-in rig and lead") {
     CHECK(sameLead(s.lead, ExploreLeadPoints{}));
 }
 
-TEST_CASE("explore camera: the lead sits where the reference still puts it, looking level or up") {
+TEST_CASE("explore camera: the lead sits where REF-CAM 1201 puts it, looking about level") {
     const Shipped s = shipped();
     for (const float pitch : kPitches) {
         CAPTURE(pitch);
@@ -188,33 +192,41 @@ TEST_CASE("explore camera: looking up, the bottom edge cuts the lead at the thig
         const ExploreLeadShares sh = exploreLeadShares(exploreCameraPose(s.cam, 0.f, pitch), kAspect, s.lead);
         REQUIRE(sh.ahead);
         // Under the hanging fingertips (the middle of the thigh), at or over the knee: the knee at most a hair in the
-        // frame, the fingertips well in it.
+        // frame, the fingertips in it at least as far as the lowest the REF-CAM 1201 frames show.
         CHECK(sh.cut > s.lead.knee - 0.03f);
         CHECK(sh.cut < s.lead.fingertips);
         CHECK(sh.kneeY < 0.01f);
-        CHECK(sh.fingertipsY > 0.05f);
+        CHECK(sh.fingertipsY > kLowestFingertipsY);
     }
 }
 
-TEST_CASE("explore camera: the shoulder span is the lead's as it stands in game, and the still's within the tolerance") {
+TEST_CASE("explore camera: the measured points give the span scanned in game, and the rig the target's span") {
     // The start lead's span scanned in game at the shot, on the row spanAt projects to (2000 x 1125, y 600 px from the
-    // top: x 452..798 at look pitch 10, 449..800 at 20), which the measured points must give within 0.01. The still's
-    // figure wears pauldrons; its span is held only to the tolerance.
+    // top: x 452..798 at look pitch 10, 449..800 at 20), which the measured points must give within 0.01. The scan was
+    // taken through the rig before REF-CAM 1201 (arm 2.3, side 0.57, up 0), so it is held through that lens.
     constexpr float kGameSpan = 0.174f;
     const Shipped s = shipped();
+    ExploreCamera scanned = s.cam;
+    scanned.arm = 2.3f;
+    scanned.side = 0.57f;
+    scanned.up = 0.f;
+    for (const float pitch : {10.f, 20.f}) {
+        CAPTURE(pitch);
+        const ExploreLeadShares sh = exploreLeadShares(exploreCameraPose(scanned, 0.f, pitch), kAspect, s.lead);
+        REQUIRE(sh.ahead);
+        CHECK(std::fabs(sh.spanRight - sh.spanLeft - kGameSpan) <= 0.01f);
+    }
     for (const float pitch : kPitches) {
         CAPTURE(pitch);
         const ExploreLeadShares sh = exploreLeadShares(exploreCameraPose(s.cam, 0.f, pitch), kAspect, s.lead);
         REQUIRE(sh.ahead);
-        const float span = sh.spanRight - sh.spanLeft;
-        CHECK(std::fabs(span - kGameSpan) <= 0.01f);
-        CHECK(std::fabs(span - kStillSpan) <= kTol);
-        // The lead on the left third: its right shoulder short of the centre line.
-        CHECK(sh.spanRight < 0.45f);
+        CHECK(std::fabs(sh.spanRight - sh.spanLeft - kRefSpan) <= kTol);
+        // The lead left of centre: its right shoulder short of the centre line.
+        CHECK(sh.spanRight < 0.5f);
     }
 }
 
-TEST_CASE("explore camera: the other two leads, as measured, hold the still's shares too") {
+TEST_CASE("explore camera: the other two leads, as measured, hold the REF-CAM 1201 shares too") {
     // Measured in game like the start lead (-ExploreFollowShotMeasure, the two party followers at the same shot), metres
     // over the soles: the mesh's top; midway between it and the head bone; the mean top of the columns 14..30 cm out;
     // the upperarm bones and the width across them; the lowest hand vertex; the calf bones.

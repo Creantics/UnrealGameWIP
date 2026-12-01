@@ -1,8 +1,9 @@
 #pragma once
 
-// The free-roam (explore) camera's rig: a close third-person shot over the lead's right shoulder, the lead on the left
-// third, cut at the thighs. The rig was fitted to the shares of a reference still (the head's centre about a third in
-// from the left and 0.38 down, the shoulder line 0.47 down, the frame's bottom edge across the lower thighs); the
+// The free-roam (explore) camera's rig: a close third-person shot over the lead's right shoulder, the lead left of
+// centre, cut at the thighs. The rig was fitted to the mean shares of seven open-ground walking frames of the REF-CAM
+// 1201 gameplay (handoff CAMREF_1201: the head's centre 0.365 in from the left and 0.458 down, the shoulder line 0.564
+// down, the outer shoulders 0.159 of the width apart, the hanging fingertips 0.924 down, looking about level); the
 // doctest (test_explore_camera.cpp) projects the lead's points through it and holds those shares.
 //
 // The rig is a spring arm on the lead: the boom pivots `pivot` m over the feet, turns with the player's look (its pitch
@@ -39,10 +40,10 @@
 namespace ftcore {
 
 struct ExploreCamera {
-    float arm = 2.3f;    // m, the lens behind the pivot along the boom
+    float arm = 2.48f;   // m, the lens behind the pivot along the boom
     float pivot = 1.34f; // m over the feet: the boom's root
-    float side = 0.57f;  // m, right of the boom
-    float up = 0.f;      // m, up in the boom's frame
+    float side = 0.47f;  // m, right of the boom
+    float up = 0.17f;    // m, up in the boom's frame
     float fov = 70.f;    // degrees, horizontal
     float tilt = 0.f;    // degrees, the lens's pitch on top of the boom's
     float aimArm = 1.6f; // the aimed lens (the aim stance's alpha blends toward it)
