@@ -60,6 +60,10 @@
 #include "FTMeshFacing.h"
 #include "FTNewUi.h"
 #include "FTPartyFollower.h"
+#if WITH_EDITORONLY_DATA
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
+#endif
 #include "Engine/StreamableManager.h"
 #include "FTSceneLook.h"
 #include "Components/DecalComponent.h"
@@ -329,6 +333,8 @@ void AFTExploreCharacter::BeginPlay()
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotPitch="), FollowShotPitch);
 		FParse::Value(FCommandLine::Get(), TEXT("ExploreFollowShotAt="), FollowShotAt);
+		bFollowShotWall = FParse::Param(FCommandLine::Get(), TEXT("ExploreFollowShotWall"));
+		bFollowShotMeasure = FParse::Param(FCommandLine::Get(), TEXT("ExploreFollowShotMeasure"));
 	}
 	// -LocoCrouch holds a crouch; -LocoCrouchEvery=<s> gets down or up every s seconds (sprinting, as with -LocoRun,
 	// down is a slide).
@@ -3544,6 +3550,175 @@ void AFTExploreCharacter::Tick(float DeltaSeconds)
 	TickFollowShot();
 }
 
+namespace
+{
+#if WITH_EDITORONLY_DATA
+// -ExploreFollowShotMeasure: the points ExploreLeadPoints (ftcore/ExploreCamera.h) states, measured on a figure as it
+// stands at the shot. Every skeletal mesh on the actor (body and pieces, LOD 0 as imported) is skinned on the CPU by
+// its current pose (a piece on a leader pose reads the leader's bones through its bone map), in the actor's frame
+// (x forward, y right, z up) from the lowest vertex (the soles). Logged in cm: the hair box's top (groom bounds), the
+// mesh's top, the head bone, the width at each height (2 cm steps, from behind), the top of each column across the
+// shoulders, the lowest hand vertex (a vertex whose heaviest bone is hand_l, hand_r or under them) and the knees
+// (calf_l, calf_r). One-off at the shot; it allocates.
+void LogFollowShotMeasure(const AActor& Figure, const FString& Name)
+{
+	const FTransform Frame(FRotator(0.0, Figure.GetActorRotation().Yaw, 0.0), Figure.GetActorLocation());
+	TArray<FVector3f> Points;
+	TArray<bool> Hand;
+	TArray<FString> Meshes;
+	TArray<USkeletalMeshComponent*> Components;
+	Figure.GetComponents<USkeletalMeshComponent>(Components);
+	const USkeletalMeshComponent* Body = nullptr;
+	for (const USkeletalMeshComponent* Comp : Components)
+	{
+		const USkeletalMesh* Mesh = Comp ? Comp->GetSkeletalMeshAsset() : nullptr;
+		const FSkeletalMeshModel* Model = Mesh ? Mesh->GetImportedModel() : nullptr;
+		if (!Mesh || !Comp->IsVisible() || !Model || Model->LODModels.Num() == 0)
+		{
+			continue;
+		}
+		const USkinnedMeshComponent* Base = Comp->LeaderPoseComponent.IsValid() ? Comp->LeaderPoseComponent.Get() : Comp;
+		if (Base == Comp && (!Body || Comp->GetNumBones() > Body->GetNumBones()))
+		{
+			Body = Comp;
+		}
+		const TArray<FTransform>& Pose = Base->GetComponentSpaceTransforms();
+		const TArray<int32>& LeaderMap = Comp->GetLeaderBoneMap();
+		const TArray<FMatrix44f>& RefInv = Mesh->GetRefBasesInvMatrix();
+		const FReferenceSkeleton& Ref = Mesh->GetRefSkeleton();
+		TArray<FMatrix> Skin;
+		TArray<bool> HandBone;
+		Skin.SetNum(RefInv.Num());
+		HandBone.SetNumZeroed(RefInv.Num());
+		const FMatrix ToFrame = Comp->GetComponentTransform().ToMatrixWithScale() * Frame.ToInverseMatrixWithScale();
+		for (int32 Bone = 0; Bone < RefInv.Num(); ++Bone)
+		{
+			const int32 Src = Base == Comp ? Bone : (LeaderMap.IsValidIndex(Bone) ? LeaderMap[Bone] : INDEX_NONE);
+			const FMatrix Posed = Pose.IsValidIndex(Src) ? Pose[Src].ToMatrixWithScale() : FMatrix(RefInv[Bone].Inverse());
+			Skin[Bone] = FMatrix(RefInv[Bone]) * Posed * ToFrame;
+			for (int32 Up = Bone; Up != INDEX_NONE; Up = Ref.GetParentIndex(Up))
+			{
+				const FName BoneName = Ref.GetBoneName(Up);
+				if (BoneName == FName(TEXT("hand_l")) || BoneName == FName(TEXT("hand_r")))
+				{
+					HandBone[Bone] = true;
+					break;
+				}
+			}
+		}
+		for (const FSkelMeshSection& Section : Model->LODModels[0].Sections)
+		{
+			for (const FSoftSkinVertex& Vertex : Section.SoftVertices)
+			{
+				FVector At = FVector::ZeroVector;
+				float Total = 0.f;
+				int32 Heaviest = INDEX_NONE;
+				uint16 Most = 0;
+				for (int32 Slot = 0; Slot < MAX_TOTAL_INFLUENCES; ++Slot)
+				{
+					const uint16 Weight = Vertex.InfluenceWeights[Slot];
+					if (Weight == 0 || !Section.BoneMap.IsValidIndex(Vertex.InfluenceBones[Slot]))
+					{
+						continue;
+					}
+					const int32 Bone = Section.BoneMap[Vertex.InfluenceBones[Slot]];
+					if (!Skin.IsValidIndex(Bone))
+					{
+						continue;
+					}
+					At += Skin[Bone].TransformPosition(FVector(Vertex.Position)) * Weight;
+					Total += Weight;
+					if (Weight > Most)
+					{
+						Most = Weight;
+						Heaviest = Bone;
+					}
+				}
+				if (Total > 0.f)
+				{
+					Points.Add(FVector3f(At / Total));
+					Hand.Add(HandBone.IsValidIndex(Heaviest) && HandBone[Heaviest]);
+				}
+			}
+		}
+		Meshes.Add(Mesh->GetPathName());
+	}
+	if (Points.Num() == 0 || !Body)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTExploreCharacter: measure %s: no imported mesh to skin."), *Name);
+		return;
+	}
+	float Sole = TNumericLimits<float>::Max();
+	float Top = TNumericLimits<float>::Lowest();
+	float Fingers = TNumericLimits<float>::Max();
+	for (int32 Index = 0; Index < Points.Num(); ++Index)
+	{
+		Sole = FMath::Min(Sole, Points[Index].Z);
+		Top = FMath::Max(Top, Points[Index].Z);
+		if (Hand[Index])
+		{
+			Fingers = FMath::Min(Fingers, Points[Index].Z);
+		}
+	}
+	float HairTop = TNumericLimits<float>::Lowest();
+	TArray<UPrimitiveComponent*> Prims;
+	Figure.GetComponents<UPrimitiveComponent>(Prims);
+	for (const UPrimitiveComponent* Prim : Prims)
+	{
+		if (Prim && Prim->IsVisible() && Prim->GetClass()->GetName() == TEXT("GroomComponent"))
+		{
+			HairTop = FMath::Max(HairTop, float(Prim->Bounds.GetBox().Max.Z - Frame.GetLocation().Z));
+		}
+	}
+	const auto BoneZ = [&](const TCHAR* BoneName)
+	{
+		const int32 Bone = Body->GetBoneIndex(FName(BoneName));
+		return Bone == INDEX_NONE ? -1.f
+								  : float(Frame.InverseTransformPosition(Body->GetBoneLocation(FName(BoneName))).Z) - Sole;
+	};
+	UE_LOG(LogForgottenThird, Display,
+		TEXT("FTExploreCharacter: measure %s: %d vertices from %d meshes (body %s), soles %.1f cm under the actor; hair box top %.1f, mesh top %.1f, head bone %.1f, upperarm_l %.1f, upperarm_r %.1f, lowest hand %.1f, calf_l %.1f, calf_r %.1f cm over the soles."),
+		*Name, Points.Num(), Meshes.Num(), *Body->GetSkeletalMeshAsset()->GetPathName(), -Sole, HairTop - Sole, Top - Sole,
+		BoneZ(TEXT("head")), BoneZ(TEXT("upperarm_l")), BoneZ(TEXT("upperarm_r")), Fingers - Sole, BoneZ(TEXT("calf_l")),
+		BoneZ(TEXT("calf_r")));
+	for (const FString& Path : Meshes)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: measure %s: mesh %s"), *Name, *Path);
+	}
+	// From behind: the half-widths left (-y) and right (+y) of the actor's line at each height.
+	for (int32 Row = FMath::FloorToInt32((Top - Sole) / 2.f); Row >= 50; --Row)
+	{
+		float Left = 0.f;
+		float Right = 0.f;
+		for (const FVector3f& Point : Points)
+		{
+			if (Point.Z - Sole >= Row * 2.f && Point.Z - Sole < Row * 2.f + 2.f)
+			{
+				Left = FMath::Max(Left, -Point.Y);
+				Right = FMath::Max(Right, Point.Y);
+			}
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: measure %s: row %d cm: left %.1f, right %.1f, across %.1f cm."), *Name,
+			Row * 2, Left, Right, Left + Right);
+	}
+	// The top of each 2 cm column across the shoulders (|y| from the actor's line).
+	for (int32 Column = 0; Column < 18; ++Column)
+	{
+		float Highest = TNumericLimits<float>::Lowest();
+		for (const FVector3f& Point : Points)
+		{
+			if (FMath::Abs(Point.Y) >= Column * 2.f && FMath::Abs(Point.Y) < Column * 2.f + 2.f)
+			{
+				Highest = FMath::Max(Highest, Point.Z - Sole);
+			}
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: measure %s: column |y| %d..%d cm: top %.1f cm."), *Name, Column * 2,
+			Column * 2 + 2, Highest);
+	}
+}
+#endif
+} // namespace
+
 void AFTExploreCharacter::TickFollowShot()
 {
 	UWorld* World = GetWorld();
@@ -3555,6 +3730,47 @@ void AFTExploreCharacter::TickFollowShot()
 	APlayerController* Player = Cast<APlayerController>(GetController());
 	if (FollowShotStage == 0 && Now >= FollowShotAt - 2.0 && Player)
 	{
+		if (bFollowShotWall)
+		{
+			// -ExploreFollowShotWall: the lead is set with its back 60 cm off the nearest flat wall within 30 m (a ray
+			// at chest height every 11.25 degrees; flat: rays 1 m either side meet it within 15 cm), facing away from
+			// it, so the lens behind the lead is in the wall and the boom's collision pulls it in.
+			const FVector Chest = GetActorLocation() + FVector(0.0, 0.0, 40.0);
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(FollowShotWall), false, this);
+			const FCollisionObjectQueryParams Statics(ECC_WorldStatic);
+			FHitResult Best;
+			bool bFound = false;
+			for (int32 Step = 0; Step < 32; ++Step)
+			{
+				const FVector Dir = FRotator(0.0, Step * 11.25, 0.0).Vector();
+				const FVector Side = FVector::CrossProduct(Dir, FVector::UpVector);
+				FHitResult Hit;
+				FHitResult HitL;
+				FHitResult HitR;
+				if (World->LineTraceSingleByObjectType(Hit, Chest, Chest + Dir * 3000.0, Statics, Query)
+					&& FMath::Abs(Hit.ImpactNormal.Z) < 0.2
+					&& World->LineTraceSingleByObjectType(HitL, Chest - Side * 100.0, Chest - Side * 100.0 + Dir * 3000.0, Statics, Query)
+					&& World->LineTraceSingleByObjectType(HitR, Chest + Side * 100.0, Chest + Side * 100.0 + Dir * 3000.0, Statics, Query)
+					&& FMath::Abs(HitL.Distance - Hit.Distance) < 15.0 && FMath::Abs(HitR.Distance - Hit.Distance) < 15.0
+					&& (!bFound || Hit.Distance < Best.Distance))
+				{
+					Best = Hit;
+					bFound = true;
+				}
+			}
+			if (bFound)
+			{
+				const FVector Normal = FVector(Best.ImpactNormal.X, Best.ImpactNormal.Y, 0.0).GetSafeNormal();
+				const FVector Place = FVector(Best.ImpactPoint.X, Best.ImpactPoint.Y, GetActorLocation().Z) + Normal * 60.0;
+				SetActorLocationAndRotation(Place, FRotator(0.0, Normal.Rotation().Yaw, 0.0), false, nullptr, ETeleportType::TeleportPhysics);
+				UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: follow shot wall: %s at %.0f cm; the lead set at (%.0f, %.0f, %.0f) facing %.0f, its back 60 cm off it."),
+					Best.GetActor() ? *Best.GetActor()->GetName() : TEXT("?"), Best.Distance, Place.X, Place.Y, Place.Z, Normal.Rotation().Yaw);
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("FTExploreCharacter: follow shot wall: no flat wall within 30 m; the lead stays."));
+			}
+		}
 		// The look is set two seconds ahead, so the boom's lag and temporal AA settle before the shot.
 		Player->SetControlRotation(FRotator(FollowShotPitch, GetActorRotation().Yaw, 0.0));
 		if (AHUD* Hud = Player->GetHUD())
@@ -3575,6 +3791,21 @@ void AFTExploreCharacter::TickFollowShot()
 			*File, Now, Player ? Player->GetControlRotation().Pitch : 0.0, Boom->TargetArmLength, Boom->SocketOffset.X,
 			Boom->SocketOffset.Y, Boom->SocketOffset.Z, Boom->GetRelativeLocation().Z, Camera->FieldOfView,
 			Camera->GetRelativeRotation().Pitch);
+		const FVector Pivot = Boom->GetComponentLocation();
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("FTExploreCharacter: follow shot %s: lens %.1f cm from the boom's root (unblocked %.1f), collision %s, pulled in %s."), *File,
+			FVector::Dist(Camera->GetComponentLocation(), Pivot), FVector::Dist(Boom->GetUnfixedCameraPosition(), Pivot),
+			Boom->bDoCollisionTest ? TEXT("on") : TEXT("off"), Boom->IsCollisionFixApplied() ? TEXT("yes") : TEXT("no"));
+#if WITH_EDITORONLY_DATA
+		if (bFollowShotMeasure)
+		{
+			LogFollowShotMeasure(*this, FString::Printf(TEXT("lead %s"), *WornLook.Name));
+			for (TActorIterator<AFTPartyFollower> It(World); It; ++It)
+			{
+				LogFollowShotMeasure(**It, FString::Printf(TEXT("follower %s"), *It->GetName()));
+			}
+		}
+#endif
 		FollowShotStage = 2;
 	}
 	else if (FollowShotStage == 2 && Now >= FollowShotAt + 2.0)

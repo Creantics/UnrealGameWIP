@@ -590,6 +590,10 @@ private:
 	float FollowShotPitch = 15.f;
 	float FollowShotAt = 10.f;
 	int32 FollowShotStage = 0;
+	// -ExploreFollowShotWall: the lead set with its back to the nearest flat wall first. -ExploreFollowShotMeasure: the
+	// lead's and followers' points logged at the shot.
+	bool bFollowShotWall = false;
+	bool bFollowShotMeasure = false;
 	// -ExploreWeaponStrip=<n>: in place of one shot per attack, n shots StripStep seconds apart from the first walking
 	// light attack after the delay (StripAt: its Strike time; below 0: not begun), each frame's speed and upper share
 	// logged while it runs.

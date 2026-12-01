@@ -14,8 +14,11 @@
 // by its alpha, the pivot and tilt kept: nearer, with the lead still left of the centre reticle. The arena's aim reads
 // Data/Battle/aim.json's shoulder instead; this rig's aim is the explore camera's own.
 //
-// The lead's points (ExploreLeadPoints) are stated assumptions for a 1.68 m lead (head centre, shoulder line, the outer
-// shoulders, fingertips, knee), as shares of a standing body: the doctest projects these, not a mesh.
+// The lead's points (ExploreLeadPoints) are measured on the start lead as it stands in game (-ExploreFollowShotMeasure,
+// FTExploreCharacter.cpp): its 13 skeletal meshes skinned on the CPU at the shot, from the soles. Body
+// Content/Characters/Devin/MH/Real4/BodyHide/TripoRR2/SKM_MHC_DevinReal4_BodyMesh.uasset (sha256 cd435957b0e43514...),
+// widest piece Content/Characters/Devin/MH/Real4/Outfit/SK_Devin_Jacket_rr1c3t.uasset (d27484f558d473c3...). The other
+// two leads, measured the same way, are held to the same shares in the doctest.
 //
 // The numbers are in Data/Camera/explore_camera.json (importExploreCamera). Nothing allocates after import.
 
@@ -40,16 +43,16 @@ struct ExploreCamera {
     float aimFov = 62.f;
 };
 
-// The lead's points the shares are taken at, metres over the feet (halfWidth: the outer shoulder's distance from the
-// body's centre line, at spanAt). A standing 1.68 m body in clothes.
+// The lead's points the shares are taken at, metres over the soles (halfWidth: the outer shoulder's distance from the
+// body's centre line, at spanAt), as measured (see above).
 struct ExploreLeadPoints {
-    float height = 1.68f;
-    float headCentre = 1.57f; // 0.935 of the height
-    float shoulder = 1.374f;  // the shoulder line (acromion), 0.818
-    float spanAt = 1.327f;    // where the outer shoulders are taken (the deltoids), 0.79
-    float halfWidth = 0.218f; // 0.13: 0.44 m across the deltoids in clothes
-    float fingertips = 0.638f; // arms hanging, 0.38
-    float knee = 0.479f;      // 0.285
+    float height = 1.686f;     // the mesh's top (the hair groom not counted)
+    float headCentre = 1.579f; // midway between the mesh's top and the head bone (147.2 cm)
+    float shoulder = 1.403f;   // the shoulder line: the mean top of the columns 14..30 cm out from the centre line
+    float spanAt = 1.283f;     // the shoulder joints (upperarm bones 128.4 / 128.2 cm)
+    float halfWidth = 0.282f;  // 0.563 m across the jacket's sleeves at spanAt
+    float fingertips = 0.670f; // the lowest hand vertex, arms hanging
+    float knee = 0.434f;       // the knee joints (calf bones 44.0 / 42.7 cm)
 };
 
 // Where the lead's points land, as shares of the frame (x 0 left, y 0 bottom, as arenaFramePoint). `cut` is the

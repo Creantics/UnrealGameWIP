@@ -92,20 +92,37 @@ TEST_CASE("explore camera: looking up, the bottom edge cuts the lead at the thig
     }
 }
 
-TEST_CASE("explore camera: the shoulder span is the lead's, narrower than the still's caped figure") {
-    // The still's figure wears a cape with pauldrons (0.175 of the width across them); the arm is not shortened to buy
-    // that, which would lift the head and shoulders off their shares. A 0.44 m span spans about 0.14.
+TEST_CASE("explore camera: the shoulder span is the lead's as it stands in game, and the still's within the tolerance") {
+    // The start lead's span scanned in game at the shot (look pitch 10, 2000 x 1125: x 444..805 at y 0.56..0.58 from the
+    // top), which the measured points must give within 0.01. The still's figure wears pauldrons; its span is held only
+    // to the tolerance.
+    constexpr float kGameSpan = 0.180f;
     const Shipped s = shipped();
     for (const float pitch : kPitches) {
         CAPTURE(pitch);
         const ExploreLeadShares sh = exploreLeadShares(exploreCameraPose(s.cam, 0.f, pitch), kAspect, s.lead);
         REQUIRE(sh.ahead);
         const float span = sh.spanRight - sh.spanLeft;
-        CHECK(span > 0.12f);
-        CHECK(span < 0.16f);
-        CHECK(span < kStillSpan);
+        CHECK(std::fabs(span - kGameSpan) <= 0.01f);
+        CHECK(std::fabs(span - kStillSpan) <= kTol);
         // The lead on the left third: its right shoulder short of the centre line.
         CHECK(sh.spanRight < 0.45f);
+    }
+}
+
+TEST_CASE("explore camera: the other two leads, as measured, hold the still's shares too") {
+    // Measured in game like the start lead (-ExploreFollowShotMeasure, the two party followers at the same shot), metres
+    // over the soles: the mesh's top; midway between it and the head bone; the mean top of the columns 14..30 cm out;
+    // the upperarm bones and the width across them; the lowest hand vertex; the calf bones.
+    const ExploreLeadPoints second{1.676f, 1.581f, 1.426f, 1.297f, 0.252f, 0.659f, 0.452f};
+    const ExploreLeadPoints thirdLead{1.684f, 1.585f, 1.342f, 1.298f, 0.223f, 0.660f, 0.453f};
+    const Shipped s = shipped();
+    for (const ExploreLeadPoints& lead : {s.lead, second, thirdLead}) {
+        CAPTURE(lead.height);
+        for (const float pitch : kPitches) {
+            CAPTURE(pitch);
+            checkStillShares(exploreCameraPose(s.cam, 0.f, pitch), lead);
+        }
     }
 }
 

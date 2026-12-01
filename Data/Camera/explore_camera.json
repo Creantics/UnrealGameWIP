@@ -1,4 +1,4 @@
 {"version": 1,
  "rig":  {"arm": 2.3, "pivot": 1.34, "side": 0.57, "up": 0.0, "fov": 70, "tilt": 0},
  "aim":  {"arm": 1.6, "side": 0.45, "up": 0.1, "fov": 62},
- "lead": {"height": 1.68, "headCentre": 1.57, "shoulder": 1.374, "spanAt": 1.327, "halfWidth": 0.218, "fingertips": 0.638, "knee": 0.479}}
+ "lead": {"height": 1.686, "headCentre": 1.579, "shoulder": 1.403, "spanAt": 1.283, "halfWidth": 0.282, "fingertips": 0.670, "knee": 0.434}}
