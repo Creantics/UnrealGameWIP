@@ -158,9 +158,10 @@ bool samePose(const ArenaCameraPose& a, const ArenaCameraPose& b) {
            a.side == b.side && a.up == b.up && a.fov == b.fov;
 }
 
-// Room behind the boom's root (for the lens's centre, its 12 cm clearance off), metres. The lead's back 60 cm off a
-// wall (the wall still that failed; the back 0.15 m behind the root): 0.63. Back to the wall of a 2 m corridor, looking
-// across it: 0.88. Down to a lead backed nearly onto a wall, and out to where the rig's own lens fits.
+// Room behind the boom's root (for the lens's centre, its 12 cm clearance off), metres. The wall still that failed
+// (-ExploreFollowShotWall: the lead's root 60 cm off the wall, its back about 45): 0.48, as swept in game. Back to the
+// wall of a 2 m corridor, looking across it: 0.88; at 45 degrees to it: 1.24. Down to a lead backed nearly onto a wall,
+// and out to where the rig's own lens fits.
 constexpr float kRooms[] = {0.40f, 0.48f, 0.55f, 0.63f, 0.75f, 0.88f, 1.0f, 1.3f, 1.8f};
 constexpr float kClosePitches[] = {-30.f, -20.f, 0.f, 10.f, 20.f, 30.f};
 
