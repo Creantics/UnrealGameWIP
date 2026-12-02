@@ -2,6 +2,8 @@
 // gives each box, the corners and engine-frame meshes, the shared-top nudges and the Landscape grid.
 // Made-up tables only: the real one is kept outside the repo. Ids and numbers only.
 
+#include "AllocCounter.h"
+#include "ftcore/GlassSurface.h"
 #include "ftcore/MassingPlan.h"
 
 #include <ostream> // doctest prints std::string_view through operator<<
@@ -1362,4 +1364,155 @@ TEST_CASE("massing road mask: an empty table, a bad size or a bad feather leaves
     massingRoadMask({s}, 16, 16.0, 0.0, mask.data());
     for (const std::uint8_t b : mask) CHECK(b == 0);
     massingRoadMask({s}, 0, 16.0, kMassingRoadFeather, mask.data()); // no size: nothing written, nothing read
+}
+
+// ---- A window box's pane (OR:37829) ----
+// The chain the build runs, predicted before it: the box, the pane's yaw and scale (massingWindowPane), a point on the
+// pane taken in the engine frame from the box alone, its local position on the engine's centred cube (1 m a side at
+// scale 1, so -50..50 cm), gUV as the glass pane material maps it, and the seal by glassDetail.
+namespace {
+constexpr double kPaneTestPi = 3.14159265358979323846;
+constexpr double kPaneTestSide = 1000.0;
+
+// A point in the engine frame (m) to a cube's local position (cm): Unreal's yaw turns the cube's local x to
+// (cos yaw, sin yaw).
+MassingVec paneLocalCm(MassingVec p, MassingVec c, double yawDeg, MassingVec s) {
+    const double y = yawDeg * kPaneTestPi / 180.0;
+    const double dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+    const double lx = dx * std::cos(y) + dy * std::sin(y), ly = -dx * std::sin(y) + dy * std::cos(y);
+    return {lx / s.x * 100.0, ly / s.y * 100.0, dz / s.z * 100.0};
+}
+
+// The glass pane material's seal at a local position: GlassPaneCode's
+// "float2 gUV = saturate(LocalPos.yz / 100.0 + 0.5);" (Source/ForgottenThird/FTBuildLookMaterialsCommandlet.cpp :1309),
+// then glassDetail's seal (Core/src/GlassSurface.cpp :68) at PaneSize (w, h).
+float paneSealAt(MassingVec localCm, double w, double h) {
+    const float u = std::clamp(static_cast<float>(localCm.y / 100.0 + 0.5), 0.f, 1.f);
+    const float v = std::clamp(static_cast<float>(localCm.z / 100.0 + 0.5), 0.f, 1.f);
+    return glassDetail(u, v, static_cast<float>(w), static_cast<float>(h), 0.37f, 0.15f, 0.f, -1.f, -1.f).seal;
+}
+
+MassingVec paneMove(MassingVec a, MassingVec d, double k) { return {a.x + d.x * k, a.y + d.y * k, a.z + d.z * k}; }
+
+// The box's own axes in the engine frame, from the box alone, as the build lays its cube at massingEngineYaw(rot):
+// u (the cube's local x) and w (its local y).
+void paneBoxAxes(const MassingBox& b, MassingVec& u, MassingVec& w) {
+    const double y = massingEngineYaw(b.rot) * kPaneTestPi / 180.0;
+    u = {std::cos(y), std::sin(y), 0.0};
+    w = {-std::sin(y), std::cos(y), 0.0};
+}
+
+MassingBox paneWindowBox(double cx, double cy, double sx, double sy, double rot) {
+    MassingBox b;
+    b.id = "WIN";
+    b.kind = "window";
+    b.cx = cx;
+    b.cy = cy;
+    b.sx = sx;
+    b.sy = sy;
+    b.rot = rot;
+    b.z0 = 8.3;
+    b.z1 = 9.5;
+    return b;
+}
+} // namespace
+
+TEST_CASE("massing: a window box's pane lays the glass material's thin x across the wall, at any rot") {
+    struct Case {
+        const char* name;
+        double sx, sy, rot;
+    };
+    // A wall along plan x (BK-15's form), a wall along plan y, and two boxes at a rot not a multiple of 90.
+    const Case cases[] = {{"wall along plan x", 2.0, 0.395, 0.0},
+                          {"wall along plan y", 0.3, 1.6, 0.0},
+                          {"rot 27, thin along its w", 1.8, 0.35, 27.0},
+                          {"rot -63.5, thin along its u", 0.25, 1.4, -63.5}};
+    for (const Case& k : cases) {
+        CAPTURE(k.name);
+        const MassingBox b = paneWindowBox(789.1, 403.2025, k.sx, k.sy, k.rot);
+        const double h = b.z1 - b.z0;
+        const MassingWindowPane pane = massingWindowPane(b, h);
+        REQUIRE(pane.ok);
+        MassingVec u, w;
+        paneBoxAxes(b, u, w);
+        const bool thinU = k.sx < k.sy;
+        const MassingVec across = thinU ? u : w, along = thinU ? w : u;
+        const double width = thinU ? k.sy : k.sx;
+        CHECK(pane.thinAlongU == thinU);
+        CHECK(pane.depth == doctest::Approx(thinU ? k.sx : k.sy));
+        CHECK(pane.paneW == doctest::Approx(width));
+        CHECK(pane.paneH == doctest::Approx(h));
+        CHECK(pane.scale.x == doctest::Approx(kMassingPaneThick));
+        CHECK(pane.scale.y == doctest::Approx(width));
+        CHECK(pane.scale.z == doctest::Approx(h));
+        const MassingVec c = massingEnginePoint(kPaneTestSide, b.cx, b.cy, b.z0 + h * 0.5);
+        // Without the quarter turn the thin side would take: the negative leg.
+        const double wrongYaw = pane.yaw + (thinU ? 90.0 : -90.0);
+        for (const double sgn : {1.0, -1.0}) {
+            CAPTURE(sgn);
+            const MassingVec face = paneMove(c, across, sgn * kMassingPaneThick * 0.5);
+            const MassingVec l = paneLocalCm(face, c, pane.yaw, pane.scale);
+            // The centre of the pane's local +x or -x face: gUV (0.5, 0.5), seal 0.
+            CHECK(l.x == doctest::Approx(sgn * 50.0).epsilon(1e-9));
+            CHECK(std::abs(l.y) < 1e-9);
+            CHECK(std::abs(l.z) < 1e-9);
+            CHECK(paneSealAt(l, pane.paneW, pane.paneH) == 0.f);
+            // 0.005 m in from the edge along the wall, from its top and from its bottom: seal 1.
+            const MassingVec sideEdge = paneMove(face, along, sgn * (width * 0.5 - 0.005));
+            const MassingVec topEdge = paneMove(face, {0.0, 0.0, 1.0}, h * 0.5 - 0.005);
+            const MassingVec bottomEdge = paneMove(face, {0.0, 0.0, 1.0}, -(h * 0.5 - 0.005));
+            CHECK(paneSealAt(paneLocalCm(sideEdge, c, pane.yaw, pane.scale), pane.paneW, pane.paneH) == 1.f);
+            CHECK(paneSealAt(paneLocalCm(topEdge, c, pane.yaw, pane.scale), pane.paneW, pane.paneH) == 1.f);
+            CHECK(paneSealAt(paneLocalCm(bottomEdge, c, pane.yaw, pane.scale), pane.paneW, pane.paneH) == 1.f);
+            // 0.02 m in from that edge the seal is gone: the seal is the edge's alone.
+            const MassingVec inner = paneMove(face, along, sgn * (width * 0.5 - 0.02));
+            CHECK(paneSealAt(paneLocalCm(inner, c, pane.yaw, pane.scale), pane.paneW, pane.paneH) == 0.f);
+            // The negative leg: at the wrong yaw the face centre is not on the cube's x face, and the edge point
+            // reads the pane's middle (seal 0, not 1).
+            const MassingVec lw = paneLocalCm(face, c, wrongYaw, pane.scale);
+            CHECK(std::abs(lw.x - sgn * 50.0) > 1.0);
+            CHECK(paneSealAt(paneLocalCm(sideEdge, c, wrongYaw, pane.scale), pane.paneW, pane.paneH) == 0.f);
+        }
+    }
+}
+
+TEST_CASE("massing: control: BK-15's present form, a deep cube in the pane material, seals its whole +y face") {
+    // 2.0 x 0.395 x 1.2 at yaw 0, no pane function: the cube at massingEngineYaw(rot), scale (sx, sy, h), the
+    // material's default PaneSize 1.5 x 2.5. Its +y face centre is local (0, 50, 0): gUV.x 1, edge distance 0, seal 1.
+    const MassingBox b = paneWindowBox(789.1, 403.2025, 2.0, 0.395, 0.0);
+    const double h = b.z1 - b.z0;
+    MassingVec u, w;
+    paneBoxAxes(b, u, w);
+    const MassingVec c = massingEnginePoint(kPaneTestSide, b.cx, b.cy, b.z0 + h * 0.5);
+    const MassingVec face = paneMove(c, w, b.sy * 0.5);
+    const MassingVec l = paneLocalCm(face, c, massingEngineYaw(b.rot), {b.sx, b.sy, h});
+    CHECK(l.y == doctest::Approx(50.0));
+    MESSAGE("control: BK-15 present form +y face centre seal " << paneSealAt(l, 1.5, 2.5));
+    CHECK(paneSealAt(l, 1.5, 2.5) == doctest::Approx(1.0));
+}
+
+TEST_CASE("massing: a window box keeps the glass look under -Windows, and an odd box has no pane") {
+    const MassingBox b = paneWindowBox(789.1, 403.2025, 2.0, 0.395, 0.0);
+    // FTBuildMassingWorld :3580 puts WindowLook of the box's surface on it, and WindowLook is loaded only for a
+    // building surface (massingLookIsBuilding): a window's stays null, so the window master never reaches it.
+    CHECK(massingLookSurface(b) == MassingLookSurface::Glass);
+    CHECK_FALSE(massingLookIsBuilding(MassingLookSurface::Glass));
+    MassingBox square = b;
+    square.sy = square.sx;
+    CHECK_FALSE(massingWindowPane(square, 1.2).ok);
+    MassingBox sloped = b;
+    sloped.sloped = true;
+    CHECK_FALSE(massingWindowPane(sloped, 1.2).ok);
+    MassingBox tilted = b;
+    tilted.riseU = 0.1;
+    CHECK_FALSE(massingWindowPane(tilted, 1.2).ok);
+    CHECK_FALSE(massingWindowPane(b, 0.0).ok);
+    // No allocation.
+    const MassingBox other = paneWindowBox(1.0, 2.0, 0.3, 1.6, 27.0);
+    const auto before = ftcore_test::allocStats().count;
+    double sum = 0.0;
+    for (int i = 0; i < 16; ++i) sum += massingWindowPane((i & 1) ? b : other, 1.2).yaw;
+    const auto after = ftcore_test::allocStats().count;
+    CHECK(sum != 0.0);
+    if (ftcore_test::allocHookInstalled()) CHECK(after == before);
 }

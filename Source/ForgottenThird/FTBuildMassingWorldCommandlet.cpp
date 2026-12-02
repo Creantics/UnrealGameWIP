@@ -3549,6 +3549,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	int32 Named = 0, Kit = 0, Sloped = 0, Nudged = 0, Skipped = 0, BoxesLeft = 0;
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 RoomBaysSkipped = 0; // -Interiors=hero: room bays' boxes this loop reached and left to the corner's lot build
+	int32 WindowPanes = 0, WindowDeep = 0; // window boxes laid as thin panes, and as deep cubes (a kit's, a sloped one, or no -Surfaces)
 	// Every flat box, piece of dressing, placed mesh and road solid below is an instance of its cell
 	// (FTCellInstancer.h), made at once before the navmesh; sloped boxes, the hidden walls and the sea stay actors.
 	FFTCellInstancer Cells(World, Spawn);
@@ -3643,6 +3644,42 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		CellOpts.Label = Id;
 		// A window's pane lets the sun through: it casts no shadow.
 		CellOpts.bCastShadow = ftcore::massingLookSurface(Box) != ftcore::MassingLookSurface::Glass;
+		// A window box (kind window, the glass look) is a thin pane on the wall's mid-plane (ftcore::massingWindowPane: the
+		// glass pane material maps a cube thin along its local x, and over a deep box it seals a whole face dark), with
+		// its own instance of the pane material, colliding with nothing and casting no shadow; a hidden box at the
+		// window box's full depth fills the opening so the lead is stopped, casting no shadow either. -Windows never
+		// reaches it: WindowLook holds building surfaces only.
+		const ftcore::MassingWindowPane Pane = bSurfaces && !Replaced[I] && !Rock && ftcore::massingLookSurface(Box) == ftcore::MassingLookSurface::Glass
+			? ftcore::massingWindowPane(Box, Height) : ftcore::MassingWindowPane{};
+		if (Pane.ok)
+		{
+			UMaterialInstanceConstant* const PaneMic = NewObject<UMaterialInstanceConstant>(Package, *FString::Printf(TEXT("MI_MassingWindowPane_%d"), static_cast<int32>(I)), RF_Public);
+			PaneMic->SetParentEditorOnly(Material);
+			PaneMic->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(TEXT("PaneSize")), FLinearColor(static_cast<float>(Pane.paneW), static_cast<float>(Pane.paneH), 0.f, 0.f));
+			PaneMic->SetVectorParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Handle")), FLinearColor(-1.f, -1.f, 0.f, 0.f));
+			PaneMic->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Seed")), FMath::Frac(0.37f + 0.173f * static_cast<float>(WindowPanes)));
+			PaneMic->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Age")), 0.15f);
+			PaneMic->PostEditChange();
+			FFTCellOptions PaneOpts;
+			PaneOpts.Label = Id;
+			PaneOpts.bCastShadow = false;
+			UMaterialInterface* const PaneMats[1] = {PaneMic};
+			Cells.Add(Cube, PaneMats, FTransform(FRotator(0.0, Pane.yaw, 0.0), BoxMid, FVector(Pane.scale.x, Pane.scale.y, Pane.scale.z)), {},
+				EFTCellKind::NoCollide, PaneOpts);
+			FFTCellOptions StopOpts;
+			StopOpts.Label = Id;
+			StopOpts.bCastShadow = false;
+			UMaterialInterface* const StopMats[1] = {Finish[static_cast<int32>(ftcore::massingFinish(Box))]};
+			Cells.Add(Cube, StopMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid, FVector(Box.sx, Box.sy, Height)), {},
+				EFTCellKind::Hidden, StopOpts);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: window pane %s: plan %.3f x %.3f x %.3f m, rot %.2f, thin side %s (%.3f m), yaw %.2f, "
+				"scale %.3f x %.3f x %.3f m, PaneSize %.3f x %.3f, seed %.4f, age 0.15, no handle; a hidden stop box %.3f x %.3f x %.3f m."),
+				*Id, Box.sx, Box.sy, Height, Box.rot, Pane.thinAlongU ? TEXT("sx") : TEXT("sy"), Pane.depth, Pane.yaw, Pane.scale.x, Pane.scale.y,
+				Pane.scale.z, Pane.paneW, Pane.paneH, FMath::Frac(0.37f + 0.173f * static_cast<float>(WindowPanes)), Box.sx, Box.sy, Height);
+			++WindowPanes;
+			continue;
+		}
+		WindowDeep += ftcore::massingLookSurface(Box) == ftcore::MassingLookSurface::Glass ? 1 : 0;
 		UMaterialInterface* const BoxMats[1] = {Material};
 		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
 			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden : EFTCellKind::Solid, CellOpts);
@@ -3663,6 +3700,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld -Interiors=hero: %d room bays' boxes left to the corner's lot build (its shells, floors and dressing colliders)."), RoomBaysSkipped);
 	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: window boxes: %d laid as thin panes (ftcore::massingWindowPane), %d as deep cubes in the glass look."), WindowPanes, WindowDeep);
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: cover plates: %d boxes are navmesh obstacles, %d null strips (each rising at most "
 		"%.2f m, %.2f m past the slab); they keep their collision."), NavObstacles, NullStrips, ftcore::kMassingNullRise, ftcore::kMassingNullMargin);
 

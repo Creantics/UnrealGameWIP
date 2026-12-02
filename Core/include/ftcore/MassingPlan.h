@@ -123,6 +123,23 @@ struct MassingCubePose {
     double lift = 0.0; // m
 };
 FTCORE_API MassingCubePose massingCubePose(const MassingBox& box, double height);
+// A window box's pane (kind "window", the glass look; OR:37829). The glass pane material maps its pane over a cube thin
+// along the cube's local x (its local y and z run across and up the pane), so a deep window box shows the pane's edge
+// seal over a whole face. The pane is the box cut to a sheet kMassingPaneThick thick on the wall's mid-plane (the box's
+// centre): its thin side is the box's own thinner side (sx against sy, in the box's frame, so any rot), and yaw is the
+// engine yaw laying the cube's local x across that side: massingEngineYaw(rot) when sx is the thin side, that plus 90
+// when sy is (as FTBuildLots lays its proof panes, turn 90). scale is (thick, the long side, height), and paneW, paneH
+// are the material's PaneSize. A sloped or tilted box, or one with sx equal to sy, has no pane (ok false). No allocation.
+inline constexpr double kMassingPaneThick = 0.008;
+struct MassingWindowPane {
+    bool ok = false;
+    bool thinAlongU = false; // the box's own sx is its thin side
+    double depth = 0.0;      // the wall's depth: the box's thin side, m
+    double yaw = 0.0;        // engine yaw, degrees
+    MassingVec scale;        // the cube's scale: (kMassingPaneThick, paneW, height)
+    double paneW = 0.0, paneH = 0.0; // the material's PaneSize, m
+};
+FTCORE_API MassingWindowPane massingWindowPane(const MassingBox& box, double height);
 
 // The box's eight corners in the plan frame: the bottom four, then the top four, each ring in the
 // order (-u, -w), (+u, -w), (+u, +w), (-u, +w). A flat box spans z0 to z0 + max(z1 + topNudge - z0,

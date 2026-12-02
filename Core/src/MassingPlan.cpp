@@ -236,6 +236,22 @@ MassingCubePose massingCubePose(const MassingBox& box, double height) {
     return pose;
 }
 
+MassingWindowPane massingWindowPane(const MassingBox& box, double height) {
+    MassingWindowPane pane;
+    if (box.sloped || box.riseU != 0.0 || box.riseW != 0.0 || box.sx == box.sy || box.sx <= 0.0 || box.sy <= 0.0 ||
+        height <= 0.0) {
+        return pane;
+    }
+    pane.ok = true;
+    pane.thinAlongU = box.sx < box.sy;
+    pane.depth = pane.thinAlongU ? box.sx : box.sy;
+    pane.paneW = pane.thinAlongU ? box.sy : box.sx;
+    pane.paneH = height;
+    pane.yaw = massingEngineYaw(box.rot) + (pane.thinAlongU ? 0.0 : 90.0);
+    pane.scale = {kMassingPaneThick, pane.paneW, height};
+    return pane;
+}
+
 bool massingNavObstacle(const MassingBox& box) {
     return box.kind == "cliff" && box.cover && massingRole(box) == MassingRole::Named;
 }
