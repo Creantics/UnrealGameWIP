@@ -387,6 +387,27 @@ struct FLook
 	double HillRockM = 0.0;    // -HillRock
 };
 
+// The classes only a room's lining or a window wears (ftcore::MassingLookSurface's last three) load when a box first
+// wears one, so a map without them never needs them: the lining's photographed surfaces by FTScene::SurfaceInstancePackage
+// (built by FTBuildSurfaces -Only; their ids are Core's, ftcore::massingLiningSurfaceId), the window the glass system's
+// thin pane.
+
+bool LookOnDemand(ftcore::MassingLookSurface Surface)
+{
+	return Surface == ftcore::MassingLookSurface::InteriorPlaster || Surface == ftcore::MassingLookSurface::InteriorTimber ||
+		Surface == ftcore::MassingLookSurface::Glass;
+}
+
+FString LookOnDemandPackage(ftcore::MassingLookSurface Surface)
+{
+	switch (Surface)
+	{
+	case ftcore::MassingLookSurface::InteriorPlaster: return FTScene::SurfaceInstancePackage(Utf8(std::string(ftcore::massingLiningSurfaceId(ftcore::MassingLining::Plaster))));
+	case ftcore::MassingLookSurface::InteriorTimber: return FTScene::SurfaceInstancePackage(Utf8(std::string(ftcore::massingLiningSurfaceId(ftcore::MassingLining::Timber))));
+	default: return FTScene::LookGlassPaneMaterial;
+	}
+}
+
 UMaterialInterface* LoadLookMaterial(const FString& Package)
 {
 	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)), nullptr,
@@ -417,6 +438,10 @@ bool PrepareLook(const FString& StreetsFile, const ftcore::MassingStreetSections
 	// The boxes' surfaces: the 15 photographed instances of the world surface master, Solhaven's.
 	for (size_t S = 0; S < ftcore::kMassingLookSurfaceCount; ++S)
 	{
+		if (LookOnDemand(static_cast<ftcore::MassingLookSurface>(S)))
+		{
+			continue; // WearLook loads it
+		}
 		const std::string Id(ftcore::massingLookSurfaceId(static_cast<ftcore::MassingLookSurface>(S)));
 		// The lawn wears the project's grass surface (no world prefix), given its own macro variation in the map (LawnLook).
 		Look.Box[S] = static_cast<ftcore::MassingLookSurface>(S) == ftcore::MassingLookSurface::Lawn
@@ -541,8 +566,18 @@ bool PrepareLook(const FString& StreetsFile, const ftcore::MassingStreetSections
 // The material a built box wears under -Surfaces, counted by class.
 UMaterialInterface* WearLook(FLook& Look, const ftcore::MassingBox& Box)
 {
-	const int32 Class = static_cast<int32>(ftcore::massingLookSurface(Box));
+	const ftcore::MassingLookSurface Surface = ftcore::massingLookSurface(Box);
+	const int32 Class = static_cast<int32>(Surface);
 	++Look.BoxCount[Class];
+	if (!Look.Box[Class] && LookOnDemand(Surface))
+	{
+		// A miss logs its Error once and the class falls back to the pole concrete, so no box goes without a material.
+		Look.Box[Class] = LoadLookMaterial(LookOnDemandPackage(Surface));
+		if (!Look.Box[Class])
+		{
+			Look.Box[Class] = Look.Box[static_cast<int32>(ftcore::MassingLookSurface::PoleConcrete)];
+		}
+	}
 	return Look.Box[Class];
 }
 
@@ -3606,6 +3641,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		const FVector BoxMid = Cm(ftcore::massingEnginePoint(Side, Box.cx, Box.cy, Box.z0 + Height * 0.5));
 		FFTCellOptions CellOpts;
 		CellOpts.Label = Id;
+		// A window's pane lets the sun through: it casts no shadow.
+		CellOpts.bCastShadow = ftcore::massingLookSurface(Box) != ftcore::MassingLookSurface::Glass;
 		UMaterialInterface* const BoxMats[1] = {Material};
 		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
 			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden : EFTCellKind::Solid, CellOpts);

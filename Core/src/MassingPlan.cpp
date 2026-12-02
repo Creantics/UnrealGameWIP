@@ -126,6 +126,7 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
     std::size_t col[Count] = {};
     std::size_t width = 0;
     std::size_t rowCol = 0; // the optional row column; width when absent
+    std::size_t liningCol = 0; // the optional lining column; width when absent
     bool haveHeader = false;
     std::unordered_set<std::string> ids;
 
@@ -133,8 +134,11 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
         if (isComment(r)) continue;
         if (!haveHeader) {
             rowCol = r.fields.size();
-            for (std::size_t f = 0; f < r.fields.size(); ++f)
+            liningCol = r.fields.size();
+            for (std::size_t f = 0; f < r.fields.size(); ++f) {
                 if (trim(r.fields[f]) == "row") rowCol = f;
+                if (trim(r.fields[f]) == "lining") liningCol = f;
+            }
             for (std::size_t c = 0; c < Count; ++c) {
                 col[c] = r.fields.size();
                 for (std::size_t f = 0; f < r.fields.size(); ++f) {
@@ -156,9 +160,18 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
         if (!validId(b.id)) return fail(error, r.line, "id must be A-Z, 0-9, '_' or '-'");
         if (!ids.insert(b.id).second) return fail(error, r.line, "id " + b.id + " twice");
         if (rowCol < width) b.row = std::string(trim(r.fields[rowCol]));
+        if (liningCol < width) {
+            const std::string_view lining = trim(r.fields[liningCol]);
+            if (lining == "plaster") b.lining = MassingLining::Plaster;
+            else if (lining == "timber") b.lining = MassingLining::Timber;
+            else if (!lining.empty()) return fail(error, r.line, b.id + ": lining must be empty, plaster or timber");
+        }
         if (!parseSource(r.fields[col[Src]], b.source)) return fail(error, r.line, b.id + ": unknown src");
         b.kind = std::string(trim(r.fields[col[Kind]]));
         if (!validKind(b.kind)) return fail(error, r.line, b.id + ": kind must be a-z, 0-9 or '_'");
+        // A lining dresses a wall row only: on another kind it would change that row's look class and so its layout.
+        if (b.lining != MassingLining::None && b.kind != "wall")
+            return fail(error, r.line, b.id + ": a lining is for kind wall only");
         struct Num {
             Col c;
             double* v;
@@ -636,6 +649,10 @@ bool lookStartsWith(const std::string& s, std::string_view prefix) {
 MassingLookSurface massingLookSurface(const MassingBox& box) {
     if (!massingVisible(massingRole(box))) return MassingLookSurface::BoardConcrete;
     const std::string& kind = box.kind;
+    // A room's lining, then a window's pane.
+    if (box.lining == MassingLining::Plaster) return MassingLookSurface::InteriorPlaster;
+    if (box.lining == MassingLining::Timber) return MassingLookSurface::InteriorTimber;
+    if (kind == "window") return MassingLookSurface::Glass;
     // Kerbs and the other added walls.
     if (lookStartsWith(box.id, "V1-KB") || kind == "kerb" || (box.source == MassingSource::Invented && kind == "wall"))
         return MassingLookSurface::PoleConcrete;
@@ -690,8 +707,20 @@ std::string_view massingLookSurfaceId(MassingLookSurface surface) {
     case MassingLookSurface::BuildingTile: return "ceramic_tile";
     case MassingLookSurface::BuildingBoard: return "board_concrete";
     case MassingLookSurface::Lawn: return "lawn";
+    case MassingLookSurface::InteriorPlaster: return "interior_plaster";
+    case MassingLookSurface::InteriorTimber: return "interior_timber";
+    case MassingLookSurface::Glass: return "glass";
     }
     return "board_concrete";
+}
+
+std::string_view massingLiningSurfaceId(MassingLining lining) {
+    switch (lining) {
+    case MassingLining::Plaster: return "plastered_wall_04";
+    case MassingLining::Timber: return "plank_flooring_03";
+    case MassingLining::None: break;
+    }
+    return {};
 }
 
 namespace {

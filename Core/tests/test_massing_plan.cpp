@@ -1048,7 +1048,77 @@ TEST_CASE("massing look: the surface ids") {
     CHECK(massingLookSurfaceId(MassingLookSurface::BuildingTile) == "ceramic_tile");
     CHECK(massingLookSurfaceId(MassingLookSurface::BuildingBoard) == "board_concrete");
     CHECK(massingLookSurfaceId(MassingLookSurface::Lawn) == "lawn");
-    CHECK(kMassingLookSurfaceCount == 12);
+    CHECK(massingLookSurfaceId(MassingLookSurface::InteriorPlaster) == "interior_plaster");
+    CHECK(massingLookSurfaceId(MassingLookSurface::InteriorTimber) == "interior_timber");
+    CHECK(massingLookSurfaceId(MassingLookSurface::Glass) == "glass");
+    CHECK(kMassingLookSurfaceCount == 15);
+    CHECK(static_cast<std::size_t>(MassingLookSurface::Glass) + 1 == kMassingLookSurfaceCount);
+}
+
+TEST_CASE("massing look: a lining picks interior plaster or timber; a window is built and wears glass") {
+    const std::string header = "id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,lining\n";
+    const std::string rows = "RM-W,INV,wall,0,0,4,0.2,0,0,3,False,,plaster\n"
+                             "RM-F,INV,wall,0,0,4,4,0,-0.2,0,False,,timber\n"
+                             "RM-N,INV,wall,0,0,4,0.2,0,0,3,False,,\n"
+                             "RM-P,BLD,window,0,0,1,0.1,0,1,2,False,,\n";
+    std::vector<MassingBox> boxes;
+    std::string error;
+    REQUIRE(importMassingBoxes(header + rows, boxes, &error));
+    REQUIRE(boxes.size() == 4);
+    CHECK(boxes[0].lining == MassingLining::Plaster);
+    CHECK(boxes[1].lining == MassingLining::Timber);
+    CHECK(boxes[2].lining == MassingLining::None);
+    CHECK(massingLookSurface(boxes[0]) == MassingLookSurface::InteriorPlaster);
+    CHECK(massingLookSurface(boxes[1]) == MassingLookSurface::InteriorTimber);
+    CHECK(massingLookSurface(boxes[2]) == MassingLookSurface::PoleConcrete); // an empty lining: an added wall, as before
+    CHECK(massingVisible(massingRole(boxes[3])));
+    CHECK(massingLookSurface(boxes[3]) == MassingLookSurface::Glass);
+    for (const MassingLookSurface s : {MassingLookSurface::InteriorPlaster, MassingLookSurface::InteriorTimber, MassingLookSurface::Glass})
+        CHECK_FALSE(massingLookIsBuilding(s));
+    // A lining on a box the build doesn't make changes nothing.
+    MassingBox hidden = boxes[0];
+    hidden.kind = "interior";
+    CHECK(massingLookSurface(hidden) == MassingLookSurface::BoardConcrete);
+    // A lining that isn't plaster or timber fails the table.
+    CHECK_FALSE(importMassingBoxes(header + "RM-X,INV,wall,0,0,4,0.2,0,0,3,False,,brick\n", boxes, &error));
+}
+
+TEST_CASE("massing look: a lining on a row that is not kind wall fails the table") {
+    const std::string header = "id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,lining\n";
+    std::vector<MassingBox> boxes;
+    std::string error;
+    // Leg: a building row with a lining would leave layout, so the table fails and names the row.
+    CHECK_FALSE(importMassingBoxes(header + "RM-B,BLD,box,0,0,4,4,0,0,3,True,,plaster\n", boxes, &error));
+    CHECK(error.find("RM-B") != std::string::npos);
+    CHECK(error.find("kind wall only") != std::string::npos);
+    CHECK_FALSE(importMassingBoxes(header + "RM-I,INV,interior,0,0,4,4,0,0,3,False,,timber\n", boxes, &error));
+    // Control: the same row as kind wall, and the building row without a lining, both pass.
+    CHECK(importMassingBoxes(header + "RM-B,BLD,wall,0,0,4,4,0,0,3,True,,plaster\n", boxes, &error));
+    CHECK(importMassingBoxes(header + "RM-B,BLD,box,0,0,4,4,0,0,3,True,,\n", boxes, &error));
+}
+
+TEST_CASE("massing look: a table without the lining column gives every row the surface it had") {
+    const std::string body = "A-1,BLD,box,0,0,2,2,0,0,3,True,\n"
+                             "A-2,INV,wall,0,0,2,0.2,0,0,3,False,\n"
+                             "A-3,BLD,stand,0,0,1,1,0,0,1,False,\n"
+                             "A-4,BLD,deck,0,0,4,4,0,0,0.3,True,\n";
+    std::vector<MassingBox> without, with;
+    std::string error;
+    REQUIRE(importMassingBoxes("id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope\n" + body, without, &error));
+    std::string lined = body;
+    for (std::size_t at = lined.find('\n'); at != std::string::npos; at = lined.find('\n', at + 2)) lined.insert(at, ",");
+    REQUIRE(importMassingBoxes("id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,lining\n" + lined, with, &error));
+    REQUIRE(without.size() == 4);
+    REQUIRE(with.size() == 4);
+    CHECK(massingLookSurface(without[1]) == MassingLookSurface::PoleConcrete);
+    CHECK(massingLookSurface(without[2]) == MassingLookSurface::GalvSteel);
+    CHECK(massingLookSurface(without[3]) == MassingLookSurface::OakPlank);
+    CHECK(massingLookIsBuilding(massingLookSurface(without[0])));
+    for (std::size_t i = 0; i < 4; ++i) {
+        CHECK(without[i].lining == MassingLining::None);
+        CHECK(with[i].lining == MassingLining::None);
+        CHECK(massingLookSurface(without[i]) == massingLookSurface(with[i]));
+    }
 }
 
 TEST_CASE("massing streets: the table is read by id, width_m and pts") {

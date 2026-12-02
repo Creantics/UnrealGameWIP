@@ -1,7 +1,8 @@
 // The world surface library: Data/Field/surfaces.json (loader), what each world kind's roles wear, and that the
 // committed file dresses every role of a town, and the ground, road and rock of the other kinds, in a surface at its
-// real scale, with no CC0 surface left unworn.
+// real scale, with no CC0 surface left unworn (a room's lining, ftcore::massingLiningSurfaceId, wears one too).
 
+#include "ftcore/MassingPlan.h"
 #include "ftcore/SurfaceTable.h"
 
 #include "AllocCounter.h"
@@ -191,6 +192,57 @@ TEST_CASE("surfaces: lookups allocate nothing") {
     CHECK(found == 4 + 2 + 4);
 }
 
+namespace {
+
+// The CC0 surfaces of a library that nothing wears: no kind's role uses it and no room's lining names it
+// (ftcore::massingLiningSurfaceId). A project surface is never listed; it may be in the library for kit meshes only.
+std::vector<std::string> unwornCc0(const SurfaceTable& t) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < t.surfaces.size(); ++i) {
+        const SurfaceSpec& s = t.surfaces[i];
+        if (s.project) continue;
+        bool worn = false;
+        for (const auto& kind : t.uses)
+            for (const SurfaceUse& use : kind) worn = worn || use.surface == static_cast<int>(i);
+        for (const MassingLining lining : {MassingLining::Plaster, MassingLining::Timber})
+            worn = worn || s.id == massingLiningSurfaceId(lining);
+        if (!worn) out.push_back(s.id);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("surfaces: a lining's surface id is Core's, one per lining, none for no lining") {
+    CHECK(massingLiningSurfaceId(MassingLining::Plaster) == "plastered_wall_04");
+    CHECK(massingLiningSurfaceId(MassingLining::Timber) == "plank_flooring_03");
+    CHECK(massingLiningSurfaceId(MassingLining::None).empty());
+}
+
+TEST_CASE("surfaces: the unworn check flags a CC0 surface that no role wears and no lining names (control)") {
+    // A made-up library: "worn" dresses the town ground, "plastered_wall_04" is named by the plaster lining, "loose" is
+    // neither, and "kit" is a project surface no role wears.
+    constexpr const char* kControl = R"J({
+  "version": 1,
+  "surfaces": [
+    { "id": "worn", "tileCm": 200, "source": "https://example.org/a/worn", "license": "CC0" },
+    { "id": "plastered_wall_04", "tileCm": 320, "source": "https://example.org/a/plastered_wall_04", "license": "CC0" },
+    { "id": "loose", "tileCm": 200, "source": "https://example.org/a/loose", "license": "CC0" },
+    { "id": "kit", "tileCm": 120, "license": "project" }
+  ],
+  "kinds": { "town": { "ground": { "surface": "worn" } } }
+})J";
+    SurfaceTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importSurfaceTable(kControl, t, &error), error);
+    const std::vector<std::string> unworn = unwornCc0(t);
+    std::string list;
+    for (const std::string& id : unworn) list += (list.empty() ? "" : ",") + id;
+    MESSAGE("control: unworn CC0 ids [" << list << "] of " << t.surfaces.size() << " surfaces");
+    REQUIRE(unworn.size() == 1);
+    CHECK(unworn[0] == "loose");
+}
+
 TEST_CASE("surfaces: Data/Field/surfaces.json dresses every town role, and every world's ground, in a surface at its "
           "real scale") {
     std::string text;
@@ -215,18 +267,23 @@ TEST_CASE("surfaces: Data/Field/surfaces.json dresses every town role, and every
     // The ground material draws each world's ground, its roads and its steep ground.
     for (const WorldKind kind : {WorldKind::Towers, WorldKind::Ruins})
         for (const SurfaceRole role : {SurfaceRole::Ground, SurfaceRole::Road, SurfaceRole::Rock}) dressed(kind, role);
-    // Every CC0 surface in the library is worn somewhere, so the fetch downloads nothing unused. A project surface
-    // may be in the library for kit meshes only, which no role wears, but it has a real scale too.
-    for (std::size_t i = 0; i < t.surfaces.size(); ++i) {
-        const SurfaceSpec& s = t.surfaces[i];
+    // Every CC0 surface in the library is worn somewhere, by a role or a room's lining, so the fetch downloads nothing
+    // unused. A project surface may be in the library for kit meshes only, which no role wears, but it has a real scale
+    // too.
+    for (const SurfaceSpec& s : t.surfaces)
         if (s.project) {
             CHECK_MESSAGE(s.tileCm >= 50.f, s.id);
             CHECK_MESSAGE(s.tileCm <= 500.f, s.id);
-            continue;
         }
-        bool worn = false;
-        for (const auto& kind : t.uses)
-            for (const SurfaceUse& use : kind) worn = worn || use.surface == static_cast<int>(i);
-        CHECK_MESSAGE(worn, s.id);
+    for (const std::string& id : unwornCc0(t)) CHECK_MESSAGE(false, "unworn CC0 surface: " << id);
+    // Each lining's surface is in the library, at a real scale.
+    for (const MassingLining lining : {MassingLining::Plaster, MassingLining::Timber}) {
+        const std::string_view id = massingLiningSurfaceId(lining);
+        const int at = t.find(id);
+        CHECK_MESSAGE(at >= 0, id);
+        if (at < 0) continue;
+        const SurfaceSpec& s = t.surfaces[static_cast<std::size_t>(at)];
+        CHECK_MESSAGE(s.tileCm >= 50.f, id);
+        CHECK_MESSAGE(s.tileCm <= 500.f, id);
     }
 }

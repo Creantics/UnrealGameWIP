@@ -45,6 +45,11 @@ namespace ftcore {
 
 enum class MassingSource : std::uint8_t { Plan, Invented, Zone, Open, Proxy, Wall };
 
+// A room's lining (the boxes table's optional "lining" column: empty, "plaster" or "timber"): the face an interior's
+// shell row shows inside. None, the default and every row of a table without the column, leaves the box's surface as
+// its src and kind give it.
+enum class MassingLining : std::uint8_t { None, Plaster, Timber };
+
 struct MassingBox {
     std::string id;
     std::string row;           // the plan row it belongs to (the optional "row" column; empty when absent)
@@ -62,6 +67,7 @@ struct MassingBox {
     // A flat dressing box laid on a grade (a kerb, a paving pad; the table never sets these): its top and bottom rise
     // riseU m per m of the plan along u and riseW along w, z0 and z1 standing at its centre. 0, 0: level.
     double riseU = 0.0, riseW = 0.0;
+    MassingLining lining = MassingLining::None; // the "lining" column
 };
 
 // What the build does with a box, in the order it decides (the passed massing render's order):
@@ -288,7 +294,8 @@ inline bool massingFootingHolds(const MassingFooting& footing) { return footing.
 // hash: render (the pole concrete's smooth face) the most, then ceramic tile, board-formed concrete and soot brick, with
 // breeze block and aluminium cladding rare. The parts of one building share it (the hash is of its row), except a kit
 // box, which is one house of a terrace row and gets its own (the hash is of its id), so a lane of houses varies house by
-// house. A box the build doesn't make is board concrete.
+// house. A box the build doesn't make is board concrete. Before all of these, a built row with a lining wears it (interior
+// plaster or interior timber), and a built window (kind "window") wears glass.
 enum class MassingLookSurface : std::uint8_t {
     PoleConcrete,
     PavingSlab,
@@ -302,14 +309,20 @@ enum class MassingLookSurface : std::uint8_t {
     BuildingTile, // ceramic tile
     BuildingBoard, // board-formed concrete
     Lawn,          // grass: a lawn box (kind "lawn")
+    InteriorPlaster, // a room's plastered wall or ceiling (lining "plaster")
+    InteriorTimber,  // a room's boarded floor (lining "timber")
+    Glass,           // a window's pane (kind "window")
 };
-inline constexpr std::size_t kMassingLookSurfaceCount = 12;
-// Decided from the box's src, kind, id prefix and row alone. No allocation.
+inline constexpr std::size_t kMassingLookSurfaceCount = 15;
+// Decided from the box's src, kind, id prefix, row and lining alone. No allocation.
 FTCORE_API MassingLookSurface massingLookSurface(const MassingBox& box);
 // The surface is one of the building finishes (BuildingA .. BuildingBoard). No allocation.
 FTCORE_API bool massingLookIsBuilding(MassingLookSurface surface);
-// The surface's id without its world's prefix: "pole_concrete", "paving_slab", ..., "soot_brick".
+// The surface's id without its world's prefix: "pole_concrete", "paving_slab", ..., "soot_brick", ..., "glass".
 FTCORE_API std::string_view massingLookSurfaceId(MassingLookSurface surface);
+// The library id (Data/Field/surfaces.json) of the photographed surface a room's lining wears: "plastered_wall_04" for
+// plaster, "plank_flooring_03" for timber, empty for none. No allocation.
+FTCORE_API std::string_view massingLiningSurfaceId(MassingLining lining);
 
 // A street: its id, its width in metres, its polyline and its kind. A street with pavements has its carriageway
 // (massingCarriageway) down the middle of its width and a pavement `pavement` metres wide along each side of that.
