@@ -502,6 +502,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_music_loop.cpp
         tests/test_party_trail.cpp
         tests/test_party_shore.cpp
+        tests/test_party_footing.cpp
         tests/test_crowd.cpp
         tests/test_crowd_v2.cpp
         tests/test_crowd_off_default.cpp

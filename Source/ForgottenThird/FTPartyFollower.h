@@ -139,6 +139,11 @@ private:
 	// On a map with a sea: Spot if it has footing, else where to stand short of the sea (Place). Was is where the body
 	// stood last frame; LeadFeetZ and Was bound the look down as Place's does.
 	FVector2D KeepAshore(const FVector2D& Spot, const FVector& Was, float LeadFeetZ, const FVector2D* PathPoint);
+	// The floor it stands on this frame (Place, not while carried), by ftcore::standOnFooting: where its slot runs into
+	// something solid with no floor, Spot moves clear toward the lead's trail (or it holds, or at a start takes the
+	// lead's spot), off its slot as KeepAshore's stand is. Hides the body while a stand the footing chose is in the lead.
+	double FindFooting(const FVector2D& Ground, FVector2D& Spot, const FVector& Was, float LeadFeetZ, bool bWasPlaced,
+		const FVector2D* PathPoint, bool& bHeldShort);
 
 	// The body hangs off a plain root, so its facing turn survives Place setting the actor's rotation.
 	UPROPERTY(VisibleAnywhere, Category = "Follower")
@@ -171,6 +176,8 @@ private:
 	bool bFacing = false;     // asked to turn on the spot to FaceYaw
 	float FaceYaw = 0.f;
 	bool bThroughSolid = false; // its slot was inside something solid when last placed (for the log)
+	uint8 LastFootingWay = 0;   // the ftcore::FootingWay logged last while its slot is in something solid
+	bool bFootingHidden = false; // its body hidden: a stand the footing chose is within reach of the lead
 	// SetSea: the sea level (cm) it keeps out of; where it last stood with footing; and whether it is held short of the
 	// sea now (for the log).
 	bool bShore = false;

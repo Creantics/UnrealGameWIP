@@ -14,6 +14,7 @@
 #include "ForgottenThird.h"
 
 #include "ftcore/LeadWet.h"
+#include "ftcore/PartyFooting.h"
 #include "ftcore/PartyShore.h"
 #include "ftcore/WaterSurfaceFeet.h"
 #include "FTSwimUnits.h"
@@ -123,6 +124,111 @@ bool AFTPartyFollower::Setup(const FFTLeadLook& Look, const AActor* Lead)
 	return true;
 }
 
+double AFTPartyFollower::FindFooting(const FVector2D& Ground, FVector2D& Spot, const FVector& Was, float LeadFeetZ, bool bWasPlaced,
+	const FVector2D* PathPoint, bool& bHeldShort)
+{
+	// The ground below, looked for from above the higher of its feet and the lead's to below the lower
+	// (-LocoNoFollowerTraversal: around the lead's alone, as before).
+	const double Above = bNoTraversal ? LeadFeetZ : FMath::Max(static_cast<double>(LeadFeetZ), Was.Z);
+	const double Below = bNoTraversal ? LeadFeetZ : FMath::Min(static_cast<double>(LeadFeetZ), Was.Z);
+	const UWorld* World = GetWorld();
+	ftcore::FootLook First;
+	FHitResult Hit;
+	if (World && World->LineTraceSingleByChannel(Hit, FVector(Spot.X, Spot.Y, Above + 150.0), FVector(Spot.X, Spot.Y, Below - 300.0),
+			ECC_Visibility, TraceParams))
+	{
+		First.hit = true;
+		First.inSolid = Hit.bStartPenetrating;
+		First.z = Hit.ImpactPoint.Z;
+	}
+	// Begun inside something solid (its slot runs through a wall or a rock), the look stops where it began, above its
+	// feet. It looks again from a step above them (before its first placement its actor height is the lead's capsule
+	// centre, so from a step above the lead's feet), then clear toward the lead's trail; it never rises to where a look
+	// begun inside began (-LocoNoFollowerTraversal: it rises, as before).
+	ftcore::PartyFootingTuning Tuning;
+	Tuning.stepHeight = kStepHeight;
+	Tuning.inset = AFTExploreCharacter::CapsuleRadius / 100.f;
+	Tuning.unhideAt = 2.f * AFTExploreCharacter::CapsuleRadius / 100.f;
+	const double From = ftcore::stepUpFrom(bWasPlaced, Was.Z, LeadFeetZ, Tuning);
+	auto Look = [&](ftcore::Vec2 At)
+	{
+		ftcore::FootLook Found;
+		FHitResult Down;
+		if (World && World->LineTraceSingleByChannel(Down, FVector(At.x * 100.0, At.y * 100.0, From),
+				FVector(At.x * 100.0, At.y * 100.0, Below - 300.0), ECC_Visibility, TraceParams))
+		{
+			Found.hit = true;
+			Found.inSolid = Down.bStartPenetrating;
+			Found.z = Down.ImpactPoint.Z;
+		}
+		return Found;
+	};
+	auto Metres = [](const FVector2D& Cm) { return ftcore::Vec2{static_cast<float>(Cm.X * 0.01), static_cast<float>(Cm.Y * 0.01)}; };
+	const FVector2D WasAt(Was.X, Was.Y);
+	const FVector2D Trail = PathPoint ? *PathPoint : WasAt;
+	const ftcore::FootingStand Stand = ftcore::standOnFooting(First, Metres(Spot), Metres(Trail), Metres(WasAt), Was.Z, LeadFeetZ,
+		bWasPlaced, bNoTraversal, Look, Tuning);
+	const FVector2D Slot = Spot;
+	const bool bInSolid = First.hit && First.inSolid && !bNoTraversal;
+	if (Stand.way == ftcore::FootingWay::ClearTowardTrail || Stand.way == ftcore::FootingWay::Held
+		|| Stand.way == ftcore::FootingWay::StartAtLead)
+	{
+		// Off its slot as when held short of a face or the sea: once its slot is clear again it eases back onto it from
+		// here, rather than jumping there.
+		const FVector2D At = Stand.way == ftcore::FootingWay::ClearTowardTrail ? FVector2D(Stand.at.x * 100.0, Stand.at.y * 100.0) : WasAt;
+		StrayWay = (Slot - At).GetSafeNormal();
+		Spot = At;
+		Stray = Spot - Ground;
+		bHeldShort = true;
+	}
+	// Once a change of way while its slot is in something solid.
+	const uint8 Way = static_cast<uint8>(Stand.way);
+	if (bInSolid && (!bThroughSolid || Way != LastFootingWay))
+	{
+		switch (Stand.way)
+		{
+		case ftcore::FootingWay::StepUp:
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot runs into something solid at (%.0f, %.0f): it keeps to the floor a step above its feet or below."),
+				*LogName, Slot.X, Slot.Y);
+			break;
+		case ftcore::FootingWay::ClearTowardTrail:
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot runs into something solid at (%.0f, %.0f): it stands clear of it at (%.0f, %.0f), toward the lead's trail."),
+				*LogName, Slot.X, Slot.Y, Spot.X, Spot.Y);
+			break;
+		case ftcore::FootingWay::Held:
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot runs into something solid at (%.0f, %.0f), with nowhere clear toward the lead's trail: it holds where it stood."),
+				*LogName, Slot.X, Slot.Y);
+			break;
+		case ftcore::FootingWay::StartAtLead:
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot runs into something solid at (%.0f, %.0f) at the start, with nowhere clear: it starts at the lead's spot at the lead's feet."),
+				*LogName, Slot.X, Slot.Y);
+			break;
+		default:
+			break;
+		}
+	}
+	LastFootingWay = bInSolid ? Way : static_cast<uint8>(ftcore::FootingWay::First);
+	bThroughSolid = bInSolid;
+	// A stand the footing chose within reach of the lead would show it standing in the lead: hidden till it stands on a
+	// floor clear of it. The director's own hiding is the actor's; this is the body's. The one way out of hidden is a
+	// footing frame on a floor (first look, step-up or toward the trail) at least two capsule radii from the lead: after a
+	// carry too (it stays hidden through one), and in a cutscene, whose missing trail point makes the trail where it
+	// stood. A follower is never re-placed (bPlaced is never reset), so it never starts hidden again.
+	const AFTExploreCharacter* Lead = LeadExplorer.Get();
+	const double ToLead = Lead ? FVector2D::Distance(Spot, FVector2D(Lead->GetActorLocation().X, Lead->GetActorLocation().Y)) * 0.01
+		: TNumericLimits<double>::Max();
+	const bool bHide = ftcore::footingHidden(bFootingHidden, Stand.way, ToLead, Tuning);
+	if (bHide != bFootingHidden)
+	{
+		bFootingHidden = bHide;
+		Body->SetHiddenInGame(bHide, /*bPropagateToChildren=*/true);
+		UE_LOG(LogForgottenThird, Display, TEXT("%s: %s at (%.0f, %.0f), %.0f cm from the lead."), *LogName,
+			bHide ? TEXT("hidden: its footing stands it in the lead") : TEXT("shown again on a floor clear of the lead"), Spot.X, Spot.Y,
+			ToLead * 100.0);
+	}
+	return Stand.z;
+}
+
 void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float DeltaSeconds, float WantSpeed, float StopDistance,
 	const FVector2D* PathPoint)
 {
@@ -157,6 +263,13 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 	const bool bWasTraversing = bTraversing;
 	const bool bCarried = bTraversing && Anim && TickTraversal(*Anim, DeltaSeconds, Ground, bSlotMoving, Carried);
 	bTraversing = bCarried;
+	// Carried while its footing has it hidden: FindFooting is skipped while carried, so it stays hidden through the
+	// carry and shows on the first floor clear of the lead after it.
+	if (bCarried && !bWasTraversing && bFootingHidden)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("%s: a traversal carries it while its footing has it hidden, at (%.0f, %.0f)."), *LogName,
+			Was.X, Was.Y);
+	}
 	// Let go this frame, it is where its clip let it go, at the clip's speed (-LocoNoCatchUpRamp: a step back toward its
 	// slot already, as before).
 	const bool bLetGo = bWasTraversing && !bCarried;
@@ -207,6 +320,9 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 			bHeldShort = true;
 		}
 	}
+	// The floor it stands on, found before its step is taken, so a stand the footing moves counts in this frame's step,
+	// facing and speed. Not while a traversal carries it: its clip has its height.
+	const double GroundZ = bCarried ? Carried.Z : FindFooting(Ground, Spot, Was, LeadFeetZ, bWasPlaced, PathPoint, bHeldShort);
 	const FVector2D Move = bWasPlaced ? Spot - LastGround : FVector2D::ZeroVector;
 	const float Step = DeltaSeconds > 0.f ? static_cast<float>(Move.Size()) / DeltaSeconds : 0.f;
 	const bool bWantWalk = Step > kStillSpeed;
@@ -229,35 +345,8 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 	double Z = Carried.Z;
 	if (!bCarried)
 	{
-		// The ground below, looked for from above the higher of its feet and the lead's to below the lower
-		// (-LocoNoFollowerTraversal: around the lead's alone, as before).
-		const double Above = bNoTraversal ? LeadFeetZ : FMath::Max(static_cast<double>(LeadFeetZ), Was.Z);
-		const double Below = bNoTraversal ? LeadFeetZ : FMath::Min(static_cast<double>(LeadFeetZ), Was.Z);
-		Z = LeadFeetZ;
+		Z = GroundZ;
 		const UWorld* World = GetWorld();
-		FHitResult Hit;
-		bool bInSolid = false;
-		if (World && World->LineTraceSingleByChannel(Hit, FVector(Spot.X, Spot.Y, Above + 150.0), FVector(Spot.X, Spot.Y, Below - 300.0),
-				ECC_Visibility, TraceParams))
-		{
-			Z = Hit.ImpactPoint.Z;
-			// Begun inside something solid (its slot runs through a wall or a rock), the look stops where it began, above
-			// its feet: it looks again from a step above them, and inside even there it keeps its height, rather than
-			// rising to where the look began, and higher frame on frame (-LocoNoFollowerTraversal: it rises, as before).
-			bInSolid = Hit.bStartPenetrating && !bNoTraversal;
-			if (bInSolid)
-			{
-				const bool bFloor = World->LineTraceSingleByChannel(Hit, FVector(Spot.X, Spot.Y, Was.Z + kStepHeight),
-					FVector(Spot.X, Spot.Y, Below - 300.0), ECC_Visibility, TraceParams) && !Hit.bStartPenetrating;
-				Z = bFloor ? Hit.ImpactPoint.Z : Was.Z;
-				if (!bThroughSolid)
-				{
-					UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot runs into something solid at (%.0f, %.0f): it keeps %s."), *LogName,
-						Spot.X, Spot.Y, bFloor ? TEXT("to the floor a step above its feet or below") : TEXT("its height"));
-				}
-			}
-		}
-		bThroughSolid = bInSolid;
 		// Off a ledge more than a step down it falls (-LocoNoFollowerTraversal: it drops onto the floor at once).
 		if (!bAir && !bNoTraversal && bWasPlaced && DeltaSeconds > 0.f && World && Z < Was.Z - kStepHeight)
 		{
@@ -656,7 +745,7 @@ FVector2D AFTPartyFollower::KeepAshore(const FVector2D& Spot, const FVector& Was
 	// The ground below a point, looked for as Place looks for it: from above the higher of its feet and the lead's to
 	// below the lower. Footing is ground found clear of the sea and no steeper than the lead walks (not the bank from a
 	// quay's edge down to the bed, beyond the hidden wall). A look begun inside something solid is the spot's own case
-	// at the spot (Place keeps its height there) and no footing on the way out (it stands short of that too).
+	// at the spot (Place's footing stands it clear: FindFooting) and no footing on the way out (it stands short of that too).
 	const double Above = FMath::Max(static_cast<double>(LeadFeetZ), Was.Z) + 150.0;
 	const double Below = FMath::Min(static_cast<double>(LeadFeetZ), Was.Z) - 300.0;
 	// Ground under a canal's or a pool's surface is no footing either (the map's water bodies): it stays on the bank.
