@@ -7,6 +7,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -151,4 +152,49 @@ TEST_CASE("greybox: listing into a reserved vector allocates nothing") {
     const ftcore_test::AllocStats after = ftcore_test::allocStats();
     CHECK(n == 3);
     CHECK(after.count == before.count);
+}
+
+TEST_CASE("greybox: three greys by role, ground darkest and landmark lightest, and enterable one colour") {
+    const GreyTint ground = greyTint(GreyClass::Ground);
+    const GreyTint building = greyTint(GreyClass::Building);
+    const GreyTint landmark = greyTint(GreyClass::Landmark);
+    const GreyTint enter = greyTint(GreyClass::Enterable);
+    for (const GreyTint& t : {ground, building, landmark}) {
+        CHECK(t.r == t.g);
+        CHECK(t.g == t.b);
+    }
+    CHECK(ground.r == doctest::Approx(0.22f));
+    CHECK(building.r == doctest::Approx(0.42f));
+    CHECK(landmark.r == doctest::Approx(0.62f));
+    CHECK(ground.r < building.r);
+    CHECK(building.r < landmark.r);
+    CHECK_FALSE(enter.r == enter.g);  // a colour, not a grey
+    CHECK(enter.r > enter.b);
+    const GreyTint none = greyTint(GreyClass::Skip);
+    CHECK(none.r + none.g + none.b == 0.f);
+}
+
+TEST_CASE("greybox: the list's per-class counts, and a build's counts agree only when every class matches") {
+    const std::vector<MassingBox> boxes{row("G1", "patch"), row("B1", "kit"), row("B2", "kit"), row("LM-A", "kit"), row("R1", "ramp")};
+    std::vector<GreyBox> out;
+    greyboxList(boxes, marks(), nullptr, out);
+    const GreyCounts c = greyCounts(out);
+    CHECK(c.n[static_cast<int>(GreyClass::Ground)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Building)] == 2);
+    CHECK(c.n[static_cast<int>(GreyClass::Landmark)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Enterable)] == 1);
+    CHECK(greyCountsAgree(c, c));
+    for (int i = 0; i < 4; ++i) {
+        GreyCounts d = c;
+        ++d.n[i];
+        CHECK_FALSE(greyCountsAgree(c, d));
+    }
+}
+
+TEST_CASE("greybox: the slice test the build uses is the list's (edge inside, null keeps all)") {
+    const GreyBounds s{0.0, 0.0, 10.0, 10.0};
+    CHECK(greyInSlice(row("A", "kit", 10.0, 0.0), &s));
+    CHECK_FALSE(greyInSlice(row("B", "kit", 10.001, 5.0), &s));
+    CHECK_FALSE(greyInSlice(row("C", "kit", 5.0, -0.001), &s));
+    CHECK(greyInSlice(row("D", "kit", 1e6, -1e6), nullptr));
 }

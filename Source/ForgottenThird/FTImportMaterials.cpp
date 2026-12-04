@@ -644,7 +644,28 @@ bool MapHistograms(UTexture& Map, std::array<std::uint32_t, 256>& Rough, std::ar
 
 namespace FT
 {
-bool UseProjectMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials)
+namespace
+{
+// Saves the packages now, or (Defer given) adds them to the caller's list for one save after its guards.
+void SaveOrDefer(const TArray<UPackage*>& Dirty, TArray<UPackage*>* Defer)
+{
+	if (Dirty.IsEmpty())
+	{
+		return;
+	}
+	if (Defer)
+	{
+		for (UPackage* Package : Dirty)
+		{
+			Defer->AddUnique(Package);
+		}
+		return;
+	}
+	UEditorLoadingAndSavingUtils::SavePackages(Dirty, false);
+}
+} // namespace
+
+bool UseProjectMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, TArray<UPackage*>* Defer)
 {
 	GTag = Tag;
 	TArray<UPackage*> Dirty;
@@ -741,15 +762,12 @@ bool UseProjectMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Ma
 			bOk = false;
 		}
 	}
-	if (!Dirty.IsEmpty())
-	{
-		UEditorLoadingAndSavingUtils::SavePackages(Dirty, false);
-	}
+	SaveOrDefer(Dirty, Defer);
 	UE_LOG(LogForgottenThird, Display, TEXT("%s: moved %d materials onto the project masters."), GTag, Moved);
 	return bOk;
 }
 
-bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, float Grime, bool bHeld)
+bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, float Grime, bool bHeld, TArray<UPackage*>* Defer)
 {
 	GTag = Tag;
 	TArray<UPackage*> Dirty;
@@ -783,12 +801,9 @@ bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Mater
 				*Parent, *Master->GetName());
 			++Back;
 		}
-		if (!Dirty.IsEmpty())
-		{
-			UEditorLoadingAndSavingUtils::SavePackages(Dirty, false);
-		}
+		SaveOrDefer(Dirty, Defer);
 		UE_LOG(LogForgottenThird, Display, TEXT("%s: -Held: the character masters (%d materials back from the prop masters)."), GTag, Back);
-		return UseProjectMasters(Tag, Materials);
+		return UseProjectMasters(Tag, Materials, Defer);
 	}
 
 	UMaterial* Flat = nullptr;
@@ -926,16 +941,13 @@ bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Mater
 			bOk = false;
 		}
 	}
-	if (!Dirty.IsEmpty())
-	{
-		UEditorLoadingAndSavingUtils::SavePackages(Dirty, false);
-	}
+	SaveOrDefer(Dirty, Defer);
 	UE_LOG(LogForgottenThird, Display, TEXT("%s: prop masters: %d moved from Interchange, %d from the character masters, %d already there."),
 		GTag, Moved, Reparented, Kept);
 	return bOk;
 }
 
-bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials)
+bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, FGlossCount* Count)
 {
 	GTag = Tag;
 	int32 Checked = 0;
@@ -1021,6 +1033,12 @@ bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Mater
 		}
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("%s: gloss guard: %d materials checked, %d failed."), GTag, Checked, Failed);
+	if (Count)
+	{
+		Count->Slots = Materials.Num();
+		Count->Checked = Checked;
+		Count->Failed = Failed;
+	}
 	if (Checked == 0 && Materials.Num() > 0)
 	{
 		// Slots, but none of them the prop's own: nothing was guarded, which is not a pass.
@@ -1030,7 +1048,7 @@ bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Mater
 	return Failed == 0;
 }
 
-void AllowNanite(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials)
+void AllowNanite(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, TArray<UPackage*>* Defer)
 {
 	TArray<UPackage*> Dirty;
 	for (UMaterialInterface* Material : Materials)
@@ -1046,10 +1064,7 @@ void AllowNanite(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Material
 		Dirty.AddUnique(Base->GetPackage());
 		UE_LOG(LogForgottenThird, Display, TEXT("%s: %s now draws on Nanite meshes."), Tag, *Base->GetName());
 	}
-	if (!Dirty.IsEmpty())
-	{
-		UEditorLoadingAndSavingUtils::SavePackages(Dirty, false);
-	}
+	SaveOrDefer(Dirty, Defer);
 }
 
 int32 CompileErrors(const TCHAR* Tag, UMaterial* Master)

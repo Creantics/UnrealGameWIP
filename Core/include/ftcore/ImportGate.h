@@ -58,13 +58,42 @@ inline const char* importBlockReason(ImportBlock b) {
     return "unknown";
 }
 
-// The importer's steps, in the order it runs them. DeleteEarlier (-Fresh) and Save run only on a clean verdict.
-enum class ImportStep : std::uint8_t { CheckFile, ImportStaged, Guards, DeleteEarlier, Place, Save };
-inline constexpr int kImportStepCount = 6;
+// The importer's steps, in the order it runs them. Everything from SetAsideEarlier on runs only on a clean verdict:
+// the earlier import's package files are copied aside, deleted, confirmed gone, the file is imported in place and saved,
+// and only then are the copies dropped.
+enum class ImportStep : std::uint8_t {
+    CheckFile,
+    ImportStaged,
+    Guards,
+    SetAsideEarlier,
+    DeleteEarlier,
+    ConfirmGone,
+    Place,
+    Save,
+    DropSetAside
+};
+inline constexpr int kImportStepCount = 9;
 
 inline constexpr int importStepIndex(ImportStep s) { return static_cast<int>(s); }
 
+// Whether a run that fails at `failedAt` puts the set-aside copies back: every failure after they were made and before
+// they are dropped (a short delete, an earlier asset still there, a failed import in place, a failed save).
+inline bool importPutsBack(ImportStep failedAt) {
+    return importStepIndex(failedAt) > importStepIndex(ImportStep::SetAsideEarlier) &&
+           importStepIndex(failedAt) < importStepIndex(ImportStep::DropSetAside);
+}
+
 // Whether the importer may delete or save anything.
 inline bool importMayTouchDisk(const ImportVerdict& v) { return v.save && v.reasons == 0; }
+
+// A failed save's undo, per file the save may write (each saved package's .uasset, .umap, .uexp and .ubulk, listed
+// before the save): one that was there before is put back from its copy, even if the save removed it; one that was
+// not there before but is now is removed; one never there is left.
+enum class SaveUndo : std::uint8_t { Leave, PutBack, Remove };
+
+inline SaveUndo importSaveUndo(bool existedBefore, bool existsNow) {
+    if (existedBefore) return SaveUndo::PutBack;
+    return existsNow ? SaveUndo::Remove : SaveUndo::Leave;
+}
 
 } // namespace ftcore

@@ -82,16 +82,36 @@ TEST_CASE("import gate: slots with none checked block; no slots at all is no glo
 }
 
 TEST_CASE("import gate: an earlier import is deleted only after a clean verdict, and the save comes last") {
-    // The order the wrapper follows (OR:43027 pt 4: every guard before any save and before -Fresh deletes).
+    // The order the wrapper follows: every guard before any save and before -Fresh deletes.
     CHECK(importStepIndex(ImportStep::Guards) < importStepIndex(ImportStep::DeleteEarlier));
     CHECK(importStepIndex(ImportStep::Guards) < importStepIndex(ImportStep::Save));
     CHECK(importStepIndex(ImportStep::ImportStaged) < importStepIndex(ImportStep::Guards));
     CHECK(importStepIndex(ImportStep::DeleteEarlier) < importStepIndex(ImportStep::Save));
-    CHECK(importStepIndex(ImportStep::Save) == kImportStepCount - 1);
+    CHECK(importStepIndex(ImportStep::DropSetAside) == kImportStepCount - 1);
+    CHECK(importStepIndex(ImportStep::Save) < importStepIndex(ImportStep::DropSetAside));
     CHECK(importMayTouchDisk(importVerdict(clean())));
     ImportGuards g = clean();
     g.glossFailed = 1;
     CHECK_FALSE(importMayTouchDisk(importVerdict(g)));
+}
+
+TEST_CASE("import gate: the earlier files are set aside before the delete and put back on every failure after it") {
+    CHECK(importStepIndex(ImportStep::Guards) < importStepIndex(ImportStep::SetAsideEarlier));
+    CHECK(importStepIndex(ImportStep::SetAsideEarlier) < importStepIndex(ImportStep::DeleteEarlier));
+    CHECK(importStepIndex(ImportStep::DeleteEarlier) < importStepIndex(ImportStep::ConfirmGone));
+    CHECK(importStepIndex(ImportStep::ConfirmGone) < importStepIndex(ImportStep::Place));
+    for (const ImportStep s : {ImportStep::DeleteEarlier, ImportStep::ConfirmGone, ImportStep::Place, ImportStep::Save})
+        CHECK(importPutsBack(s));
+    for (const ImportStep s : {ImportStep::CheckFile, ImportStep::ImportStaged, ImportStep::Guards, ImportStep::SetAsideEarlier,
+                               ImportStep::DropSetAside})
+        CHECK_FALSE(importPutsBack(s));
+}
+
+TEST_CASE("import gate: a failed save puts back every file it overwrote and removes every file it made") {
+    CHECK(importSaveUndo(true, true) == SaveUndo::PutBack);
+    CHECK(importSaveUndo(true, false) == SaveUndo::PutBack);
+    CHECK(importSaveUndo(false, true) == SaveUndo::Remove);
+    CHECK(importSaveUndo(false, false) == SaveUndo::Leave);
 }
 
 TEST_CASE("import gate: every reason has its text") {

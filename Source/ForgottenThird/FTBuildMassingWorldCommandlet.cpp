@@ -78,6 +78,7 @@
 #include "FTSceneLook.h"
 #include "FTWorldClockSubsystem.h"
 
+#include "ftcore/Greybox.h"
 #include "ftcore/HeroCorner.h"
 #include "ftcore/Interior.h"
 #include "ftcore/Json.h"
@@ -89,6 +90,7 @@
 #include "ftcore/WorldChecks.h"
 #include "ftcore/WorldLayout.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -2020,6 +2022,103 @@ private:
 
 } // namespace
 
+#if WITH_EDITOR
+namespace
+{
+// -Grey's id lists (-Landmarks=, -Enterables=): one box id a line, '#' lines and blank lines skipped; sorted and
+// unique, as ftcore::GreyMarks wants them. An empty file name is an empty list.
+bool LoadGreyIds(const FString& File, std::vector<std::string>& Ids)
+{
+	Ids.clear();
+	if (File.IsEmpty())
+	{
+		return true;
+	}
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *File))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: couldn't read '%s'."), *File);
+		return false;
+	}
+	TArray<FString> Lines;
+	Text.ParseIntoArrayLines(Lines);
+	for (const FString& Raw : Lines)
+	{
+		const FString Line = Raw.TrimStartAndEnd();
+		if (!Line.IsEmpty() && !Line.StartsWith(TEXT("#")))
+		{
+			Ids.emplace_back(TCHAR_TO_UTF8(*Line));
+		}
+	}
+	std::sort(Ids.begin(), Ids.end());
+	Ids.erase(std::unique(Ids.begin(), Ids.end()), Ids.end());
+	return true;
+}
+
+// -Entries=<csv>: a header line, then id, x, y, z, facing a row (plan frame, m; facing outward in degrees,
+// counter-clockwise from +x); '#' lines skipped. The entries' ids view Ids, which is filled first and not grown after.
+bool LoadGreyEntries(const FString& File, std::vector<std::string>& Ids, std::vector<ftcore::GreyEntry>& Entries)
+{
+	Ids.clear();
+	Entries.clear();
+	if (File.IsEmpty())
+	{
+		return true;
+	}
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *File))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: couldn't read '%s'."), *File);
+		return false;
+	}
+	TArray<FString> Lines;
+	Text.ParseIntoArrayLines(Lines);
+	std::vector<std::array<double, 4>> At;
+	bool bHeader = false;
+	for (int32 L = 0; L < Lines.Num(); ++L)
+	{
+		const FString Line = Lines[L].TrimStartAndEnd();
+		if (Line.IsEmpty() || Line.StartsWith(TEXT("#")))
+		{
+			continue;
+		}
+		if (!bHeader)
+		{
+			bHeader = true;
+			continue;
+		}
+		TArray<FString> Fields;
+		Line.ParseIntoArray(Fields, TEXT(","), false);
+		std::array<double, 4> V{};
+		bool bOk = Fields.Num() == 5 && !Fields[0].TrimStartAndEnd().IsEmpty();
+		for (int32 K = 0; bOk && K < 4; ++K)
+		{
+			bOk = LexTryParseString(V[K], *Fields[K + 1].TrimStartAndEnd());
+		}
+		if (!bOk)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s line %d: want id, x, y, z, facing."), *File, L + 1);
+			return false;
+		}
+		Ids.emplace_back(TCHAR_TO_UTF8(*Fields[0].TrimStartAndEnd()));
+		At.push_back(V);
+	}
+	Entries.reserve(Ids.size());
+	for (size_t I = 0; I < Ids.size(); ++I)
+	{
+		ftcore::GreyEntry E;
+		E.id = Ids[I];
+		E.x = At[I][0];
+		E.y = At[I][1];
+		E.z = At[I][2];
+		E.facingDeg = At[I][3];
+		Entries.push_back(E);
+	}
+	return true;
+}
+} // namespace
+#endif // WITH_EDITOR
+
 UFTBuildMassingWorldCommandlet::UFTBuildMassingWorldCommandlet()
 {
 	IsClient = false;
@@ -2073,6 +2172,83 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("Entry="), EntryText, false);
 	FParse::Value(*Params, TEXT("Look="), LookText, false);
 	FParse::Value(*Params, TEXT("Map="), MapName);
+	// -Grey: a plain grey test map of the layout (ftcore/Greybox.h). Each built box wears one flat colour by role (ground,
+	// building and landmark greys, one colour for anything entered or climbed; walls-table rows stay hidden colliders),
+	// sloped rows are their own meshes as always, and a 1.8 m figure stands 0.5 m outside every entry for scale.
+	// -Landmarks=<file> and -Enterables=<file> (one box id a line) mark boxes by hand; -Slice=<x0,y0,x1,y1> (plan m)
+	// builds only the boxes whose centre is inside (edge included); -Entries=<csv> (id, x, y, z, facing) places the
+	// figures. It writes only a map named World_Grey_<name> or World_Sol_Still_<name>, given with -Map= (never the
+	// strip's), and refuses the dressing switches listed below (kit, props, roads, roofs, plinths, lots, interiors, the
+	// hero corner, the look): both are checked here, before anything is read, loaded or set aside. The ground wears the
+	// ground grey; the sea, sky and hidden walls are as always.
+	const bool bGrey = FParse::Param(*Params, TEXT("Grey"));
+	std::vector<std::string> GreyLandmarks, GreyEnterables, GreyEntryIds;
+	std::vector<ftcore::GreyEntry> GreyEntries;
+	ftcore::GreyBounds GreySlice;
+	bool bGreySlice = false;
+	if (bGrey)
+	{
+		FString GivenMap;
+		if (!FParse::Value(*Params, TEXT("Map="), GivenMap) || !ftcore::greyMapNameOk(std::string(TCHAR_TO_UTF8(*GivenMap))))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey writes only a map named World_Grey_<name> or World_Sol_Still_<name>, "
+				"given with -Map= (got '%s'); nothing built."), *GivenMap);
+			return 1;
+		}
+		const TCHAR* const DressParams[] = {TEXT("Surfaces"), TEXT("Windows"), TEXT("FacadeR5"), TEXT("Kerbs"), TEXT("Quay"), TEXT("Roofs"),
+			TEXT("RoofLayouts"), TEXT("RoofScatter"), TEXT("StandIns"), TEXT("NightLamps"), TEXT("HeroCorner"), TEXT("HeroSubLevel"),
+			TEXT("HeroCornerOnly"), TEXT("Plinths"), TEXT("FloatFix"), TEXT("DeckPosts"), TEXT("Footways"), TEXT("Vehicles"), TEXT("CanalLip"),
+			TEXT("CanalOpenings")};
+		const TCHAR* const DressValues[] = {TEXT("Kit="), TEXT("Pieces="), TEXT("ClockTower="), TEXT("Props="), TEXT("PropStreets="), TEXT("Frontage="),
+			TEXT("Streets="), TEXT("Lots="), TEXT("Interiors="), TEXT("Roads="), TEXT("RoadDoors="), TEXT("LaneLamps="), TEXT("RoofHut="),
+			TEXT("SeaSlip="), TEXT("FloatEave="), TEXT("Lawn=")};
+		FString Refused;
+		for (const TCHAR* Name : DressParams)
+		{
+			if (FParse::Param(*Params, Name))
+			{
+				Refused += FString::Printf(TEXT(" -%s"), Name);
+			}
+		}
+		for (const TCHAR* Name : DressValues)
+		{
+			FString Value;
+			if (FParse::Value(*Params, Name, Value) && !Value.IsEmpty())
+			{
+				Refused += FString::Printf(TEXT(" -%s"), Name);
+			}
+		}
+		if (!Refused.IsEmpty())
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey builds plain greys; refused:%s. Nothing built."), *Refused);
+			return 1;
+		}
+		FString LandmarksFile, EnterablesFile, EntriesFile, SliceText;
+		FParse::Value(*Params, TEXT("Landmarks="), LandmarksFile);
+		FParse::Value(*Params, TEXT("Enterables="), EnterablesFile);
+		FParse::Value(*Params, TEXT("Entries="), EntriesFile);
+		if (!LoadGreyIds(LandmarksFile, GreyLandmarks) || !LoadGreyIds(EnterablesFile, GreyEnterables) ||
+			!LoadGreyEntries(EntriesFile, GreyEntryIds, GreyEntries))
+		{
+			return 1;
+		}
+		if (FParse::Value(*Params, TEXT("Slice="), SliceText, false))
+		{
+			double S[4] = {};
+			if (!ParsePoint(SliceText, 4, S) || S[0] > S[2] || S[1] > S[3])
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Slice=%s: want x0,y0,x1,y1 with x0 <= x1 and y0 <= y1 (plan m)."), *SliceText);
+				return 1;
+			}
+			GreySlice = ftcore::GreyBounds{S[0], S[1], S[2], S[3]};
+			bGreySlice = true;
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: map %s; %d landmark ids, %d enterable ids, %d entries; %s."), *MapName,
+			static_cast<int32>(GreyLandmarks.size()), static_cast<int32>(GreyEnterables.size()), static_cast<int32>(GreyEntries.size()),
+			bGreySlice ? *FString::Printf(TEXT("slice x %.1f to %.1f, y %.1f to %.1f"), GreySlice.x0, GreySlice.x1, GreySlice.y0, GreySlice.y1)
+					   : TEXT("every box"));
+	}
+	const ftcore::GreyMarks GreyMarksIn{&GreyLandmarks, &GreyEnterables};
 	FParse::Value(*Params, TEXT("World="), WorldText);
 	// -HeroCornerOnly: the hero corner's sub-level alone (see -HeroSubLevel below); the strip's stages are off.
 	const bool bHeroOnly = FParse::Param(*Params, TEXT("HeroCornerOnly"));
@@ -3115,6 +3291,17 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	UMaterialInterface* GroundTint = Tint(Package, Base, TEXT("MI_Massing_Ground"), FLinearColor(0.22f, 0.24f, 0.18f));
 	// Still water: dark, and smooth enough to carry the sky's reflection.
 	UMaterialInterface* SeaTint = Tint(Package, Base, TEXT("MI_Massing_Sea"), FLinearColor(0.05f, 0.11f, 0.14f), 0.05f);
+	// -Grey: one flat colour a role (ftcore::greyTint), by GreyClass.
+	UMaterialInterface* GreyMat[4] = {};
+	if (bGrey)
+	{
+		const TCHAR* const Names[4] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"), TEXT("MI_Grey_Enterable")};
+		for (int32 C = 0; C < 4; ++C)
+		{
+			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
+			GreyMat[C] = Tint(Package, Base, Names[C], FLinearColor(T.r, T.g, T.b));
+		}
+	}
 
 	// The ground: the height field as a Landscape, padded east and north to whole components, its rows north first.
 	const size_t LandSide = ftcore::massingLandscapeSide(static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY),
@@ -3156,7 +3343,9 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	const ftcore::HeightField Hill{Field.Grid.GetData(), static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY), Field.Spacing,
 		Field.OriginX, Field.OriginY};
 	UMaterialInterface* const LandMaterial = !Land ? nullptr
-		: bSurfaces ? FTBackdrop::HillGround(Package, LookGround(Package, LookSet), Hill, Side) : GroundTint;
+		: bGrey		? GreyMat[static_cast<int32>(ftcore::GreyClass::Ground)]
+		: bSurfaces ? FTBackdrop::HillGround(Package, LookGround(Package, LookSet), Hill, Side)
+					: GroundTint;
 	if (Land)
 	{
 		Land->LandscapeMaterial = LandMaterial;
@@ -3339,6 +3528,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 	int32 Named = 0, Kit = 0, Sloped = 0, Nudged = 0, Skipped = 0, BoxesLeft = 0;
+	int32 GreyCount[4] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
+	int32 GreyLeftOut = 0;   // -Grey: visible boxes not built (a walls-table row, or outside the slice)
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 InteriorColliders = 0; // -Interiors=hero: the room shells' and floors' hidden colliders laid (strip's run)
 	// Every flat box, piece of dressing, placed mesh and road solid below is an instance of its cell
@@ -3361,13 +3552,25 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			++Skipped;
 			continue;
 		}
+		ftcore::GreyClass Grey = ftcore::GreyClass::Building;
+		if (bGrey)
+		{
+			Grey = ftcore::greyClassOf(Box, GreyMarksIn);
+			if (Grey == ftcore::GreyClass::Skip || !ftcore::greyInSlice(Box, bGreySlice ? &GreySlice : nullptr))
+			{
+				++GreyLeftOut;
+				continue;
+			}
+		}
 		(Role == ftcore::MassingRole::Named ? Named : Kit) += 1;
 		BoxesLeft += Replaced[I] ? 0 : 1;
 		if (LotBuild.bOn && LotBuild.Replaced[I])
 		{
 			continue;
 		}
-		UMaterialInterface* Material = bSurfaces ? WearLook(LookSet, Box) : Finish[static_cast<int32>(ftcore::massingFinish(Box))];
+		UMaterialInterface* Material = bGrey ? GreyMat[static_cast<int32>(Grey)]
+			: bSurfaces						 ? WearLook(LookSet, Box)
+											 : Finish[static_cast<int32>(ftcore::massingFinish(Box))];
 		UMaterialInterface* const Rock = bSurfaces ? FTBackdrop::RockFace(Package, Material, Box, LandMaterial) : nullptr;
 		UMaterialInterface* const WindowMaterial = bWindows ? WindowLook[static_cast<int32>(ftcore::massingLookSurface(Box))] : nullptr;
 		if (WindowMaterial)
@@ -3413,6 +3616,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				NullStrips += AddPlateNavNull(*Built, Box, Side);
 			}
 			++Sloped;
+			// -Grey: counted where a box is drawn in its grey (a hidden collider is not).
+			GreyCount[static_cast<int32>(Grey)] += bGrey && !Replaced[I] ? 1 : 0;
 			continue;
 		}
 		if (bStandIns && !Replaced[I] && ftcore::massingStandIn(Box, StandIns))
@@ -3449,6 +3654,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		UMaterialInterface* const BoxMats[1] = {Material};
 		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
 			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden : EFTCellKind::Solid, CellOpts);
+		GreyCount[static_cast<int32>(Grey)] += bGrey && !Replaced[I] ? 1 : 0; // -Grey: counted where it is drawn
 		if (WindowMaterial && Material == WindowMaterial)
 		{
 			Windowed[I] = BoxHandle;
@@ -3526,8 +3732,56 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld -Lots: %d of %d proof bay fixtures (rect lights, 3800 K; %.0f lm each by day, %.0f by night)."),
 			BayLightsSpawned, LotBuild.BayLights.Num(), FTNight::BayLampAt(0.f), FTNight::BayLampAt(1.f));
 	}
+	if (bGrey)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d ground, %d building, %d landmark and %d enterable boxes (enterable: "
+			"climbed kinds, and the enterables list: ids with a door in the doors table or of an interior or terrace kind, not built "
+			"interiors); %d left out (a walls-table row, or outside the slice)."), GreyCount[0], GreyCount[1],
+			GreyCount[2], GreyCount[3], GreyLeftOut);
+		// The cross-check: the Core list (ftcore::greyboxList) on the same table, marks and slice must count what was built.
+		std::vector<ftcore::GreyBox> Listed;
+		Listed.reserve(Boxes.size());
+		ftcore::greyboxList(Boxes, GreyMarksIn, bGreySlice ? &GreySlice : nullptr, Listed);
+		const ftcore::GreyCounts ListedCounts = ftcore::greyCounts(Listed);
+		ftcore::GreyCounts BuiltCounts;
+		for (int32 C = 0; C < 4; ++C)
+		{
+			BuiltCounts.n[C] = GreyCount[C];
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: the Core list counts %d ground, %d building, %d landmark and %d enterable."),
+			ListedCounts.n[0], ListedCounts.n[1], ListedCounts.n[2], ListedCounts.n[3]);
+		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "
+				"spawned twice); the map is not saved."));
+			World->DestroyWorld(false);
+			return 1;
+		}
+		// The figures: the engine cylinder (1 m across and 1 m tall about its middle) at 0.5 x 0.5 x 1.8 m, its foot on the
+		// entry's floor, on the default material, no collision (the navmesh doesn't see it).
+		std::vector<ftcore::GreyFigure> Figures;
+		ftcore::greyFigures(GreyEntries, Figures);
+		UStaticMesh* const FigureMesh =
+			Figures.empty() ? nullptr : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Figures.empty() && !FigureMesh)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: /Engine/BasicShapes/Cylinder didn't load; no figures, the map is not saved."));
+			World->DestroyWorld(false);
+			return 1;
+		}
+		for (const ftcore::GreyFigure& Figure : Figures)
+		{
+			const FString Label = FString::Printf(TEXT("FIG-%s"), UTF8_TO_TCHAR(std::string(Figure.id).c_str()));
+			AStaticMeshActor* Body = Block(World, Spawn, FigureMesh, nullptr, Label,
+				Cm(ftcore::massingEnginePoint(Side, Figure.x, Figure.y, Figure.z + Figure.height * 0.5)), FVector(0.5, 0.5, Figure.height), 0.0);
+			Body->SetActorEnableCollision(false);
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d figures, %.1f m tall, %.1f m outside their entries%s."),
+			static_cast<int32>(Figures.size()), ftcore::kGreyFigureHeight, ftcore::kGreyFigureOut, Figures.empty() ? TEXT(" (no -Entries)") : TEXT(""));
+	}
 	TMap<int32, int32> KitOnBox;
 	TMap<FString, int32> KitPerAsset;
+	int32 KitStretched = 0;
 	for (const FKitRow& Row : KitRows)
 	{
 		const ftcore::MassingBox& Box = Boxes[static_cast<size_t>(Row.BoxAt)];
@@ -3548,6 +3802,17 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				MeshMax.x - MeshMin.x, MeshMax.y - MeshMin.y, MeshMax.z - MeshMin.z);
 			World->DestroyWorld(false);
 			return 1;
+		}
+		// The size check (ftcore::massingKitSizeCheck): a piece stretched unevenly to its box, largest scale factor over
+		// the smallest past kMassingKitStretchMax, is named with its three factors; the run fails after the loop, before
+		// the map is saved.
+		const ftcore::MassingKitSize Size = ftcore::massingKitSizeCheck(Place);
+		if (Size.fail)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: kit %s: %s scale %.3f, %.3f, %.3f: largest over smallest %.3f, past %.2f (%s; the %s axis)."),
+				*Row.Box, *Row.Asset, Place.scale.x, Place.scale.y, Place.scale.z, Size.ratio, ftcore::kMassingKitStretchMax,
+				UTF8_TO_TCHAR(ftcore::massingKitSizeReason(Size.issue)), Size.stretchAxis == 0 ? TEXT("x") : Size.stretchAxis == 1 ? TEXT("y") : TEXT("z"));
+			++KitStretched;
 		}
 		// A second mesh on one box takes a suffix, as an actor's label is its id.
 		const int32 OnBox = ++KitOnBox.FindOrAdd(Row.BoxAt);
@@ -3579,6 +3844,13 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	for (const TPair<FString, int32>& Pair : KitPerAsset)
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: kit %s stands in for %d boxes."), *Pair.Key, Pair.Value);
+	}
+	if (KitStretched > 0)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %d kit pieces stretched past %.2f (named above); the map is not saved."), KitStretched,
+			ftcore::kMassingKitStretchMax);
+		World->DestroyWorld(false);
+		return 1;
 	}
 
 	// What the dressing and the street furniture stand on: the visible boxes, tops as built (nudged apart and up off the

@@ -88,6 +88,28 @@ inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
     return GreyClass::Building;
 }
 
+// Whether a row's centre lies in `slice` (always when null); the edge counts as inside.
+inline bool greyInSlice(const MassingBox& b, const GreyBounds* slice) {
+    return slice == nullptr || (b.cx >= slice->x0 && b.cx <= slice->x1 && b.cy >= slice->y0 && b.cy <= slice->y1);
+}
+
+// A class's flat colour (linear, 0..1): three greys by role, ground darkest and landmark lightest, and one colour for
+// anything entered or climbed. Skip has none (black; never drawn).
+struct GreyTint {
+    float r = 0.f, g = 0.f, b = 0.f;
+};
+
+inline GreyTint greyTint(GreyClass cls) {
+    switch (cls) {
+    case GreyClass::Ground: return {0.22f, 0.22f, 0.22f};
+    case GreyClass::Building: return {0.42f, 0.42f, 0.42f};
+    case GreyClass::Landmark: return {0.62f, 0.62f, 0.62f};
+    case GreyClass::Enterable: return {0.80f, 0.42f, 0.10f};
+    case GreyClass::Skip: break;
+    }
+    return {};
+}
+
 // Every row not skipped whose centre lies in `slice` (every row when null), in table order, into `out` (cleared first;
 // its capacity kept). Returns the count.
 inline std::size_t greyboxList(const std::vector<MassingBox>& boxes, const GreyMarks& marks, const GreyBounds* slice,
@@ -96,7 +118,7 @@ inline std::size_t greyboxList(const std::vector<MassingBox>& boxes, const GreyM
     for (const MassingBox& b : boxes) {
         const GreyClass cls = greyClassOf(b, marks);
         if (cls == GreyClass::Skip) continue;
-        if (slice != nullptr && (b.cx < slice->x0 || b.cx > slice->x1 || b.cy < slice->y0 || b.cy > slice->y1)) continue;
+        if (!greyInSlice(b, slice)) continue;
         GreyBox g;
         g.id = b.id;
         g.cx = b.cx;
@@ -126,6 +148,24 @@ inline bool greyMapNameOk(std::string_view name) {
     if (rest.empty()) return false;
     for (const char c : rest)
         if (!grey_detail::nameChar(c)) return false;
+    return true;
+}
+
+// Boxes listed per class (Ground, Building, Landmark, Enterable), so a build can compare what it made with the list.
+struct GreyCounts {
+    int n[4] = {0, 0, 0, 0};
+};
+
+inline GreyCounts greyCounts(const std::vector<GreyBox>& boxes) {
+    GreyCounts c;
+    for (const GreyBox& b : boxes)
+        if (b.cls != GreyClass::Skip) ++c.n[static_cast<int>(b.cls)];
+    return c;
+}
+
+inline bool greyCountsAgree(const GreyCounts& a, const GreyCounts& b) {
+    for (int i = 0; i < 4; ++i)
+        if (a.n[i] != b.n[i]) return false;
     return true;
 }
 
