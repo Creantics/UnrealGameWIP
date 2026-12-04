@@ -95,6 +95,14 @@ void UFTWorldEyeShotSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 	FParse::Value(FCommandLine::Get(), TEXT("WorldEyeShot="), File);
+	if (File.IsEmpty())
+	{
+		// The subsystem is made from the look switches (the command line, then the map's boot row), but the still's file
+		// comes from the command line alone: a shot named only in a boot row has no file to write or clear.
+		UE_LOG(LogForgottenThird, Error, TEXT("WorldEyeShot: -WorldEyeShot=<file> must be on the command line; no still."));
+		Finish(1);
+		return;
+	}
 	double EyeX = 0.0, EyeY = 0.0, EyeZ = 0.0, AtX = 0.0, AtY = 0.0, AtZ = 0.0;
 	if (!ParseTriple(TEXT("WorldEye="), EyeX, EyeY, EyeZ) || !ParseTriple(TEXT("WorldEyeAt="), AtX, AtY, AtZ))
 	{

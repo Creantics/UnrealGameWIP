@@ -58,6 +58,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Model.h"
 #include "NavMesh/NavMeshBoundsVolume.h"
@@ -78,6 +79,7 @@
 #include "FTSceneLook.h"
 #include "FTWorldClockSubsystem.h"
 
+#include "ftcore/DeleteGuard.h"
 #include "ftcore/Greybox.h"
 #include "ftcore/HeroCorner.h"
 #include "ftcore/Interior.h"
@@ -1909,18 +1911,22 @@ void LogRoofLayouts(const ftcore::MassingRoofCounts& Counts)
 class FMapSetAside
 {
 public:
-	explicit FMapSetAside(const FString& InFile) : File(InFile), Old(InFile + TEXT(".ftold")) {}
+	explicit FMapSetAside(const FString& InFile)
+		: File(FPaths::ConvertRelativePathToFull(InFile))
+		, Old(File + TEXT(".ftold"))
+		, Root(FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / TEXT("Maps")))
+	{
+	}
 	FMapSetAside(const FMapSetAside&) = delete;
 	FMapSetAside& operator=(const FMapSetAside&) = delete;
 
 	~FMapSetAside()
 	{
-		IFileManager& Files = IFileManager::Get();
 		if (bCommitted)
 		{
 			if (bMoved)
 			{
-				Files.Delete(*Old, false, true, true);
+				DeleteOne(Old);
 			}
 			return;
 		}
@@ -1928,8 +1934,8 @@ public:
 		{
 			return;
 		}
-		Files.Delete(*File, false, true, true);
-		if (bMoved && !Files.Move(*File, *Old))
+		DeleteOne(File);
+		if (bMoved && !MoveOne(File, Old))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: couldn't put back %s (left as %s)."), *File, *Old);
 			return;
@@ -1976,9 +1982,14 @@ public:
 	bool Begin()
 	{
 		IFileManager& Files = IFileManager::Get();
+		if (!Allowed(File) || !Allowed(Old))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: the map file %s is not a full path under %s; nothing set aside."), *File, *Root);
+			return false;
+		}
 		if (Files.FileExists(*Old) && Files.FileExists(*File) && OpensCleanly(File))
 		{
-			if (!Files.Delete(*Old, false, true, true))
+			if (!DeleteOne(Old))
 			{
 				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: couldn't delete the stale %s."), *Old);
 				return false;
@@ -1987,8 +1998,8 @@ public:
 		}
 		if (Files.FileExists(*Old))
 		{
-			Files.Delete(*File, false, true, true);
-			if (Files.FileExists(*File) || !Files.Move(*File, *Old))
+			DeleteOne(File);
+			if (Files.FileExists(*File) || !MoveOne(File, Old))
 			{
 				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s from an earlier run couldn't be put back; restore it by hand."), *Old);
 				return false;
@@ -2000,7 +2011,7 @@ public:
 			bCreated = true;
 			return true;
 		}
-		if (!Files.Move(*Old, *File))
+		if (!MoveOne(Old, File))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: couldn't set aside %s."), *File);
 			return false;
@@ -2012,8 +2023,42 @@ public:
 	void Commit() { bCommitted = true; }
 
 private:
+	// ftcore::deletePathAllowed against Content/Maps, both full paths: a map file or its .ftold, never the folder, never an
+	// empty or relative path (the process's working folder).
+	bool Allowed(const FString& Path) const
+	{
+		return ftcore::deletePathAllowed(std::string_view(TCHAR_TO_UTF8(*Path)), std::string_view(TCHAR_TO_UTF8(*Root)));
+	}
+
+	// One file deleted (true when gone or never there), only when it passes the guard.
+	bool DeleteOne(const FString& Path) const
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: delete '%s' (root %s): guard %s."), *Path, *Root,
+			Allowed(Path) ? TEXT("allowed") : TEXT("refused"));
+		if (!Allowed(Path))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s is not a full path under %s; not deleted."), *Path, *Root);
+			return false;
+		}
+		return IFileManager::Get().Delete(*Path, false, true, true);
+	}
+
+	// One file moved (To from From), only when both pass the guard.
+	bool MoveOne(const FString& To, const FString& From) const
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: move '%s' to '%s' (root %s): guard %s."), *From, *To, *Root,
+			Allowed(To) && Allowed(From) ? TEXT("allowed") : TEXT("refused"));
+		if (!Allowed(To) || !Allowed(From))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s or %s is not a full path under %s; not moved."), *To, *From, *Root);
+			return false;
+		}
+		return IFileManager::Get().Move(*To, *From);
+	}
+
 	FString File;
 	FString Old;
+	FString Root;
 	bool bMoved = false;
 	bool bCreated = false;
 	bool bCommitted = false;
@@ -2130,6 +2175,8 @@ UFTBuildMassingWorldCommandlet::UFTBuildMassingWorldCommandlet()
 int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
+	UE_LOG(LogForgottenThird, Display, TEXT("%s: process working folder %s; an empty path resolves to %s."), TEXT("FTBuildMassingWorld"),
+		*FPlatformProcess::GetCurrentWorkingDirectory(), *FPaths::ConvertRelativePathToFull(FString()));
 	const double RunStart = FPlatformTime::Seconds();
 	FString HeightFile, BoxesFile, WallsFile, GoalsFile, KitFile, DumpFile, EntryText, LookText, WorldText;
 	FString TourFile, CoverageFile, ReadBackFile;

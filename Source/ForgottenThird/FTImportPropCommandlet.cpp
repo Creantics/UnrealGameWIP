@@ -18,6 +18,7 @@
 #include "Materials/MaterialInterface.h"
 #include "MeshDescription.h"
 #include "Misc/FileHelper.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -26,9 +27,12 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
 
+#include "ftcore/DeleteGuard.h"
 #include "ftcore/ImportGate.h"
 #include "ftcore/ImportReplace.h"
 #include "ftcore/PropGloss.h"
+
+#include <string_view>
 #endif
 
 UFTImportPropCommandlet::UFTImportPropCommandlet()
@@ -95,10 +99,13 @@ bool DeleteEarlierImport(const FString& Folder, TArray<UObject*> Objects)
 	return true;
 }
 
-// A set of packages' files, copied outside Content (under Saved/) before a step that may change them, as
-// FTBuildMassingWorld sets its map aside. Each file a package may have (.uasset, .umap, .uexp, .ubulk) is listed with
-// whether it was there; on a failed exit (the destructor while armed) each is undone by ftcore::importSaveUndo: one
-// that was there is put back from its copy, one that was not but is now is removed. Dropped once the step holds.
+// A set of packages' files, copied outside Content (under Saved/FTImportSetAside) before a step that may change them, as
+// FTBuildMassingWorld sets its map aside. Each file a package may have (.uasset, .umap, .uexp, .ubulk) is listed, as a
+// full path, with whether it was there; on a failed exit (the destructor while armed) each is undone by
+// ftcore::importSaveUndo: one that was there is put back from its copy, one that was not but is now is removed. Dropped
+// once the step holds. Nothing is deleted unless Begin ran, and every delete goes through ftcore::deletePathAllowed: a
+// copy or the set-aside folder only under Saved/FTImportSetAside, a package file only under Content, both as full paths,
+// so an empty or relative path (the process's working folder) is never deleted.
 class FPackageSetAside
 {
 public:
@@ -114,19 +121,36 @@ public:
 	}
 
 	// Copies every file there of every package and lists those not there. False (logged, the copies made so far
-	// dropped) if one won't copy: the step has not run yet.
+	// dropped) if one won't copy or a path is not a full path under its root: the step has not run yet.
 	bool Begin(const TArray<FString>& PackageNames, const FString& Stem)
 	{
 		IFileManager& Disk = IFileManager::Get();
-		Dir = FPaths::ProjectSavedDir() / TEXT("FTImportSetAside") /
-			FString::Printf(TEXT("%s_%s_%s"), *Stem, What, *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+		Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("FTImportSetAside"));
+		ContentRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
+		Dir = Root / FString::Printf(TEXT("%s_%s_%s"), *Stem, What, *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+		bBegun = true;
+		if (!Allowed(Dir, Root))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTImportProp: the set-aside folder %s is not a full path under %s; the %s has not run."), *Dir,
+				*Root, What);
+			Drop();
+			return false;
+		}
 		int32 There = 0;
 		for (const FString& Name : PackageNames)
 		{
-			const FString Base = FPaths::ChangeExtension(FPackageName::LongPackageNameToFilename(Name, FPackageName::GetAssetPackageExtension()), TEXT(""));
+			const FString Base = FPaths::ConvertRelativePathToFull(FPaths::ChangeExtension(
+				FPackageName::LongPackageNameToFilename(Name, FPackageName::GetAssetPackageExtension()), TEXT("")));
 			for (const TCHAR* Ext : { TEXT(".uasset"), TEXT(".umap"), TEXT(".uexp"), TEXT(".ubulk") })
 			{
 				const FString File = Base + Ext;
+				if (!Allowed(File, ContentRoot))
+				{
+					UE_LOG(LogForgottenThird, Error, TEXT("FTImportProp: %s (package %s) is not a full path under %s; the %s has not run."), *File,
+						*Name, *ContentRoot, What);
+					Drop();
+					return false;
+				}
 				if (!Disk.FileExists(*File))
 				{
 					Files.Add({ File, FString() });
@@ -149,22 +173,50 @@ public:
 		return true;
 	}
 
-	// The step held: the copies go.
+	// The step held: the copies go. Nothing at all when Begin never ran (no folder was made, and Dir is empty).
 	void Drop()
 	{
+		if (!bBegun)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTImportProp: the %s set-aside never began; nothing deleted."), What);
+			return;
+		}
 		for (const TPair<FString, FString>& Pair : Files)
 		{
-			if (!Pair.Value.IsEmpty())
+			if (!Pair.Value.IsEmpty() && Judged(TEXT("delete"), Pair.Value, Root))
 			{
 				IFileManager::Get().Delete(*Pair.Value, false, true, true);
 			}
 		}
-		IFileManager::Get().DeleteDirectory(*Dir, false, true);
+		if (Judged(TEXT("tree delete"), Dir, Root))
+		{
+			IFileManager::Get().DeleteDirectory(*Dir, false, true);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTImportProp: the set-aside folder '%s' is not a full path under %s; not deleted."), *Dir, *Root);
+		}
 		Files.Reset();
 		bArmed = false;
+		bBegun = false;
 	}
 
 private:
+	// ftcore::deletePathAllowed on full paths: absolute, strictly under Under, no dot segment.
+	static bool Allowed(const FString& Path, const FString& Under)
+	{
+		return ftcore::deletePathAllowed(std::string_view(TCHAR_TO_UTF8(*Path)), std::string_view(TCHAR_TO_UTF8(*Under)));
+	}
+
+	// Allowed, logged with the full target and the verdict immediately before the call it gates.
+	static bool Judged(const TCHAR* Act, const FString& Path, const FString& Under)
+	{
+		const bool bAllowed = Allowed(Path, Under);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTImportProp: %s '%s' (root %s): guard %s."), Act, *Path, *Under,
+			bAllowed ? TEXT("allowed") : TEXT("refused"));
+		return bAllowed;
+	}
+
 	void Undo()
 	{
 		IFileManager& Disk = IFileManager::Get();
@@ -185,7 +237,7 @@ private:
 				}
 				break;
 			case ftcore::SaveUndo::Remove:
-				if (Disk.Delete(*Pair.Key, false, true, true))
+				if (Judged(TEXT("delete"), Pair.Key, ContentRoot) && Disk.Delete(*Pair.Key, false, true, true))
 				{
 					++Removed;
 				}
@@ -201,16 +253,19 @@ private:
 		}
 		UE_LOG(LogForgottenThird, Warning, TEXT("FTImportProp: the run failed after the %s began; %d files put back, %d new files removed, %d "
 			"could not be%s."), What, Back, Removed, Failed, Failed == 0 ? TEXT("") : TEXT(" (the copies are kept)"));
+		bArmed = false;
 		if (Failed == 0)
 		{
 			Drop();
 		}
-		bArmed = false;
 	}
 
 	const TCHAR* What;
-	FString Dir;
+	FString Root;        // Saved/FTImportSetAside, full path
+	FString ContentRoot; // Content, full path
+	FString Dir;         // this set-aside's folder under Root, full path
 	TArray<TPair<FString, FString>> Files; // the file in Content, its copy (empty: the file was not there)
+	bool bBegun = false; // Begin ran: Dir, Root and ContentRoot are set
 	bool bArmed = false;
 };
 
@@ -453,6 +508,8 @@ bool PassVerdict(const FPass& Pass, const TCHAR* Which)
 int32 UFTImportPropCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
+	UE_LOG(LogForgottenThird, Display, TEXT("%s: process working folder %s; an empty path resolves to %s."), TEXT("FTImportProp"),
+		*FPlatformProcess::GetCurrentWorkingDirectory(), *FPaths::ConvertRelativePathToFull(FString()));
 	FString Source, Dest = TEXT("/Game/Props"), Pack;
 	if (!FParse::Value(*Params, TEXT("Source="), Source))
 	{
@@ -525,6 +582,11 @@ int32 UFTImportPropCommandlet::Main(const FString& Params)
 	const std::uint64_t SourceHash = ftcore::importSourceHash(Bytes.GetData(), static_cast<std::size_t>(Bytes.Num()));
 	const FString HashText = FString::Printf(TEXT("%016llx"), static_cast<unsigned long long>(SourceHash));
 	const FString Folder = Dest / FPaths::GetBaseFilename(Source);
+	if (Dest.IsEmpty() || !FPackageName::IsValidLongPackageName(Folder))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTImportProp: -Dest=%s gives %s, not a content folder; nothing imported or deleted."), *Dest, *Folder);
+		return 1;
+	}
 	const TArray<UObject*> Earlier = EarlierAssets(Folder);
 	const ftcore::ReplaceTally Tally = JudgeEarlier(Earlier, SourceHash);
 	const ftcore::ReplaceAction Action = ftcore::replaceAction(Tally, bReplace, bFresh);

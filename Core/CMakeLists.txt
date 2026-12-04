@@ -423,6 +423,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_greybox.cpp
         tests/test_import_gate.cpp
         tests/test_import_replace.cpp
+        tests/test_delete_guard.cpp
         tests/test_massing_props.cpp
         tests/test_massing_dress.cpp
         tests/test_massing_layout.cpp
