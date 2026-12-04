@@ -1,0 +1,147 @@
+#pragma once
+
+#include "ftcore/MassingPlan.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <initializer_list>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Greybox: a slice's layout rows (MassingPlan.h boxes) as plain boxes by role, for a test map of plain greys: ground,
+// building and landmark, plus one colour for anything the player can enter or climb, and a 1.8 m figure at every entry
+// for scale. Header-only; no engine types; listing into a reserved vector allocates nothing.
+
+namespace ftcore {
+
+enum class GreyClass : unsigned char { Ground, Building, Landmark, Enterable, Skip };
+
+// The ids marked by hand (two input files): each list sorted ascending, as std::sort leaves std::string. Null: none.
+struct GreyMarks {
+    const std::vector<std::string>* landmarks = nullptr;
+    const std::vector<std::string>* enterables = nullptr;
+};
+
+// A slice's plan rectangle (m). A centre on the edge is inside.
+struct GreyBounds {
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+};
+
+struct GreyBox {
+    std::string_view id;  // points into the caller's row: the rows outlive the list
+    double cx = 0.0, cy = 0.0;  // plan frame, m
+    double sx = 0.0, sy = 0.0;  // m
+    double z0 = 0.0, z1 = 0.0;  // m above the datum
+    double yaw = 0.0;           // engine yaw, degrees (massingEngineYaw)
+    GreyClass cls = GreyClass::Building;
+    bool sloped = false;        // a ramp is not a box: the wrapper builds it as its own mesh, as the massing build does
+};
+
+struct GreyEntry {
+    std::string_view id;
+    double x = 0.0, y = 0.0, z = 0.0;  // the doorway's foot, plan frame, m
+    double facingDeg = 0.0;            // outward, counter-clockwise from +x
+};
+
+inline constexpr double kGreyFigureHeight = 1.8;   // the scale figure (m)
+inline constexpr double kGreyFigureOut = 0.5;      // stood this far outside the entry (m)
+
+struct GreyFigure {
+    std::string_view id;
+    double x = 0.0, y = 0.0, z = 0.0;
+    double height = kGreyFigureHeight;
+};
+
+namespace grey_detail {
+
+inline bool listed(const std::vector<std::string>* ids, std::string_view id) {
+    if (ids == nullptr) return false;
+    const auto at = std::lower_bound(ids->begin(), ids->end(), id,
+                                     [](const std::string& a, std::string_view b) { return std::string_view(a) < b; });
+    return at != ids->end() && std::string_view(*at) == id;
+}
+
+inline bool kindIn(std::string_view kind, std::initializer_list<std::string_view> kinds) {
+    for (const std::string_view k : kinds)
+        if (kind == k) return true;
+    return false;
+}
+
+inline bool nameChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+} // namespace grey_detail
+
+// A row's class. Not built (zones, hidden kinds, open options, proxies) and walls-table rows (hidden walls, which the
+// build makes apart): Skip. Then a landmark id, then an enterable id, then the kind: patch, gutter, kerb lie on the
+// ground; ramp, landing, stand, deck are climbed; anything else is a building.
+inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
+    const MassingRole role = massingRole(box);
+    if (!massingBuilt(role) || role == MassingRole::Wall) return GreyClass::Skip;
+    if (grey_detail::listed(marks.landmarks, box.id)) return GreyClass::Landmark;
+    if (grey_detail::listed(marks.enterables, box.id)) return GreyClass::Enterable;
+    if (grey_detail::kindIn(box.kind, {"patch", "gutter", "kerb"})) return GreyClass::Ground;
+    if (grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck"})) return GreyClass::Enterable;
+    return GreyClass::Building;
+}
+
+// Every row not skipped whose centre lies in `slice` (every row when null), in table order, into `out` (cleared first;
+// its capacity kept). Returns the count.
+inline std::size_t greyboxList(const std::vector<MassingBox>& boxes, const GreyMarks& marks, const GreyBounds* slice,
+                               std::vector<GreyBox>& out) {
+    out.clear();
+    for (const MassingBox& b : boxes) {
+        const GreyClass cls = greyClassOf(b, marks);
+        if (cls == GreyClass::Skip) continue;
+        if (slice != nullptr && (b.cx < slice->x0 || b.cx > slice->x1 || b.cy < slice->y0 || b.cy > slice->y1)) continue;
+        GreyBox g;
+        g.id = b.id;
+        g.cx = b.cx;
+        g.cy = b.cy;
+        g.sx = b.sx;
+        g.sy = b.sy;
+        g.z0 = b.z0;
+        g.z1 = b.z1;
+        g.yaw = massingEngineYaw(b.rot);
+        g.cls = cls;
+        g.sloped = b.sloped;
+        out.push_back(g);
+    }
+    return out.size();
+}
+
+// A map a greybox build may write: World_Grey_<name> or World_Sol_Still_<name>, the name one or more of letters,
+// digits and '_'. Never World_Solhaven_Strip, a demo map or anything with a path in it.
+inline bool greyMapNameOk(std::string_view name) {
+    std::string_view rest;
+    for (const std::string_view prefix : {std::string_view("World_Grey_"), std::string_view("World_Sol_Still_")}) {
+        if (name.size() > prefix.size() && name.substr(0, prefix.size()) == prefix) {
+            rest = name.substr(prefix.size());
+            break;
+        }
+    }
+    if (rest.empty()) return false;
+    for (const char c : rest)
+        if (!grey_detail::nameChar(c)) return false;
+    return true;
+}
+
+// One figure per entry, kGreyFigureOut outside it along its facing, at its foot's height. Into `out` (cleared first).
+inline std::size_t greyFigures(const std::vector<GreyEntry>& entries, std::vector<GreyFigure>& out) {
+    out.clear();
+    constexpr double kDeg = 3.14159265358979323846 / 180.0;
+    for (const GreyEntry& e : entries) {
+        GreyFigure f;
+        f.id = e.id;
+        f.x = e.x + kGreyFigureOut * std::cos(e.facingDeg * kDeg);
+        f.y = e.y + kGreyFigureOut * std::sin(e.facingDeg * kDeg);
+        f.z = e.z;
+        out.push_back(f);
+    }
+    return out.size();
+}
+
+} // namespace ftcore
