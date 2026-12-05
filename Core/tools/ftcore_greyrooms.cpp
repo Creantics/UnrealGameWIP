@@ -10,7 +10,8 @@
 //                         terr_min and terr_max columns) of its anchor's row, else its host's, against its clear volume
 //   pieces N lights N hosts N
 //   SUMMARY carved N shells N refused N skipped N
-// --pieces-out writes the pieces (id,kind,cx,cy,sx,sy,rot,z0,z1,sloped,piece,room,host; piece is solid, lining or run).
+// --pieces-out writes the pieces (id,kind,cx,cy,sx,sy,rot,z0,z1,sloped,slope_from,slope_to,slope_thick,piece,room,host;
+// piece is solid, lining or run; the slope columns are '-' on a flat piece and slope_thick '-' when none is given).
 // Exit code 0 with no room refused, 3 with any refused, 2 for bad arguments or a table that does not read.
 
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
@@ -173,12 +174,17 @@ int main(int argc, char** argv) {
     if (!piecesPath.empty()) {
         std::FILE* f = std::fopen(piecesPath.c_str(), "wb");
         if (!f) return usage("can't write the pieces");
-        std::fprintf(f, "id,kind,cx,cy,sx,sy,rot,z0,z1,sloped,piece,room,host\n");
+        std::fprintf(f, "id,kind,cx,cy,sx,sy,rot,z0,z1,sloped,slope_from,slope_to,slope_thick,piece,room,host\n");
         for (const ftcore::GreyPiece& pc : out.pieces) {
             const std::string room = pc.room < rows.size() ? rows[pc.room].room : std::string("-");
             const std::string host = pc.host < boxes.size() ? boxes[pc.host].id : std::string("-");
-            std::fprintf(f, "%s,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%s,%s,%s\n", pc.box.id.c_str(), pc.box.kind.c_str(),
-                         pc.box.cx, pc.box.cy, pc.box.sx, pc.box.sy, pc.box.rot, pc.box.z0, pc.box.z1, pc.box.sloped ? 1 : 0,
+            char slope[96] = "-,-,-";
+            if (pc.box.sloped && pc.box.slopeThick > 0.0)
+                std::snprintf(slope, sizeof slope, "%.4f,%.4f,%.4f", pc.box.slopeFrom, pc.box.slopeTo, pc.box.slopeThick);
+            else if (pc.box.sloped)
+                std::snprintf(slope, sizeof slope, "%.4f,%.4f,-", pc.box.slopeFrom, pc.box.slopeTo);
+            std::fprintf(f, "%s,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%s,%s,%s,%s\n", pc.box.id.c_str(), pc.box.kind.c_str(),
+                         pc.box.cx, pc.box.cy, pc.box.sx, pc.box.sy, pc.box.rot, pc.box.z0, pc.box.z1, pc.box.sloped ? 1 : 0, slope,
                          pieceKindText(pc.kind), room.c_str(), host.c_str());
         }
         std::fclose(f);
