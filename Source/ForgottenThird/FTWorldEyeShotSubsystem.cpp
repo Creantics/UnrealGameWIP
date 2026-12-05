@@ -52,6 +52,7 @@
 #include "ShaderCompiler.h"
 #include "UnrealClient.h"
 
+#include "ftcore/DeleteGuard.h"
 #include "ftcore/LookTable.h"
 #include "ftcore/MassingPlan.h"
 
@@ -59,6 +60,16 @@ namespace
 {
 // How long the saved still may take to reach the disk, in ticks.
 constexpr int32 kPendingTicks = 6000;
+
+// ftcore::stillDeleteAllowed: a named .png file, a full path strictly under Root (the first still's own folder), with no
+// dot segment. Logged with its verdict, as the commandlets log theirs.
+bool StillDeleteAllowed(const FString& Path, const FString& Root)
+{
+	const bool bAllowed = ftcore::stillDeleteAllowed(std::string_view(TCHAR_TO_UTF8(*Path)), std::string_view(TCHAR_TO_UTF8(*Root)));
+	UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: delete '%s' (root '%s'): guard %s."), *Path, *Root,
+		bAllowed ? TEXT("allowed") : TEXT("refused"));
+	return bAllowed;
+}
 
 // "x,y,z" as three numbers, or false.
 bool ParseTriple(const TCHAR* Key, double& X, double& Y, double& Z)
@@ -100,6 +111,15 @@ void UFTWorldEyeShotSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		// The subsystem is made from the look switches (the command line, then the map's boot row), but the still's file
 		// comes from the command line alone: a shot named only in a boot row has no file to write or clear.
 		UE_LOG(LogForgottenThird, Error, TEXT("WorldEyeShot: -WorldEyeShot=<file> must be on the command line; no still."));
+		Finish(1);
+		return;
+	}
+	// The still's own folder is the root every still delete is judged against. A relative still, one at a drive's top or
+	// anything but a named .png ends the run here, before any delete (the old still must go for the new one to prove itself).
+	StillRoot = FPaths::GetPath(File);
+	if (!StillDeleteAllowed(File, StillRoot))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("WorldEyeShot: -WorldEyeShot=%s must be a full path to a .png file in a folder below a drive's top; no still."), *File);
 		Finish(1);
 		return;
 	}
@@ -352,7 +372,7 @@ void UFTWorldEyeShotSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			bDip ? *FString::Printf(TEXT(", dipping to %.1f over %.2f to %.2f of %d frames"), DipPitch, DipFrom, DipTo, WalkFrames) : TEXT(""),
 			bLeadGo ? TEXT(", the lead walking") : TEXT(""));
 	}
-	// The same name again only proves the new still landed once the old one is gone.
+	// The same name again only proves the new still landed once the old one is gone. File passed the still guard above.
 	IFileManager::Get().Delete(*File, false, true, true);
 	bActive = true;
 	// A fixed-step capture holds the world wave's clock from the first frame on (Tick keeps it at -1 until the walk), so a
@@ -671,6 +691,13 @@ bool UFTWorldEyeShotSubsystem::StartNextEye()
 	const FNextEye& Next = NextEyes[NextEye++];
 	UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: %s saved; next eye %s (%d of %d more)."), *File, *Next.Name, NextEye, NextEyes.Num());
 	File = FPaths::Combine(FPaths::GetPath(File), Next.Name + TEXT(".png"));
+	if (!StillDeleteAllowed(File, StillRoot))
+	{
+		// A list name that is empty or climbs out of the first still's folder: the run ends failed, nothing deleted.
+		UE_LOG(LogForgottenThird, Error, TEXT("WorldEyeShot: the next eye's still %s is not a named .png under %s; stopping."), *File, *StillRoot);
+		Finish(1);
+		return true;
+	}
 	IFileManager::Get().Delete(*File, false, true, true);
 	Eye->SetActorLocationAndRotation(Next.From, (Next.To - Next.From).Rotation());
 	if (UCameraComponent* Camera = Eye->GetCameraComponent())

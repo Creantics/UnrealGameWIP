@@ -28,6 +28,7 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionTextureObject.h"
+#include "Materials/MaterialExpressionUtils.h"
 #include "Materials/MaterialExpressionVertexNormalWS.h"
 #include "Materials/MaterialExpressionWorldPosition.h"
 #include "UObject/Package.h"
@@ -187,7 +188,7 @@ inline UMaterialExpression* Term(UMaterial* Material, bool bSprite, int32 X, int
 	}
 	UMaterialExpressionTextureObject* Tex = Detail::Node<UMaterialExpressionTextureObject>(Material, X - 300, Y - 120);
 	Tex->Texture = Target;
-	Tex->SamplerType = UMaterialExpressionTextureBase::GetSamplerTypeForTexture(Target);
+	Tex->SamplerType = MaterialExpressionUtils::GetSamplerTypeForTexture(Target);
 	auto Read = [&](const FName& Name, int32 Dy)
 	{
 		UMaterialExpressionCollectionParameter* P = Detail::Node<UMaterialExpressionCollectionParameter>(Material, X - 300, Y + Dy);

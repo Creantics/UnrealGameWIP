@@ -78,6 +78,8 @@ private:
 	TObjectPtr<ACameraActor> Eye;
 
 	FString File;
+	// The first still's own folder: every still delete must lie strictly under it (ftcore::stillDeleteAllowed).
+	FString StillRoot;
 	FString Size;
 	float Delay = 8.f;
 	float Waited = 0.f;

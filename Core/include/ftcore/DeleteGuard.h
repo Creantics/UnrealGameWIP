@@ -59,4 +59,21 @@ inline bool deletePathAllowed(std::string_view path, std::string_view root) {
     return false;
 }
 
+// Whether an eye still may be deleted before it is shot again under the same name: deletePathAllowed(path, root), and the
+// path names a ".png" file (letters without case) with a name before the extension. The root is the first still's own
+// folder (the part before its last separator), so a relative or empty still, a whole drive's top folder, a folder, any other
+// kind of file, or a later eye's name that climbs out with ".." is never deleted.
+inline bool stillDeleteAllowed(std::string_view path, std::string_view root) {
+    using namespace delete_detail;
+    if (!deletePathAllowed(path, root)) return false;
+    std::size_t nameStart = path.size();
+    while (nameStart > 0 && !isSep(path[nameStart - 1])) --nameStart;
+    const std::string_view name = path.substr(nameStart);
+    constexpr std::string_view kExt = ".png";
+    if (name.size() <= kExt.size()) return false;  // "" or ".png" alone: no name
+    for (std::size_t i = 0; i < kExt.size(); ++i)
+        if (fold(name[name.size() - kExt.size() + i]) != kExt[i]) return false;
+    return true;
+}
+
 } // namespace ftcore
