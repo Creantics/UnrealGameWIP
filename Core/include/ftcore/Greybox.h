@@ -103,8 +103,9 @@ inline bool greyInSlice(const MassingBox& b, const GreyBounds* slice) {
 }
 
 // A class's flat colour (linear, 0..1): three greys by role, ground darkest and landmark lightest, one colour for
-// anything entered or climbed, and one each for a route (yellow), a skiff (blue) and water (dark blue). Skip has none
-// (black; never drawn).
+// anything entered or climbed, and one each for a route (a muted warm tone, its luma at least 0.07 over a building's, so
+// it reads apart without shouting at street level), a skiff (blue) and water (dark blue). Skip has none (black; never
+// drawn).
 struct GreyTint {
     float r = 0.f, g = 0.f, b = 0.f;
 };
@@ -115,7 +116,7 @@ inline GreyTint greyTint(GreyClass cls) {
     case GreyClass::Building: return {0.42f, 0.42f, 0.42f};
     case GreyClass::Landmark: return {0.62f, 0.62f, 0.62f};
     case GreyClass::Enterable: return {0.80f, 0.42f, 0.10f};
-    case GreyClass::Route: return {0.85f, 0.72f, 0.30f};
+    case GreyClass::Route: return {0.55f, 0.50f, 0.35f};
     case GreyClass::Skiff: return {0.10f, 0.55f, 0.75f};
     case GreyClass::Water: return {0.10f, 0.16f, 0.24f};
     case GreyClass::Skip: break;

@@ -210,13 +210,18 @@ TEST_CASE("greybox: route, skiff and water are classes by exact kind, after the 
     CHECK(static_cast<int>(GreyClass::Skip) == kGreyClassCount);
 }
 
-TEST_CASE("greybox: route yellow, skiff blue, water dark blue; each its own colour, none a grey") {
+TEST_CASE("greybox: route a muted warm tone, skiff blue, water dark blue; each its own colour, none a grey") {
     const GreyTint route = greyTint(GreyClass::Route);
     const GreyTint skiff = greyTint(GreyClass::Skiff);
     const GreyTint water = greyTint(GreyClass::Water);
-    CHECK(route.r == doctest::Approx(0.85f));
-    CHECK(route.g == doctest::Approx(0.72f));
-    CHECK(route.b == doctest::Approx(0.30f));
+    CHECK(route.r == doctest::Approx(0.55f));
+    CHECK(route.g == doctest::Approx(0.50f));
+    CHECK(route.b == doctest::Approx(0.35f));
+    // Warm (red over blue), and lighter than a building by at least 0.07 in luma (Rec. 709), so it reads apart from the
+    // building grey without being darker than it.
+    const auto luma = [](const GreyTint& t) { return 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b; };
+    CHECK(route.r > route.b);
+    CHECK(luma(route) - luma(greyTint(GreyClass::Building)) >= 0.07f);
     CHECK(skiff.r == doctest::Approx(0.10f));
     CHECK(skiff.g == doctest::Approx(0.55f));
     CHECK(skiff.b == doctest::Approx(0.75f));
