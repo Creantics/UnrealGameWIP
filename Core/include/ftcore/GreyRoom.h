@@ -19,17 +19,22 @@
 //   'street+<m>' (over the ground at the room's centre; needs a ground source). 'street-<m>' is street+ a negative m.
 // - openings: '-' or a ';' list of kind:face:a:b:c:d:lead[:uses]
 //     kind door, window, stair or roof. face U0, U1, W0, W1 (the room's own sides: U1 is +u), N, E, S, W (the side
-//     whose outward normal is nearest that way, plan +y north), floor or ceiling.
+//     whose outward normal is nearest that way, plan +y north), floor or ceiling; on a round room's wall, B<deg>: the
+//     bearing from the room's centre, clockwise from north (plan +y), 0 to under 360, whatever the room's turn.
 //     On a wall: a = the opening's middle along the wall from its left end seen from inside, b = width, c = height,
 //     d = sill. a may be 'full': the opening is centred on its wall and b (the width on record) may reach past the
-//     wall's clear length and its corners. On the floor or ceiling: a = the middle along u from the U0 side, b = the
+//     wall's clear length and its corners. On a bearing a is '-' (the bearing places it) and b, at most the room's
+//     radius, is the width square to the bearing. On the floor or ceiling: a = the middle along u from the U0 side, b = the
 //     middle along w from the W0 side, c = size along u, d = size along w.
 //     lead: out (through the host's face, or a ceiling through to the host's top), none (the room's own wall or slab
 //     only, logged as leading nowhere yet) or a room id (cut through the solid between the two only).
 //     uses: a stair may name a built row that already is its run; no run is made for it.
 // - keeps: '-' or a ';' list of built rows the room keeps inside its clear volume. Any other built row there refuses.
-// - shape: box, round or slope:<rise>. A round room (equal width and depth) is drawn as its bounding square and logged
-//   so. A sloped room is a shell (no host) whose floor rises <rise> m along +u from its U0 end to its U1 end, h clear
+// - shape: box, round or slope:<rise>. A round room (equal width and depth) is a shell (no host) drawn as its circle: a
+//   ring of turned wall pieces about kGreyRoomRoundPiece m long (at least kGreyRoomRoundMinPieces), cut at its openings
+//   between sill and head, and its floor and ceiling as strips that stay within the ring's outer radius. Its wall
+//   openings stand on bearings and nowhere else; a box room takes no bearing. The keeps check reads its bounding
+//   square, and the check against other shells its circle. A sloped room is a shell (no host) whose floor rises <rise> m along +u from its U0 end to its U1 end, h clear
 //   over the slope everywhere; no steeper than kGreyRoomStairPitchMax; wall openings on its ends only, each sill read
 //   from the floor at its own end.
 // - scenes: '-' or a ';' list of scene ids, carried to the log.
@@ -63,11 +68,13 @@ inline constexpr double kGreyRoomCompassTol = 5.0;           // degrees from a d
 inline constexpr double kGreyRoomLongPassage = 1.0;          // m, a longer passage out is noted
 inline constexpr double kGreyRoomLining = 0.02;              // m, the floor lining that wears the room's tint
 inline constexpr double kGreyRoomLightDrop = 0.3;            // m, the light under the ceiling's middle
+inline constexpr double kGreyRoomRoundPiece = 2.0;           // m, a round room's wall piece about this long round its circle
+inline constexpr int kGreyRoomRoundMinPieces = 8;
 inline constexpr double kGreyRoomEps = 1e-6;
 
 enum class GreySizeSource : std::uint8_t { Record, Proposed, None };
 enum class GreyOpeningKind : std::uint8_t { Door, Window, Stair, Roof };
-enum class GreyFace : std::uint8_t { U0, U1, W0, W1, Floor, Ceiling, North, East, South, West };
+enum class GreyFace : std::uint8_t { U0, U1, W0, W1, Floor, Ceiling, North, East, South, West, Bearing };
 enum class GreyLead : std::uint8_t { Out, Room, None };
 enum class GreyFloorRef : std::uint8_t { Anchor, Host, Street };
 enum class GreyShape : std::uint8_t { Box, Round, Slope };
@@ -79,6 +86,7 @@ struct GreyOpening {
     GreyFace face = GreyFace::U0;
     double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
     bool full = false; // a 'full': centred on its wall, b may pass the clear length
+    double bearing = 0.0; // face Bearing: degrees clockwise from north (plan +y)
     GreyLead lead = GreyLead::Out;
     std::string leadRoom; // lead Room: the room id
     std::string uses;     // a stair's own run, a built row id
@@ -290,10 +298,40 @@ inline bool compassFace(GreyFace f, double rotDeg, GreyFace& out) {
     return true;
 }
 
+// A round room's wall pieces round a clear radius r: about kGreyRoomRoundPiece m each, at least kGreyRoomRoundMinPieces.
+inline int roundPieces(double r) {
+    const int n = static_cast<int>(std::ceil(2.0 * 3.14159265358979323846 * r / kGreyRoomRoundPiece - kGreyRoomEps));
+    return std::max(n, kGreyRoomRoundMinPieces);
+}
+
+// Strips along w that cover the disc of radius r in the room's frame, each within r + t of the centre: the strip from
+// |u| = a to b stands as wide as the disc at a, so b * b - a * a <= 2rt + t * t keeps its corners inside r + t.
+inline void roundStrips(double r, double t, double z0, double z1, std::vector<Aabb>& out) {
+    const double step = 2.0 * r * t + t * t;
+    const int m = static_cast<int>(std::ceil(r * r / step - kGreyRoomEps));
+    for (int k = 0; k < m; ++k) {
+        const double a = std::sqrt(k * step), b = std::min(r, std::sqrt((k + 1) * step)), half = std::sqrt(std::max(0.0, r * r - a * a));
+        if (k == 0) {
+            out.push_back({-b, b, -half, half, z0, z1});
+        } else {
+            out.push_back({a, b, -half, half, z0, z1});
+            out.push_back({-b, -a, -half, half, z0, z1});
+        }
+    }
+}
+
+// A disc (centre, radius) against a turned rectangle, the edges not counting.
+inline bool discRectOverlap(double cx, double cy, double radius, const Rect& b) {
+    const double c = std::cos(b.rot * kDeg), s = std::sin(b.rot * kDeg), dx = cx - b.cx, dy = cy - b.cy;
+    const double u = dx * c + dy * s, w = -dx * s + dy * c;
+    const double nu = u - std::clamp(u, -b.hx, b.hx), nw = w - std::clamp(w, -b.hy, b.hy);
+    return nu * nu + nw * nw < radius * radius - kGreyRoomEps;
+}
+
 } // namespace greyroom_detail
 
 inline const char* greyFaceText(GreyFace f) {
-    static constexpr const char* names[] = {"U0", "U1", "W0", "W1", "floor", "ceiling", "N", "E", "S", "W"};
+    static constexpr const char* names[] = {"U0", "U1", "W0", "W1", "floor", "ceiling", "N", "E", "S", "W", "B"};
     return names[static_cast<int>(f)];
 }
 
@@ -407,9 +445,14 @@ inline bool greyRoomsParse(std::string_view csv, std::vector<GreyRoomRow>& out, 
                 if (p.size() != 7 && p.size() != 8) return fail(line, "opening '" + std::string(o) + "' wants 7 or 8 ':' fields");
                 GreyOpening g;
                 if (!kind(p[0], g.kind)) return fail(line, "opening kind '" + std::string(p[0]) + "' is not door, window, stair or roof");
-                if (!face(p[1], g.face)) return fail(line, "face '" + std::string(p[1]) + "' is not U0, U1, W0, W1, N, E, S, W, floor or ceiling");
+                const bool bearing = p[1].size() > 1 && p[1][0] == 'B' && number(p[1].substr(1), g.bearing) && g.bearing >= 0.0 && g.bearing < 360.0;
+                if (bearing) g.face = GreyFace::Bearing;
+                else if (!face(p[1], g.face))
+                    return fail(line, "face '" + std::string(p[1]) + "' is not U0, U1, W0, W1, N, E, S, W, floor, ceiling or B<deg> (0 to under 360)");
+                const bool onBearing = g.face == GreyFace::Bearing;
+                if (onBearing && p[2] != "-") return fail(line, "on a bearing face a is '-': the bearing places the opening");
                 g.full = p[2] == "full";
-                if ((!g.full && !number(p[2], g.a)) || !number(p[3], g.b) || !number(p[4], g.c) || !number(p[5], g.d))
+                if ((!g.full && !onBearing && !number(p[2], g.a)) || !number(p[3], g.b) || !number(p[4], g.c) || !number(p[5], g.d))
                     return fail(line, "opening '" + std::string(o) + "' has a field that is not a number");
                 if (p[6] == "out") g.lead = GreyLead::Out;
                 else if (p[6] == "none") g.lead = GreyLead::None;
@@ -548,10 +591,9 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
             else if (r.hasProp[k]) p.size[k] = r.prop[k], p.source[k] = GreySizeSource::Proposed, p.proposed = true;
             else add(why, std::string("no ") + dimName[k] + " on record or proposed");
         }
-        if (r.shape == GreyShape::Round) {
-            if (std::fabs(p.size[0] - p.size[1]) > kGreyRoomEps) add(why, "a round room wants equal width and depth");
-            else p.notes.push_back("round, drawn as its bounding square");
-        }
+        const bool isRound = r.shape == GreyShape::Round;
+        if (isRound && std::fabs(p.size[0] - p.size[1]) > kGreyRoomEps) add(why, "a round room wants equal width and depth");
+        if (isRound && !r.host.empty()) add(why, "a round room is a shell: it takes no host");
         if (p.size[0] > 0.0 && (p.size[0] < kGreyRoomMinSide || p.size[1] < kGreyRoomMinSide))
             add(why, "under " + fmt(kGreyRoomMinSide) + " m either way");
         if (p.size[2] > 0.0 && p.size[2] < kGreyRoomMinHeight) add(why, "under " + fmt(kGreyRoomMinHeight) + " m clear");
@@ -604,12 +646,22 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         p.top = p.floor + p.size[2] + (slope ? r.rise : 0.0);
         if (slope) p.notes.push_back("sloped: its floor rises " + fmt(r.rise) + " m along u");
         const double w = p.size[0], d = p.size[1], h = p.size[2];
+        if (isRound) p.notes.push_back("round: drawn as its circle, " + std::to_string(roundPieces(w * 0.5)) + " wall pieces");
         std::vector<double> mids(r.openings.size(), 0.0); // each wall opening's middle along its wall
         // Openings on the room's own faces: compass faces resolved, the wall's clear length, overlaps on one face.
         std::vector<GreyFace> faces(r.openings.size());
         for (std::size_t o = 0; o < r.openings.size(); ++o) {
             const GreyOpening& g = r.openings[o];
             GreyFace f = g.face;
+            const bool wallFace = f != GreyFace::Floor && f != GreyFace::Ceiling;
+            if (f == GreyFace::Bearing && !isRound) {
+                add(why, "a bearing B" + fmt(g.bearing) + " is a round room's wall; a box room names U0, U1, W0, W1, N, E, S or W");
+                continue;
+            }
+            if (isRound && wallFace && f != GreyFace::Bearing) {
+                add(why, std::string("a round room's wall openings stand on bearings B<deg>, not ") + greyFaceText(f));
+                continue;
+            }
             if ((f == GreyFace::North || f == GreyFace::East || f == GreyFace::South || f == GreyFace::West) &&
                 !compassFace(g.face, p.rot, f)) {
                 add(why, std::string("face ") + greyFaceText(g.face) + " is within " + fmt(kGreyRoomCompassTol) +
@@ -630,10 +682,14 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
             }
             if (slope && f != GreyFace::U0 && f != GreyFace::U1)
                 add(why, std::string("a sloped room takes wall openings on its ends only (U0, U1), not ") + greyFaceText(f));
+            const std::string fname = f == GreyFace::Bearing ? "B" + fmt(g.bearing) : std::string(greyFaceText(f));
             const double len = (f == GreyFace::U0 || f == GreyFace::U1) ? d : w;
             const double clear = len - 2.0 * kGreyRoomWall;
-            mids[o] = g.full ? len * 0.5 : g.a;
-            if (g.full) {
+            mids[o] = f == GreyFace::Bearing ? g.bearing : g.full ? len * 0.5 : g.a;
+            if (f == GreyFace::Bearing) { // a is '-' there, so never 'full'
+                if (g.b > w * 0.5 + kGreyRoomEps)
+                    add(why, "an opening " + fmt(g.b) + " m wide on " + fname + ", over the room's radius " + fmt(w * 0.5) + " m");
+            } else if (g.full) {
                 if (g.b > clear + kGreyRoomEps)
                     p.notes.push_back(std::string("an opening ") + fmt(g.b) + " m wide on " + greyFaceText(f) + ", past the face's clear " +
                                       fmt(clear) + " m: full");
@@ -646,16 +702,20 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
             if (g.c <= 0.0 || g.d + g.c > h + kGreyRoomEps) add(why, "an opening's head over the room's clear height");
             if (g.kind == GreyOpeningKind::Door && g.b < kGreyRoomDoorNote)
                 p.notes.push_back("a door " + fmt(g.b) + " m wide, under " + fmt(kGreyRoomDoorNote) + " m");
-            if (g.lead == GreyLead::None) p.notes.push_back(std::string("an opening on ") + greyFaceText(f) + " leads nowhere yet");
+            if (g.lead == GreyLead::None) p.notes.push_back("an opening on " + fname + " leads nowhere yet");
         }
         for (std::size_t o = 0; o < r.openings.size(); ++o)
             for (std::size_t q = o + 1; q < r.openings.size(); ++q) {
                 const GreyOpening &a = r.openings[o], &b = r.openings[q];
                 if (faces[o] != faces[q]) continue;
                 bool hit;
-                if (faces[o] == GreyFace::Floor || faces[o] == GreyFace::Ceiling)
+                if (faces[o] == GreyFace::Floor || faces[o] == GreyFace::Ceiling) {
                     hit = std::fabs(a.a - b.a) < (a.c + b.c) * 0.5 - kGreyRoomEps && std::fabs(a.b - b.b) < (a.d + b.d) * 0.5 - kGreyRoomEps;
-                else
+                } else if (faces[o] == GreyFace::Bearing) { // the chord between them through the wall's middle
+                    double apart = std::fmod(std::fabs(mids[o] - mids[q]), 360.0);
+                    if (apart > 180.0) apart = 360.0 - apart;
+                    hit = 2.0 * (w * 0.5 + kGreyRoomWall * 0.5) * std::sin(apart * 0.5 * kDeg) < (a.b + b.b) * 0.5 - kGreyRoomEps;
+                } else
                     hit = std::fabs(mids[o] - mids[q]) < (a.b + b.b) * 0.5 - kGreyRoomEps;
                 if (hit) add(why, std::string("two openings overlap on ") + greyFaceText(faces[o]));
             }
@@ -747,7 +807,14 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
             const Rect rb{b.cx, b.cy, b.size[0] * 0.5 + (bothShells ? gw : 0.0), b.size[1] * 0.5 + (bothShells ? gw : 0.0), b.rot};
             const bool zHit = a.floor - gz < b.top + (bothShells ? gz : 0.0) - kGreyRoomEps &&
                               b.floor - (bothShells ? gz : 0.0) < a.top + gz - kGreyRoomEps;
-            if (!zHit || !rectsOverlap(ra, rb)) continue;
+            // A round room by its circle (its half side the radius, grown the same way).
+            const bool aRound = rows[i].shape == GreyShape::Round, bRound = rows[j].shape == GreyShape::Round;
+            bool planHit;
+            if (aRound && bRound) planHit = std::hypot(rb.cx - ra.cx, rb.cy - ra.cy) < ra.hx + rb.hx - kGreyRoomEps;
+            else if (aRound) planHit = discRectOverlap(ra.cx, ra.cy, ra.hx, rb);
+            else if (bRound) planHit = discRectOverlap(rb.cx, rb.cy, rb.hx, ra);
+            else planHit = rectsOverlap(ra, rb);
+            if (!zHit || !planHit) continue;
             if (bothShells && (leadsTo(i, j) || leadsTo(j, i))) {
                 out.plans[i].notes.push_back("its shell meets " + rows[j].room + "'s, which an opening joins");
                 continue;
@@ -851,6 +918,7 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
                 }
                 continue;
             }
+            if (f == GreyFace::Bearing) continue; // a round room's wall: cut in its own ring below
             // A wall opening: along the face's own axis, from the room's face outward.
             const double len = (f == GreyFace::U0 || f == GreyFace::U1) ? d : w;
             const double mid = g.full ? len * 0.5 : g.a;
@@ -974,6 +1042,48 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         if (p.fate != GreyRoomFate::Shell) continue;
         const double w = p.size[0], d = p.size[1];
         std::size_t n = 0;
+        if (rows[i].shape == GreyShape::Round) {
+            // A round shell: its floor and ceiling as strips inside the ring (cut by the floor and ceiling openings), then
+            // the ring of turned wall pieces, each cut between sill and head where a bearing's opening crosses it.
+            const double rr = w * 0.5, t = kGreyRoomWall;
+            solid.clear();
+            roundStrips(rr, t, p.floor - t, p.floor, solid);
+            roundStrips(rr, t, p.top, p.top + t, solid);
+            for (std::size_t k = 1; k < roomCuts[i].size(); ++k) carve(solid, roomCuts[i][k].box, scratch);
+            for (const Aabb& a : solid) {
+                GreyPiece piece;
+                piece.box = toPlan(a, p.cx, p.cy, p.rot, rows[i].room + "/P" + std::to_string(++n), "grey_room");
+                piece.room = i;
+                out.pieces.push_back(std::move(piece));
+            }
+            const int count = roundPieces(rr);
+            const double step = 360.0 / count, mid = rr + t * 0.5;
+            const double half = (rr + t) * std::tan(step * 0.5 * kDeg); // the outer edge's half length
+            for (int k = 0; k < count; ++k) {
+                // The piece's own frame: x along the wall (clockwise), y outward from the centre, at plan angle `at`.
+                const double at = k * step;
+                solid.assign(1, Aabb{-half, half, rr, rr + t, p.floor - t, p.top + t});
+                for (const GreyOpening& g : rows[i].openings) {
+                    if (g.face != GreyFace::Bearing) continue;
+                    double off = std::fmod(90.0 - g.bearing - at, 360.0); // the opening's plan angle off the piece's
+                    if (off > 180.0) off -= 360.0;
+                    if (off <= -180.0) off += 360.0;
+                    if (std::fabs(off) >= 90.0 - kGreyRoomEps) continue;
+                    // Its centre line crosses the wall's middle at x = -mid tan(off), b wide square to it.
+                    const double c = std::cos(off * kDeg), x = -mid * std::tan(off * kDeg), reach = g.b * 0.5 / c;
+                    if (x + reach <= -half + kGreyRoomEps || x - reach >= half - kGreyRoomEps) continue;
+                    carve(solid, {x - reach, x + reach, rr - t, rr + 2.0 * t, p.floor + g.d, p.floor + g.d + g.c}, scratch);
+                }
+                for (const Aabb& a : solid) {
+                    GreyPiece piece;
+                    piece.box = toPlan(a, p.cx, p.cy, at - 90.0, rows[i].room + "/P" + std::to_string(++n), "grey_room");
+                    piece.room = i;
+                    out.pieces.push_back(std::move(piece));
+                }
+            }
+            p.pieces = n;
+            continue;
+        }
         if (rows[i].shape == GreyShape::Slope) {
             // A sloped shell: its two end walls (flat, at each end's own floor, cut by the openings), then the sloped
             // floor, ceiling and side walls, each parallel to the rise (slopeThick under its top).
@@ -1022,18 +1132,32 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         GreyRoomPlan& p = out.plans[i];
         if (!standing(i)) continue;
         const double rise = rows[i].shape == GreyShape::Slope ? rows[i].rise : 0.0;
-        GreyPiece lining;
-        lining.box = toPlan({-p.size[0] * 0.5, p.size[0] * 0.5, -p.size[1] * 0.5, p.size[1] * 0.5, p.floor, p.floor + rise + kGreyRoomLining},
-                            p.cx, p.cy, p.rot, rows[i].room + "/FLOOR", "grey_room_floor");
-        if (rise > 0.0) {
-            lining.box.sloped = true;
-            lining.box.slopeFrom = p.floor + kGreyRoomLining, lining.box.slopeTo = p.floor + rise + kGreyRoomLining;
-            lining.box.slopeThick = kGreyRoomLining;
+        if (rows[i].shape == GreyShape::Round) { // strips inside the ring: /FLOOR, then /FLOOR2 on
+            solid.clear();
+            roundStrips(p.size[0] * 0.5, kGreyRoomWall, p.floor, p.floor + kGreyRoomLining, solid);
+            for (std::size_t k = 0; k < solid.size(); ++k) {
+                GreyPiece strip;
+                strip.box = toPlan(solid[k], p.cx, p.cy, p.rot, rows[i].room + "/FLOOR" + (k ? std::to_string(k + 1) : std::string()),
+                                   "grey_room_floor");
+                strip.kind = GreyPieceKind::Lining;
+                strip.room = i;
+                strip.host = p.host;
+                out.pieces.push_back(std::move(strip));
+            }
+        } else {
+            GreyPiece lining;
+            lining.box = toPlan({-p.size[0] * 0.5, p.size[0] * 0.5, -p.size[1] * 0.5, p.size[1] * 0.5, p.floor, p.floor + rise + kGreyRoomLining},
+                                p.cx, p.cy, p.rot, rows[i].room + "/FLOOR", "grey_room_floor");
+            if (rise > 0.0) {
+                lining.box.sloped = true;
+                lining.box.slopeFrom = p.floor + kGreyRoomLining, lining.box.slopeTo = p.floor + rise + kGreyRoomLining;
+                lining.box.slopeThick = kGreyRoomLining;
+            }
+            lining.kind = GreyPieceKind::Lining;
+            lining.room = i;
+            lining.host = p.host;
+            out.pieces.push_back(std::move(lining));
         }
-        lining.kind = GreyPieceKind::Lining;
-        lining.room = i;
-        lining.host = p.host;
-        out.pieces.push_back(std::move(lining));
         for (MassingBox& ramp : roomRuns[i]) {
             GreyPiece run;
             run.box = std::move(ramp);

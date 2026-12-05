@@ -421,16 +421,6 @@ TEST_CASE("grey room d: rooms stacked in one host need the slab between them") {
     CHECK(solidAt(slab, 0.0, 0.0, 4.07));
 }
 
-TEST_CASE("grey room e: a round room is drawn as its bounding square and logged so; unequal sides refuse") {
-    const auto boxes = world();
-    const auto rs = rows("RM-01,ANC-A,none,8,8,3,-,-,-,-,-,anchor,-,-,round,-,yes\n");
-    GreyRooms r;
-    greyRoomsBuild(rs, boxes, nullptr, r);
-    REQUIRE(r.plans[0].fate == GreyRoomFate::Shell);
-    CHECK(contains(greyRoomLine(rs[0], r.plans[0], boxes), "round, drawn as its bounding square"));
-    CHECK(contains(build("RM-01,ANC-A,none,8,6,3,-,-,-,-,-,anchor,-,-,round,-,yes\n", boxes).plans[0].why, "equal width and depth"));
-}
-
 TEST_CASE("grey room f: each dimension's source in the log line is record or proposed, and a proposed one marks the room") {
     const auto boxes = world();
     const auto rs = rows("RM-01,-,HOST-A,8,-,-,-,10,3,-,-,host+1,-,-,box,-,yes\n");
@@ -630,4 +620,123 @@ TEST_CASE("grey room l: a sloped shell rises along u, h clear over its slope; it
     std::string error;
     CHECK_FALSE(greyRoomsParse(std::string(kHeader) + withRow("slope:0", "none", "-"), out, &error));
     CHECK(contains(error, "slope:<rise over 0>"));
+}
+
+namespace {
+
+// A round room 20 m across at (200, -100), floor 3, 6 m clear, with the given openings and keeps; and its anchor row.
+std::string roundRow(const char* openings, const char* keeps = "-", const char* host = "none") {
+    return std::string("RM-01,ANC-R,") + host + ",20,20,6,-,-,-,-,-,anchor," + openings + "," + keeps + ",round,-,yes\n";
+}
+
+std::vector<MassingBox> roundWorld() { return {box("ANC-R", "interior", 200.0, -100.0, 20.0, 20.0, 3.0, 9.0)}; }
+
+// A plan point on a bearing (degrees clockwise from north) at a distance from the round room's centre.
+void onBearing(double bearing, double dist, double& x, double& y) {
+    x = 200.0 + dist * std::sin(bearing * 3.14159265358979323846 / 180.0);
+    y = -100.0 + dist * std::cos(bearing * 3.14159265358979323846 / 180.0);
+}
+
+bool solidOnBearing(const GreyRooms& r, double bearing, double dist, double z) {
+    double x, y;
+    onBearing(bearing, dist, x, y);
+    return solidAt(r, x, y, z);
+}
+
+} // namespace
+
+TEST_CASE("grey room e: a round room is drawn as its circle, a ring of wall pieces with its floor and ceiling inside it") {
+    const auto boxes = roundWorld();
+    const auto rs = rows(roundRow("-"));
+    GreyRooms r;
+    greyRoomsBuild(rs, boxes, nullptr, r);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Shell);
+    CHECK(contains(greyRoomLine(rs[0], r.plans[0], boxes), "round: drawn as its circle, 32 wall pieces"));
+    for (const double b : {0.0, 45.0, 100.0, 185.0, 271.0, 333.0}) {
+        CAPTURE(b);
+        CHECK_FALSE(solidOnBearing(r, b, 9.9, 6.0)); // clear inside the circle
+        CHECK(solidOnBearing(r, b, 10.1, 6.0));      // the wall, at any bearing
+        CHECK(solidOnBearing(r, b, 9.5, 2.9));       // the floor
+        CHECK(solidOnBearing(r, b, 9.5, 9.1));       // the ceiling
+    }
+    CHECK_FALSE(solidAt(r, 209.5, -90.5, 6.0)); // the bounding square's corner: off the circle, nothing
+    CHECK_FALSE(solidAt(r, 209.5, -90.5, 2.9));
+    CHECK_FALSE(solidAt(r, 209.5, -90.5, 9.1));
+    // No piece reaches past the ring's outer corners.
+    const double reach = 10.2 / std::cos(180.0 / 32.0 * 3.14159265358979323846 / 180.0) + 1e-6;
+    for (const GreyPiece& p : r.pieces) {
+        const double c = std::cos(p.box.rot * 3.14159265358979323846 / 180.0), s = std::sin(p.box.rot * 3.14159265358979323846 / 180.0);
+        for (const double su : {-0.5, 0.5})
+            for (const double sw : {-0.5, 0.5}) {
+                const double x = p.box.cx + su * p.box.sx * c - sw * p.box.sy * s - 200.0, y = p.box.cy + su * p.box.sx * s + sw * p.box.sy * c + 100.0;
+                CHECK(std::hypot(x, y) <= reach);
+            }
+    }
+    int linings = 0;
+    for (const GreyPiece& p : r.pieces) linings += p.kind == GreyPieceKind::Lining ? 1 : 0;
+    CHECK(linings > 1); // the floor lining in strips too
+    REQUIRE(r.lights.size() == 1);
+    CHECK(r.lights[0].z == doctest::Approx(9.0 - kGreyRoomLightDrop));
+    CHECK(contains(build("RM-01,ANC-R,none,20,16,6,-,-,-,-,-,anchor,-,-,round,-,yes\n", boxes).plans[0].why, "equal width and depth"));
+    auto hosted = boxes;
+    hosted.push_back(box("HOST-R", "slab", 200.0, -100.0, 40.0, 40.0, 0.0, 20.0));
+    CHECK(contains(build(roundRow("-", "-", "HOST-R"), hosted).plans[0].why, "a round room is a shell: it takes no host"));
+}
+
+TEST_CASE("grey room e2: a round room's wall openings stand on bearings, cut between sill and head; a box room takes none") {
+    const auto boxes = roundWorld();
+    const GreyRooms r = build(roundRow("door:B40:-:3:2.5:0:out"), boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Shell);
+    CHECK_FALSE(solidOnBearing(r, 40.0, 10.1, 4.0)); // through the wall on its bearing
+    CHECK(solidOnBearing(r, 40.0, 10.1, 5.6));       // over its head (3 + 2.5)
+    CHECK(solidOnBearing(r, 40.0, 10.1, 2.9));       // under its sill: the ring's foot stays
+    CHECK(solidOnBearing(r, 220.0, 10.1, 4.0));      // the far side stands
+    double x, y;
+    onBearing(40.0, 10.05, x, y);
+    const double px = std::cos(40.0 * 3.14159265358979323846 / 180.0), py = -std::sin(40.0 * 3.14159265358979323846 / 180.0);
+    CHECK_FALSE(solidAt(r, x + 1.4 * px, y + 1.4 * py, 4.0)); // inside its 3 m width
+    CHECK(solidAt(r, x + 1.8 * px, y + 1.8 * py, 4.0));       // past it: the jamb
+    CHECK(solidAt(r, x - 1.8 * px, y - 1.8 * py, 4.0));
+    std::vector<GreyRoomRow> out;
+    std::string error;
+    CHECK_FALSE(greyRoomsParse(std::string(kHeader) + roundRow("door:B360:-:3:2.5:0:out"), out, &error));
+    CHECK(contains(error, "B<deg>"));
+    CHECK_FALSE(greyRoomsParse(std::string(kHeader) + roundRow("door:B40:2:3:2.5:0:out"), out, &error));
+    CHECK(contains(error, "a is '-'"));
+    CHECK(contains(build(roundRow("door:U0:3:3:2.5:0:out"), boxes).plans[0].why, "stand on bearings B<deg>, not U0"));
+    CHECK(contains(build(roundRow("door:B40:-:3:2.5:0:out;door:B50:-:3:2.5:0:out"), boxes).plans[0].why, "overlap"));
+    CHECK(build(roundRow("door:B40:-:3:2.5:0:out;door:B70:-:3:2.5:0:out"), boxes).plans[0].fate == GreyRoomFate::Shell);
+    CHECK(contains(build(roundRow("door:B40:-:11:2.5:0:out"), boxes).plans[0].why, "over the room's radius 10.00 m"));
+    const GreyRooms boxRoom = build("RM-01,ANC-A,none,6,8,3,-,-,-,-,-,anchor,door:B40:-:2:2:0:out,-,box,-,yes\n", world());
+    CHECK(contains(boxRoom.plans[0].why, "a bearing B40.00 is a round room's wall"));
+}
+
+TEST_CASE("grey room e3: a round room meets other shells by its circle; its keeps check reads its bounding square") {
+    auto boxes = roundWorld();
+    double x, y;
+    onBearing(40.0, 17.0, x, y); // a run 14 m long whose foot lies on the circle, outward on bearing 40 (turn 50)
+    boxes.push_back(box("ANC-T", "interior", x, y, 14.0, 3.0, 3.0, 9.0, 50.0));
+    const std::string run = "RM-02,ANC-T,none,14,3,3,-,-,-,-,-,anchor,door:U0:full:3:3:0:RM-01,-,slope:6,-,yes\n";
+    const GreyRooms joined = build(roundRow("door:B40:-:3:3:0:RM-02") + run, boxes);
+    REQUIRE(joined.plans[0].fate == GreyRoomFate::Shell);
+    REQUIRE(joined.plans[1].fate == GreyRoomFate::Shell);
+    CHECK(noted(joined.plans[0], "its shell meets RM-02's, which an opening joins"));
+    for (const double d : {9.9, 10.1}) {
+        CAPTURE(d);
+        double px, py;
+        onBearing(40.0, d, px, py);
+        CHECK_FALSE(solidOrSlopeAt(joined, px, py, 4.5)); // through both walls at the foot
+    }
+    const GreyRooms apart = build(roundRow("-") + "RM-02,ANC-T,none,14,3,3,-,-,-,-,-,anchor,-,-,slope:6,-,yes\n", boxes);
+    CHECK(contains(apart.plans[0].why, "'s shell overlaps the shell of RM-02"));
+    // A shell in the bounding square's corner, off the circle, stands beside it.
+    boxes.push_back(box("ANC-Q", "interior", 209.2, -90.8, 2.0, 2.0, 3.0, 6.0));
+    const GreyRooms corner = build(roundRow("-") + "RM-03,ANC-Q,none,2,2,3,-,-,-,-,-,anchor,-,-,box,-,yes\n", boxes);
+    CHECK(corner.plans[0].fate == GreyRoomFate::Shell);
+    CHECK(corner.plans[1].fate == GreyRoomFate::Shell);
+    // A built row in that corner is inside the bounding square: refused unless kept.
+    auto posts = roundWorld();
+    posts.push_back(box("POST-R", "slab", 208.5, -91.5, 1.0, 1.0, 3.0, 9.0));
+    CHECK(contains(build(roundRow("-"), posts).plans[0].why, "inside its clear volume not kept: POST-R"));
+    CHECK(build(roundRow("-", "POST-R"), posts).plans[0].fate == GreyRoomFate::Shell);
 }
