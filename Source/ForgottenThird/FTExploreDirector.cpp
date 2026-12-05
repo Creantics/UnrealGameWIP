@@ -10,6 +10,7 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -40,6 +41,7 @@
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
 #include "FTStyleController.h"
+#include "ftcore/LeadWet.h"
 #include "FTText.h"
 
 #include "ftcore/BattleDemo.h"
@@ -129,6 +131,31 @@ constexpr int32 kOverTargetBase = 400;
 constexpr double kFollowerCameraShare = 0.8;
 // Each follower turns to face where the lead turned on the spot this long (s) after the one before it.
 constexpr float kFollowerFaceDelay = 0.3f;
+
+#if !UE_BUILD_SHIPPING
+// ft.PartyWet (dev, never in a shipped build): "<follower>,<wetness>" forces one follower's weather value (its place among
+// the followers from 0, or -1 every follower) for a wet-beside-dry still; empty or unreadable text is off
+// (ftcore::leadwet::parsePartyWet). Read once when it changes, never per frame.
+ftcore::leadwet::PartyWetForce GPartyWetForce;
+void OnPartyWetChanged(IConsoleVariable* Var)
+{
+	const FString Text = Var ? Var->GetString() : FString();
+	const FTCHARToUTF8 Utf8(*Text);
+	GPartyWetForce = ftcore::leadwet::parsePartyWet(reinterpret_cast<const char*>(Utf8.Get()));
+	UE_LOG(LogForgottenThird, Display, TEXT("ft.PartyWet \"%s\": %s."), *Text,
+		GPartyWetForce.on ? *FString::Printf(TEXT("follower %d forced to %.2f"), GPartyWetForce.slot, GPartyWetForce.wetness) : TEXT("off"));
+}
+TAutoConsoleVariable<FString> CVarPartyWet(TEXT("ft.PartyWet"), TEXT(""),
+	TEXT("Dev: \"<follower>,<wetness>\" forces a follower's wet switch (-1: every follower); empty is off."),
+	FConsoleVariableDelegate::CreateStatic(&OnPartyWetChanged));
+const ftcore::leadwet::PartyWetForce& ForcedPartyWet() { return GPartyWetForce; }
+#else
+const ftcore::leadwet::PartyWetForce& ForcedPartyWet()
+{
+	static constexpr ftcore::leadwet::PartyWetForce Off{};
+	return Off;
+}
+#endif
 
 const TCHAR* const kObjectiveNames[ftcore::demo::kObjCount] = {
 	TEXT("Talk to Duy"),
@@ -685,6 +712,17 @@ void AFTExploreDirector::TickFollowers(AFTExploreCharacter& Player, float DeltaS
 	{
 		PlaceFollowers(Player, DeltaSeconds);
 	}
+	// The wet switch on every follower (the Third among them), held or not: its own water soak under the lead's weather
+	// value, or the one ft.PartyWet forces on it.
+	const float LeadWeather = Player.GetLeadWeather();
+	for (int32 I = 0; I < Followers.Num(); ++I)
+	{
+		if (AFTPartyFollower* Follower = Followers[I])
+		{
+			// ft.PartyWet names a follower by its place in the walk, which a failed spawn leaves out of step with I.
+			Follower->StepWet(Roster.weatherOf(I, LeadWeather, ForcedPartyWet()), DeltaSeconds);
+		}
+	}
 }
 
 void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
@@ -692,13 +730,24 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 	bFollowersSpawned = true;
 	UWorld* World = GetWorld();
 	const TArray<FFTLeadLook>& Party = Player.PartyLooks;
-	const int32 Lead = FMath::Max(0, Player.GetLeadIndex());
+	// Never out of range today (the lead is always a PartyLooks index); one that is comes into the party, said.
+	const ftcore::leadwet::PartyLead InParty = ftcore::leadwet::leadInParty(Player.GetLeadIndex(), Party.Num());
+	if (InParty.wrapped)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("ExploreDemo: lead index %d is outside the party of %d; followers walk behind %d."),
+			Player.GetLeadIndex(), Party.Num(), InParty.lead);
+	}
+	const int32 Lead = InParty.lead;
 	const size_t Members = Party.IsEmpty() ? ftcore::demo::kPartyNames.size() : static_cast<size_t>(Party.Num());
 	const size_t Count = FMath::Min(Members - 1u, ftcore::PartyTrail::kMaxFollowers);
 	const FVector2D Facing = Player.GetFacing2D();
 	Trail.reset(ToGround(Player.GetActorLocation()), {static_cast<float>(Facing.X), static_cast<float>(Facing.Y)},
 		static_cast<float>(Count) * ftcore::PartyTrail::kFollowerSpacing);
 	Followers.Reserve(static_cast<int32>(Count));
+	Roster.clear();
+	static_assert(ftcore::PartyTrail::kMaxFollowers <= static_cast<size_t>(ftcore::leadwet::kPartyWetMembers),
+		"the roster holds every follower");
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
 	TurnCursors.Init(0u, static_cast<int32>(Count));
 	JumpCursors.Init(0u, static_cast<int32>(Count));
 	// Each a step further back than the one before, on alternate sides of the lead's path.
@@ -719,7 +768,8 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 		{
 			continue;
 		}
-		// The members after the lead, in order.
+		// The members after the lead, in order; the roster keeps its walk place beside it.
+		const int32 Member = Roster.add(static_cast<int>(I), Lead, static_cast<int>(Members));
 		FFTLeadLook Default;
 		const FFTLeadLook* Look = &Default;
 		if (Party.IsEmpty())
@@ -728,7 +778,7 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 		}
 		else
 		{
-			Look = &Party[(Lead + 1 + static_cast<int32>(I)) % Party.Num()];
+			Look = Party.IsValidIndex(Member) ? &Party[Member] : &Default;
 		}
 		if (Follower->Setup(*Look, &Player))
 		{
@@ -744,8 +794,19 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 		{
 			Follower->SetSea(bHasSeaLevel ? SeaLevel : -1.0e7f);
 		}
+		// Its own soak, from before the switch or respawn, dried for the time it was away; a member with none stored (the
+		// first spawn) starts dry and eases, no skin snap.
+		if (PartyWetness.stored(Member))
+		{
+			Follower->SetWetness(PartyWetness.of(Member, Now));
+		}
 		Followers.Add(Follower);
 	}
+#if !UE_BUILD_SHIPPING
+	// ft.PartyWet as it stands now: a value given before the switch was registered (an ini, the command line) fires no
+	// change callback.
+	OnPartyWetChanged(CVarPartyWet.AsVariable());
+#endif
 	// A start in the water: the lead's water plan takes the new set before its first placement (at the surface slots).
 	Player.OnFollowersSpawned();
 	PlaceFollowers(Player, 0.f);
@@ -762,14 +823,19 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 
 void AFTExploreDirector::ClearFollowers()
 {
-	for (AFTPartyFollower* Follower : Followers)
+	const UWorld* World = GetWorld();
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	for (int32 I = 0; I < Followers.Num(); ++I)
 	{
-		if (Follower)
+		if (AFTPartyFollower* Follower = Followers[I])
 		{
+			// Its soak stays with the member: the next spawn (behind this lead or a new one) gives it back.
+			StoreSoak(Roster.memberOf(I), Follower->GetWetness(), Now);
 			Follower->Destroy();
 		}
 	}
 	Followers.Reset();
+	Roster.clear();
 	bFollowersSpawned = false;
 }
 
@@ -783,12 +849,41 @@ void AFTExploreDirector::RespawnFollowers(AFTExploreCharacter& Player)
 	TickFollowers(Player, 0.f); // spawns them, and holds them if the party is held
 }
 
-void AFTExploreDirector::OnLeadChanged(const FString& Lead)
+void AFTExploreDirector::OnLeadChanged(const FString& Lead, int32 OldLead, int32 NewLead)
 {
+	// The soak is the member's: the old lead's is stored before the followers' (ClearFollowers), then the new lead takes
+	// its own back from when it last walked behind.
+	UWorld* World = GetWorld();
+	UFTWaterSubsystem* Water = World ? World->GetSubsystem<UFTWaterSubsystem>() : nullptr;
+	const double Now = World ? World->GetTimeSeconds() : 0.0;
+	const ftcore::WaterWetness Left = Water ? Water->LeadWetness() : ftcore::WaterWetness{};
+	// Without a water subsystem the lead's soak is unknown: a dry one is not stored over what the old lead had.
+	if (Water)
+	{
+		StoreSoak(OldLead, Left, Now);
+	}
 	// The tick that places them spawns them again behind the new lead.
 	ClearFollowers();
+	const ftcore::WaterWetness Took = PartyWetness.of(NewLead, Now);
+	if (Water)
+	{
+		Water->SetLeadWetness(Took);
+	}
+	UE_LOG(LogForgottenThird, Display,
+		TEXT("Wet switch: lead %d left at wetness %.2f (line %.2f m, silt %.2f) for the followers; lead %d took its own, %.2f (line %.2f m, silt %.2f)."),
+		OldLead, Left.wetness, Left.line, Left.silt, NewLead, Took.wetness, Took.line, Took.silt);
 	SetNotice(FString::Printf(TEXT("Lead: %s"), *Lead));
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: lead is %s."), *Lead);
+}
+
+void AFTExploreDirector::StoreSoak(int32 Member, const ftcore::WaterWetness& Soak, double Now)
+{
+	// A member past kPartyWetMembers (no party is that large) would come back dry: said, not hidden.
+	if (!PartyWetness.store(Member, Soak, Now) && Member >= 0)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Wet switch: member %d is past the %d kept; it comes back dry."), Member,
+			ftcore::leadwet::kPartyWetMembers);
+	}
 }
 
 FVector AFTExploreDirector::PlanToWorldCm(double X, double Y, double ZM) const

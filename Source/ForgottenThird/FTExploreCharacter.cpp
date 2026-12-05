@@ -1,5 +1,7 @@
 #include "FTExploreCharacter.h"
 #include "FTPartyVan.h"
+#include "FTRainCoverSubsystem.h"
+#include "FTRainSubsystem.h"
 #include "FTSwimUnits.h"
 #include "FTWaterSubsystem.h"
 #include "ftcore/MassingPlan.h"
@@ -25,6 +27,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkinnedMeshComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformMisc.h"
 #include "TimerManager.h"
@@ -75,8 +79,10 @@
 
 namespace
 {
+// Default 0 (dry): the lead's rain cover trace cannot yet see every drawn shelter (1267 of 5244 drawn opaque meshes on the
+// strip have query collision off; rain cover is an open item), so following the rain is opt-in until it can.
 TAutoConsoleVariable<float> CVarLeadWet(TEXT("ft.LeadWet"), 0.f,
-	TEXT("The leads' wet switch: 0 dry (the default), 0..1 that wet (cloth soak, wet grooms, wet skin), below 0 follows the world look's wetness."));
+	TEXT("The leads' wet switch: 0..1 forces that wetness (cloth soak, wet grooms, wet skin; 0, the default, holds them dry); below 0 follows the rain (UFTRainSubsystem), opt-in until the cover trace sees every shelter."));
 
 // -LocoPulse: how long (s) each rest lasts, long enough for a stop clip to settle.
 // The camera comes back round behind a moving lead once the look input has rested this long (s), closing
@@ -221,6 +227,42 @@ void AFTExploreCharacter::BeginPlay()
 		}
 		FParse::Value(FCommandLine::Get(), TEXT("LeadGoPace="), LeadGoPace);
 		LeadGoPace = FMath::Clamp(LeadGoPace, 0.1f, 1.f);
+		// -LeadGoRoute=<x,y>@<s>[;<x,y>@<s>...] (plan frame of -WorldEyeSide): at each game time, rising, the lead walks at
+		// that point and stands there until the next leg. A bad leg is an Error and exit 2.
+		FString Route;
+		if (FParse::Value(FCommandLine::Get(), TEXT("LeadGoRoute="), Route, false))
+		{
+			double RouteSide = 1000.0;
+			FParse::Value(FCommandLine::Get(), TEXT("WorldEyeSide="), RouteSide);
+			TArray<FString> Legs;
+			Route.ParseIntoArray(Legs, TEXT(";"));
+			bool bOk = Legs.Num() > 0 && Legs.Num() <= UE_ARRAY_COUNT(LeadRouteTo);
+			for (int32 L = 0; bOk && L < Legs.Num(); ++L)
+			{
+				FString Point, When, PX, PY;
+				bOk = Legs[L].Split(TEXT("@"), &Point, &When) && Point.Split(TEXT(","), &PX, &PY) && PX.IsNumeric() && PY.IsNumeric() && When.IsNumeric();
+				if (bOk)
+				{
+					const ftcore::MassingVec To = ftcore::massingEnginePoint(RouteSide, FCString::Atod(*PX), FCString::Atod(*PY), 0.0);
+					LeadRouteTo[L] = FVector(To.x * 100.0, To.y * 100.0, 0.0);
+					LeadRouteAt[L] = FCString::Atof(*When);
+					bOk = LeadRouteAt[L] >= 0.f && (L == 0 || LeadRouteAt[L] > LeadRouteAt[L - 1]);
+				}
+			}
+			if (bOk)
+			{
+				LeadRouteCount = Legs.Num();
+				UE_LOG(LogForgottenThird, Display, TEXT("LeadGo: route of %d leg(s), the first at %.1f s."), LeadRouteCount, LeadRouteAt[0]);
+				// -LeadGoQuit=<s> ends the run that long after the last leg began (each leg restarts the walk's clock).
+				FParse::Value(FCommandLine::Get(), TEXT("LeadGoQuit="), LeadGoQuit);
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("LeadGo: '%s' is not <x,y>@<s>[;<x,y>@<s>...] with rising times (at most %d legs)."), *Route,
+					static_cast<int32>(UE_ARRAY_COUNT(LeadRouteTo)));
+				FTRequestExit(2, TEXT("LeadGoRoute"));
+			}
+		}
 	}
 #endif
 	AFTPartyVan::SpawnAt(GetWorld()); // -PartyVanAt only; one van however many leads begin
@@ -378,6 +420,12 @@ void AFTExploreCharacter::BeginPlay()
 		{
 			AddPortraitLights();
 		}
+#if !UE_BUILD_SHIPPING
+		if (FParse::Param(FCommandLine::Get(), TEXT("ExplorePortraitCard")))
+		{
+			AddPortraitCard();
+		}
+#endif
 		// Map-light diagnosis (the look-dev set has both built in): -ExploreGreyGround paints the map's green ground,
 		// path and leaves a neutral 0.18 grey; -ExploreFixedExposure turns auto-exposure off (EV100 0, shifted by
 		// -ExploreExposureBias=<stops>).
@@ -438,6 +486,59 @@ void AFTExploreCharacter::BeginPlay()
 			else
 			{
 				UE_LOG(LogForgottenThird, Warning, TEXT("SOAK_SWAP: '%s' is not <wetness>,<word>@<off s>[+<on s>]."), *SoakSwap);
+			}
+		}
+		// The lead-switch wet swap: -ExploreSwitchReview=<soak 0..1>@<switch s, game time> gives the lead that soak at the
+		// start through the water's own store (UFTWaterSubsystem::SetLeadWetness, the line at the body's height, no silt;
+		// it dries from there by the water's law, so each still logs what is left), shows the party (a portrait hides it;
+		// frame wide enough for it) and at <switch s> switches the lead as the key does (HandleSwitchLead). The map needs
+		// water bodies (the lead's look reads the store only then): without them the switch is an Error and exit 2. The
+		// soak is each member's (AFTExploreDirector::OnLeadChanged): the old lead walks behind still wet, the new one takes
+		// its own. A refused switch is an Error and exit 2. Portrait shots carry their index, and each logs every soak.
+		// Up to four switch times, rising (<soak>@<s>,<s>,...): each one switches again. The rain soak is the party's (one
+		// value; the lines print it and each follower's weather input).
+		FString SwitchReview;
+		if (FParse::Value(FCommandLine::Get(), TEXT("ExploreSwitchReview="), SwitchReview, false))
+		{
+			FString Soak, At;
+			bool bTimes = SwitchReview.Split(TEXT("@"), &Soak, &At) && !Soak.IsEmpty() && !At.IsEmpty() && Soak.IsNumeric();
+			if (bTimes)
+			{
+				TArray<FString> Times;
+				At.ParseIntoArray(Times, TEXT(","));
+				bTimes = Times.Num() > 0 && Times.Num() <= UE_ARRAY_COUNT(SwitchReviewTimes);
+				for (int32 T = 0; bTimes && T < Times.Num(); ++T)
+				{
+					SwitchReviewTimes[T] = FCString::Atof(*Times[T]);
+					bTimes = Times[T].IsNumeric() && SwitchReviewTimes[T] > 0.f && (T == 0 || SwitchReviewTimes[T] > SwitchReviewTimes[T - 1]);
+				}
+				SwitchReviewCount = bTimes ? Times.Num() : 0;
+			}
+			if (bTimes && FCString::Atof(*Soak) >= 0.f && FCString::Atof(*Soak) <= 1.f)
+			{
+				ftcore::WaterWetness Soaked;
+				Soaked.wetness = FMath::Clamp(FCString::Atof(*Soak), 0.f, 1.f);
+				Soaked.line = Soaked.wetness > 0.f ? 0.02f * GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.f;
+				UFTWaterSubsystem* Water = GetWorld() ? GetWorld()->GetSubsystem<UFTWaterSubsystem>() : nullptr;
+				if (Water)
+				{
+					Water->SetLeadWetness(Soaked);
+					SwitchReviewAt = SwitchReviewTimes[0];
+					bPartyHidden = false;
+					GetWorldTimerManager().SetTimer(SwitchReviewTimer, this, &AFTExploreCharacter::SwitchForReview, SwitchReviewAt, false);
+					UE_LOG(LogForgottenThird, Display, TEXT("SWITCH_REVIEW the lead starts soaked to %.2f (line %.2f m); the party shows; %d switch(es), the first at %.1f s."),
+						Soaked.wetness, Soaked.line, SwitchReviewCount, SwitchReviewAt);
+				}
+				else
+				{
+					UE_LOG(LogForgottenThird, Error, TEXT("SWITCH_REVIEW: no water subsystem holds the lead's soak; no proof from this run."));
+					FTRequestExit(2, TEXT("ExploreSwitchReview"));
+				}
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("SWITCH_REVIEW: '%s' is not <soak>@<switch s>[,<switch s>...] (the soak 0 to 1, up to four rising times above 0)."), *SwitchReview);
+				FTRequestExit(2, TEXT("ExploreSwitchReview"));
 			}
 		}
 		FString Range;
@@ -555,8 +656,9 @@ void AFTExploreCharacter::BeginPlay()
 		StillCamView = ftcore::parseStillCam(FT::ToUtf8(StillCamText));
 		if (StillCamView.on)
 		{
+			bStillCamLead = FParse::Param(FCommandLine::Get(), TEXT("StillCamLead"));
 			bPartyHidden = true;
-			SetActorHiddenInGame(true);
+			SetActorHiddenInGame(!bStillCamLead);
 			GetWorldTimerManager().SetTimer(StillCamTimer, this, &AFTExploreCharacter::HoldStillCam, 0.25f, true, 0.1f);
 		}
 		else
@@ -584,12 +686,12 @@ void AFTExploreCharacter::HoldStillCam()
 	Camera->SetUsingAbsoluteRotation(true);
 	Camera->SetWorldLocationAndRotation(At, ViewRot);
 	Camera->SetFieldOfView(static_cast<float>(StillCamView.fovDeg));
-	SetActorHiddenInGame(true);
+	SetActorHiddenInGame(!bStillCamLead);
 	TArray<AActor*> Held;
 	GetAttachedActors(Held, true, true);
 	for (AActor* Attached : Held)
 	{
-		Attached->SetActorHiddenInGame(true);
+		Attached->SetActorHiddenInGame(!bStillCamLead);
 	}
 	// Every hold: a partner spawned after the first is hidden too (quietly; SetPartyHidden logs, so once below).
 	for (AFTPartyFollower* Follower : D->GetFollowers())
@@ -603,8 +705,9 @@ void AFTExploreCharacter::HoldStillCam()
 	{
 		bStillCamHeld = true;
 		D->SetPartyHidden(true);
-		UE_LOG(LogForgottenThird, Display, TEXT("StillCam: view held at (%.0f, %.0f, %.0f) cm, yaw %.1f, pitch %.1f, fov %.1f; lead, %d attached and party hidden."),
-			At.X, At.Y, At.Z, StillCamView.yawDeg, StillCamView.pitchDeg, StillCamView.fovDeg, Held.Num());
+		UE_LOG(LogForgottenThird, Display, TEXT("StillCam: view held at (%.0f, %.0f, %.0f) cm, yaw %.1f, pitch %.1f, fov %.1f; %s, %d attached; party hidden."),
+			At.X, At.Y, At.Z, StillCamView.yawDeg, StillCamView.pitchDeg, StillCamView.fovDeg,
+			bStillCamLead ? TEXT("lead in sight (-StillCamLead)") : TEXT("lead hidden"), Held.Num());
 	}
 }
 #endif
@@ -647,10 +750,15 @@ void AFTExploreCharacter::StepPortraitShots()
 		bShotAimed = true;
 		return;
 	}
-	// A moving light (or a face clip) makes shots at the same yaw differ, so they carry their index.
+	// A moving light (or a face clip, a lead switch, or a -StillCamLead sequence) makes shots at the same yaw differ, so they carry their index.
+#if !UE_BUILD_SHIPPING
+	const bool bIndexed = LookDevSpin != 0.f || bStillCamLead || SwitchReviewAt >= 0.f;
+#else
+	const bool bIndexed = LookDevSpin != 0.f || bStillCamLead;
+#endif
 	const FString File = FaceClip ? FString::Printf(TEXT("%s_%d_f%d.png"), *ShotPrefix, FMath::RoundToInt(Yaw), ShotIndex)
 		: BodyClip                ? FString::Printf(TEXT("%s_%d_b%d.png"), *ShotPrefix, FMath::RoundToInt(Yaw), ShotIndex)
-		: LookDevSpin != 0.f      ? FString::Printf(TEXT("%s_%d_s%02d.png"), *ShotPrefix, FMath::RoundToInt(Yaw), ShotIndex)
+		: bIndexed                ? FString::Printf(TEXT("%s_%d_s%02d.png"), *ShotPrefix, FMath::RoundToInt(Yaw), ShotIndex)
 								  : FString::Printf(TEXT("%s_%d.png"), *ShotPrefix, FMath::RoundToInt(Yaw));
 	// A high-res shot renders its own view at a fixed size, so a window the desktop resizes can't upset the copy.
 	// The game viewport handles HighResShot; the engine's own Exec doesn't.
@@ -665,6 +773,10 @@ void AFTExploreCharacter::StepPortraitShots()
 	if (bPoseDump)
 	{
 		DumpPortraitPose(File, Yaw);
+	}
+	if (SwitchReviewAt >= 0.f)
+	{
+		LogSwitchReview(*FPaths::GetCleanFilename(File));
 	}
 #endif
 	bShotAimed = false;
@@ -799,6 +911,55 @@ void AFTExploreCharacter::HoldBodyAt(float Time)
 	UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: body held on %s at %.2f s."), *BodyClip->GetName(), Time);
 }
 
+#if !UE_BUILD_SHIPPING
+void AFTExploreCharacter::AddPortraitCard()
+{
+	// Dev only: -ExplorePortraitCard holds a neutral 18% grey card (M_WorldSurface at 0.18 albedo, 0.9 rough, no mottle or
+	// weather, as -WorldEyeCard in FTWorldEyeShotSubsystem.cpp; Weather 0 zeroes the weather node's wet term, Wet = Wetness
+	// x Amount, so the look's rain wetness doesn't darken it) on the camera, 14 x 10 cm, facing it, at -ExplorePortraitCardAt=<forward,right,up> cm
+	// from the camera (default 45,-17,-10: the lower left of a head shot), so every yaw's still has a known neutral under
+	// the same lights as the lead. It casts nothing and has no collision. Review only.
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Rendering/M_WorldSurface.M_WorldSurface"), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Cube || !Base || !Camera)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTExploreCharacter: portrait card not laid (mesh %d, material %d, camera %d)."), Cube != nullptr,
+			Base != nullptr, Camera != nullptr);
+		return;
+	}
+	FVector At(45.0, -17.0, -10.0);
+	FString AtText;
+	if (FParse::Value(FCommandLine::Get(), TEXT("ExplorePortraitCardAt="), AtText, false))
+	{
+		TArray<FString> Parts;
+		AtText.ParseIntoArray(Parts, TEXT(","));
+		if (Parts.Num() == 3)
+		{
+			At = FVector(FCString::Atod(*Parts[0]), FCString::Atod(*Parts[1]), FCString::Atod(*Parts[2]));
+		}
+	}
+	UStaticMeshComponent* Card = NewObject<UStaticMeshComponent>(this, TEXT("PortraitCard"));
+	Card->SetMobility(EComponentMobility::Movable);
+	Card->SetStaticMesh(Cube);
+	Card->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Card->SetCastShadow(false);
+	Card->SetupAttachment(Camera);
+	Card->RegisterComponent();
+	// The engine cube is 1 m, centred: 2 mm thick along the view, 14 cm wide, 10 cm tall.
+	Card->SetRelativeLocation(At);
+	Card->SetRelativeScale3D(FVector(0.002, 0.14, 0.10));
+	UMaterialInstanceDynamic* Grey = UMaterialInstanceDynamic::Create(Base, Card);
+	Grey->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.18f, 0.18f, 0.18f));
+	Grey->SetScalarParameterValue(TEXT("Roughness"), 0.9f);
+	Grey->SetScalarParameterValue(TEXT("Metallic"), 0.f);
+	Grey->SetScalarParameterValue(TEXT("Variation"), 0.f);
+	Grey->SetScalarParameterValue(TEXT("Weather"), 0.f);
+	Grey->SetScalarParameterValue(TEXT("Street"), 0.f);
+	Card->SetMaterial(0, Grey);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: portrait card laid at %.0f, %.0f, %.0f cm from the camera (0.18 grey)."), At.X, At.Y, At.Z);
+}
+#endif
+
 void AFTExploreCharacter::AddPortraitLights()
 {
 	// A studio three-point rig for judging a look: a key above the camera's left, a soft fill low on its right and a
@@ -905,6 +1066,65 @@ void AFTExploreCharacter::StepSoakSwap()
 	ShowWetness(ftcore::WaterWetness{SoakSwapWet, 3.f, 0.f});
 	UE_LOG(LogForgottenThird, Display, TEXT("SOAK_SWAP %s at %.1f s: %d under piece(s) swapped."), bOn ? TEXT("on") : TEXT("off"), Now, Changed);
 	LogSoakSwap(bOn ? TEXT("after on") : TEXT("after off"));
+}
+
+void AFTExploreCharacter::LogSwitchReview(const TCHAR* Stage)
+{
+	// Every member's soak as the water and the followers hold it, so a still can be read against its numbers.
+	const UWorld* World = GetWorld();
+	const UFTWaterSubsystem* Water = World ? World->GetSubsystem<UFTWaterSubsystem>() : nullptr;
+	const ftcore::WaterWetness Lead = Water ? Water->LeadWetness() : ftcore::WaterWetness{};
+	FString Line = FString::Printf(TEXT("SWITCH_REVIEW %s at %.2f s: lead %d %s soak %.2f (line %.2f m), weather %.2f (the party's rain soak %.3f, exposure %.2f)"), Stage,
+		World ? World->GetTimeSeconds() : 0.0, LeadIndex, PartyLooks.IsValidIndex(LeadIndex) ? *PartyLooks[LeadIndex].Name : TEXT("?"), Lead.wetness, Lead.line,
+		LeadWeather(), LeadRain.soak, LeadRain.exposure);
+	if (AFTExploreDirector* D = GetDirector())
+	{
+		const TArray<TObjectPtr<AFTPartyFollower>>& Party = D->GetFollowers();
+		const ftcore::leadwet::FollowerRoster& Roster = D->GetFollowerRoster();
+		for (int32 I = 0; I < Party.Num(); ++I)
+		{
+			const AFTPartyFollower* Follower = Party[I].Get();
+			const int32 Member = Roster.memberOf(I);
+			const FString Who = PartyLooks.IsValidIndex(Member) ? PartyLooks[Member].Name : FString(TEXT("?"));
+			Line += Follower ? FString::Printf(TEXT("; follower %d member %d %s soak %.2f (line %.2f m) weather %.2f%s"), I, Member, *Who, Follower->GetWetness().wetness,
+								   Follower->GetWetness().line, Follower->GetWeather(), Follower->IsHidden() ? TEXT(" hidden") : TEXT(""))
+							 : FString::Printf(TEXT("; follower %d none"), I);
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("%s."), *Line);
+}
+
+void AFTExploreCharacter::SwitchForReview()
+{
+	// The key's path; a switch it refuses is said, never shot as if it had happened. Without water bodies the lead's look
+	// ignores the water's store (StirWater draws it dry) while the followers show theirs, so that run proves nothing.
+	const UWorld* World = GetWorld();
+	const UFTWaterSubsystem* Water = World ? World->GetSubsystem<UFTWaterSubsystem>() : nullptr;
+	if (!Water || !Water->HasBodies())
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("SWITCH_REVIEW: this map has no water bodies, so the lead's soak is not drawn; no proof from this run."));
+		FTRequestExit(2, TEXT("ExploreSwitchReview"));
+		return;
+	}
+	const int32 Was = LeadIndex;
+	LogSwitchReview(TEXT("before the switch"));
+	HandleSwitchLead();
+	if (LeadIndex == Was)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("SWITCH_REVIEW: the switch was refused (van %d, party screen %d, traversing %d, %d looks); no proof from this run."),
+			Van.IsValid() ? 1 : 0, PartyScreen.open ? 1 : 0, bTraversing ? 1 : 0, PartyLooks.Num());
+		FTRequestExit(2, TEXT("ExploreSwitchReview"));
+		return;
+	}
+	// The followers are cleared here and spawn again on the next tick: this line has the new lead's soak only; the
+	// stills after it log the party.
+	LogSwitchReview(TEXT("after the switch, the party not yet back"));
+	if (++SwitchReviewDone < SwitchReviewCount && World)
+	{
+		const float Next = SwitchReviewTimes[SwitchReviewDone];
+		GetWorldTimerManager().SetTimer(SwitchReviewTimer, this, &AFTExploreCharacter::SwitchForReview, FMath::Max(Next - static_cast<float>(World->GetTimeSeconds()), 0.01f), false);
+		UE_LOG(LogForgottenThird, Display, TEXT("SWITCH_REVIEW switch %d of %d done; the next at %.1f s."), SwitchReviewDone, SwitchReviewCount, Next);
+	}
 }
 
 void AFTExploreCharacter::SoakForReview()
@@ -1224,6 +1444,13 @@ void AFTExploreCharacter::WearLook(const FFTLeadLook& InLook)
 	WetHairDry.Reset();
 	bWetHairMade = false;
 	SkinWetEased = 0.f;
+	// A switch lands the skin at the member's own soak; the first look, at the start, eases in from dry.
+	bSkinWetSnap = ftcore::leadwet::skinSnapOnLook(bLookWorn);
+	bLookWorn = true;
+#if !UE_BUILD_SHIPPING
+	++LooksWorn;
+	SkinLogStage = 0;
+#endif
 	const int32 Cloth = FTLook::AddPieces(*this, *BodyComponent, Loaded.Pieces, Pieces, TEXT("FTExploreCharacter"));
 	FTLook::AddGrooms(*this, *BodyComponent, Pieces, Look.Grooms, GroomComponents, TEXT("FTExploreCharacter"));
 	// The grooms come on dry; the wet switch swaps them on its next tick if the weather is wet.
@@ -2225,14 +2452,14 @@ void AFTExploreCharacter::HandleRoll()
 	bRollAskedAir = bAir && RollAsked > 0.f;
 }
 
-bool AFTExploreCharacter::ProbeObstacle(const ftcore::TraversalSet& Set, bool bAir, ftcore::TraversalObstacle& Out, FVector& In) const
+bool AFTExploreCharacter::ProbeObstacle(const ftcore::TraversalSet& Set, bool bAir, ftcore::TraversalObstacle& Out, FVector& In, bool* OutBlocker) const
 {
 	const UWorld* World = GetWorld();
 	const UCapsuleComponent* Capsule = GetCapsuleComponent();
 	const float Half = Capsule->GetScaledCapsuleHalfHeight();
 	const FCollisionQueryParams Query(SCENE_QUERY_STAT(FTTraversal), false, this);
 	return World && FTTraversalProbe::Probe(*World, Query, FeetLocation(), GetActorForwardVector().GetSafeNormal2D(),
-		Capsule->GetScaledCapsuleRadius(), Half, Set.tuning(), bAir, Out, In);
+		Capsule->GetScaledCapsuleRadius(), Half, Set.tuning(), bAir, Out, In, OutBlocker);
 }
 
 bool AFTExploreCharacter::TryTraverse(bool bLog)
@@ -3098,6 +3325,7 @@ void AFTExploreCharacter::SwitchLeadTo(int32 Index)
 		bSwimMeshSaved = false;
 		SwimPitch = 0.f;
 	}
+	const int32 OldLead = LeadIndex;
 	LeadIndex = Index;
 	FindPartyRows(); // the old lead takes the partner's row
 	const FFTLeadLook& Look = PartyLooks[LeadIndex];
@@ -3114,7 +3342,7 @@ void AFTExploreCharacter::SwitchLeadTo(int32 Index)
 	}
 	if (AFTExploreDirector* D = GetDirector())
 	{
-		D->OnLeadChanged(Look.Name);
+		D->OnLeadChanged(Look.Name, OldLead, LeadIndex);
 	}
 }
 
@@ -3590,6 +3818,7 @@ void AFTExploreCharacter::LogLeadGoHold()
 	const float Rise = ftcore::jumpRise(Move->JumpZVelocity, Gravity, GetJumpMaxHoldTime());
 	// And whether the traversal probe sees anything to vault (TryTraverse's own look).
 	const TCHAR* Probe = TEXT("no anim");
+	const TCHAR* AirProbe = TEXT("no anim");
 	ftcore::TraversalObstacle Obstacle;
 	FVector In;
 	float ProbeHeight = 0.f;
@@ -3597,19 +3826,37 @@ void AFTExploreCharacter::LogLeadGoHold()
 	if (const UFTLocomotionAnimInstance* Anim = Cast<UFTLocomotionAnimInstance>(GetMesh()->GetAnimInstance()))
 	{
 		Probe = TEXT("nothing found");
-		if (ProbeObstacle(Anim->GetTraversal(), false, Obstacle, In))
+		bool bBlocker = false;
+		if (ProbeObstacle(Anim->GetTraversal(), false, Obstacle, In, &bBlocker))
 		{
 			Probe = TEXT("found");
 			ProbeHeight = Obstacle.height;
 			ProbeAhead = Obstacle.distance;
 		}
+		else if (bBlocker)
+		{
+			Probe = TEXT("turned down at a frontage blocker");
+		}
+		// The catch from a jump's height (the air probe), for a top out of the ground's reach.
+		AirProbe = TEXT("nothing found");
+		bool bAirBlocker = false;
+		ftcore::TraversalObstacle AirObstacle;
+		FVector AirIn;
+		if (ProbeObstacle(Anim->GetTraversal(), true, AirObstacle, AirIn, &bAirBlocker))
+		{
+			AirProbe = TEXT("found");
+		}
+		else if (bAirBlocker)
+		{
+			AirProbe = TEXT("turned down at a frontage blocker");
+		}
 	}
 	const FVector At = GetActorLocation();
 	UE_LOG(LogForgottenThird, Display,
-		TEXT("LeadGo: held up at (%.0f, %.0f, %.0f) cm; jump %d. In the way: lowest run tops at %.0f cm over the feet, %.0f cm ahead; highest hit tops at %.0f cm (rows 10..200 cm: %s); jump rise %.0f cm (JumpZ %.0f, gravity %.0f, hold %.2f s): %s the lowest run, %s the highest; traversal probe %s (%.0f cm top, %.0f cm ahead)."),
+		TEXT("LeadGo: held up at (%.0f, %.0f, %.0f) cm; jump %d. In the way: lowest run tops at %.0f cm over the feet, %.0f cm ahead; highest hit tops at %.0f cm (rows 10..200 cm: %s); jump rise %.0f cm (JumpZ %.0f, gravity %.0f, hold %.2f s): %s the lowest run, %s the highest; traversal probe %s (%.0f cm top, %.0f cm ahead); air catch %s."),
 		At.X, At.Y, At.Z, LeadGoTry.tries(), Top, TopAhead, HighTop, Rows, Rise, Move->JumpZVelocity, Gravity, GetJumpMaxHoldTime(),
 		Top < 0.0 ? TEXT("nothing found for") : ftcore::jumpClears(Rise, static_cast<float>(Top)) ? TEXT("CLEARS") : TEXT("does NOT clear"),
-		HighTop < 0.0 ? TEXT("nothing found for") : ftcore::jumpClears(Rise, static_cast<float>(HighTop)) ? TEXT("CLEARS") : TEXT("does NOT clear"), Probe, ProbeHeight, ProbeAhead);
+		HighTop < 0.0 ? TEXT("nothing found for") : ftcore::jumpClears(Rise, static_cast<float>(HighTop)) ? TEXT("CLEARS") : TEXT("does NOT clear"), Probe, ProbeHeight, ProbeAhead, AirProbe);
 #endif
 }
 
@@ -3737,6 +3984,20 @@ void AFTExploreCharacter::TickWater(float DeltaSeconds)
 	{
 		BeginLeadGo(LeadGoTo, bLeadGoJump);
 	}
+	if (LeadRouteNext < LeadRouteCount && World && World->GetTimeSeconds() >= LeadRouteAt[LeadRouteNext])
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("LeadGo: route leg %d of %d at %.2f s."), LeadRouteNext + 1, LeadRouteCount, World->GetTimeSeconds());
+		BeginLeadGo(LeadRouteTo[LeadRouteNext++], false);
+	}
+	if (!bLeadCoverSetLogged && World && World->GetTimeSeconds() >= 5.0)
+	{
+		const UFTRainSubsystem* Rain = World->GetSubsystem<UFTRainSubsystem>();
+		bLeadCoverSetLogged = true;
+		if (Rain && Rain->IsOn())
+		{
+			LogLeadCoverSet();
+		}
+	}
 	if (bLeadGo)
 	{
 		LeadGoRan += DeltaSeconds;
@@ -3796,9 +4057,19 @@ void AFTExploreCharacter::TickWater(float DeltaSeconds)
 	// water waits. Nothing steps the swim, its breath, a climb out or a rescue (each picks up where it stopped), and
 	// nothing forces the flying mode on a parked body; a body that was swimming stops where it is (flying braking is 0
 	// under water, so a kept velocity would carry it through the whole scene).
+	// The rain soaks the party in a played scene too, and with no controller; a hidden body (a fight's figure stands in)
+	// waits. Shown here while parked; StirWater shows it in play.
+	if (!IsHidden())
+	{
+		StepLeadRain(DeltaSeconds);
+	}
 	if (!Controller || IsHidden() || ScenePlaying())
 	{
 		bWaterPartyParked = true; // the party's plan skips its step too; its next one is told (Core's resumed)
+		if (!IsHidden())
+		{
+			ShowLeadWetness(DeltaSeconds);
+		}
 		if (bSwimming || bWaterClimbing || bSwimRescue)
 		{
 			Move->Velocity = FVector::ZeroVector;
@@ -6128,18 +6399,10 @@ void AFTExploreCharacter::StirWater(float DeltaSeconds)
 {
 	UWorld* World = GetWorld();
 	UFTWaterSubsystem* System = World ? World->GetSubsystem<UFTWaterSubsystem>() : nullptr;
-	const float Weather = LeadWeather();
 	if (!System || !System->HasBodies())
 	{
-#if !UE_BUILD_SHIPPING
-		if (SoakSwapWet >= 0.f)
-		{
-			return; // -ExploreSoakSwap holds its own wetness
-		}
-#endif
 		// No water here: the weather alone (dry by default, so this is two early returns).
-		ShowWetness(ftcore::leadwet::cloth(ftcore::WaterWetness{}, Weather));
-		ShowLeadWet(ftcore::leadwet::surface(Weather, ftcore::WaterWetness{}), DeltaSeconds);
+		ShowLeadWetness(DeltaSeconds);
 		return;
 	}
 	// As the surfaces see it now: during the climb out the state is the one it began with, the feet rising out of it.
@@ -6155,29 +6418,217 @@ void AFTExploreCharacter::StirWater(float DeltaSeconds)
 		}
 	}
 	System->LeadWater(*this, State, At, GetVelocity(), 2.f * Half, DeltaSeconds);
+	ShowLeadWetness(DeltaSeconds);
+}
+
+void AFTExploreCharacter::ShowLeadWetness(float DeltaSeconds)
+{
 #if !UE_BUILD_SHIPPING
 	if (SoakSwapWet >= 0.f)
 	{
 		return; // -ExploreSoakSwap holds its own wetness
 	}
 #endif
-	const ftcore::WaterWetness& Water = System->LeadWetness();
+	// The water's store only where the map has water (else it may hold a stale soak); held as it is while parked.
+	const UWorld* World = GetWorld();
+	const UFTWaterSubsystem* System = World ? World->GetSubsystem<UFTWaterSubsystem>() : nullptr;
+	const ftcore::WaterWetness Water = System && System->HasBodies() ? System->LeadWetness() : ftcore::WaterWetness{};
+	const float Weather = LeadWeather();
 	ShowWetness(ftcore::leadwet::cloth(Water, Weather));
 	ShowLeadWet(ftcore::leadwet::surface(Weather, Water), DeltaSeconds);
 }
 
 float AFTExploreCharacter::LeadWeather() const
 {
-	const float Forced = CVarLeadWet.GetValueOnGameThread();
-	if (Forced >= 0.f)
-	{
-		return ftcore::leadwet::weather(Forced, 0.f);
-	}
-	// Below 0 follows the rain: the weather's RainState (ftcore/Weather.h) is hooked up here once its owner, the world
-	// clock, steps one; until then there is no rain, and only the lead's own water wets it (surface). The look's wetness
-	// is the ground's damp floor, never a lead's.
-	return ftcore::leadwet::weather(Forced, 0.f);
+	// Below 0 follows the party's rain soak (StepLeadRain); 0..1 forces it. The look's wetness is the ground's damp
+	// floor, never a lead's.
+	return ftcore::leadwet::weather(CVarLeadWet.GetValueOnGameThread(), LeadRain.soak);
 }
+
+namespace
+{
+// What the cover map draws (its show flags leave out skeletal meshes, particles, translucency, decals and landscape):
+// a visible static mesh with an opaque material. The lead's trace counts a hit only on these.
+bool CoverDrawn(const UPrimitiveComponent* Prim)
+{
+	if (!Prim || !Prim->IsVisible() || Prim->bHiddenInGame || !Prim->IsA<UStaticMeshComponent>())
+	{
+		return false;
+	}
+	for (int32 M = 0; M < Prim->GetNumMaterials(); ++M)
+	{
+		const UMaterialInterface* Mat = Prim->GetMaterial(M);
+		if (Mat && !IsTranslucentBlendMode(Mat->GetBlendMode()))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
+ftcore::leadwet::CoverAnswer AFTExploreCharacter::TraceLeadCover(const ftcore::RainCoverSpec& Spec) const
+{
+	// Up from the top of the head as far as the cover map looks down from. Only what the map draws counts (CoverDrawn). A
+	// skipped hit is ignored and the trace runs again, at most four times; past that, or with no world or a hit with no
+	// component, the answer is Unknown and the last exposure holds (never open by default). FCollisionQueryParams keeps
+	// its ignore list inline: no heap allocation here.
+	using ftcore::leadwet::CoverAnswer;
+	using ftcore::leadwet::CoverTrace;
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return CoverAnswer{};
+	}
+	const FVector At = GetActorLocation();
+	const float Head = At.Z + GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector From(At.X, At.Y, Head);
+	const FVector To(At.X, At.Y, Head + Spec.aboveM * 100.f);
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(FTLeadRainCover), true, this);
+	for (int32 Try = 0; Try < 4; ++Try)
+	{
+		FHitResult Hit;
+		if (!World->LineTraceSingleByObjectType(Hit, From, To, Objects, Params))
+		{
+			return CoverAnswer{CoverTrace::Open, 0.f, static_cast<float>(Head * 0.01)};
+		}
+		const UPrimitiveComponent* Prim = Hit.GetComponent();
+		if (CoverDrawn(Prim))
+		{
+			return CoverAnswer{CoverTrace::Hit, static_cast<float>(Hit.ImpactPoint.Z * 0.01), static_cast<float>(Head * 0.01)};
+		}
+		if (!Prim)
+		{
+			return CoverAnswer{};
+		}
+		Params.AddIgnoredComponent(Prim);
+	}
+	return CoverAnswer{};
+}
+
+void AFTExploreCharacter::StepLeadRain(float DeltaSeconds)
+{
+	// Source passes values; Core decides (ftcore::leadwet::leadRainStep: the cadence, the exposure from the answer, the
+	// first settle once a trace has answered, the soak step). The trace needs only the cover's spec, map on or off.
+	const UWorld* World = GetWorld();
+	const UFTRainSubsystem* Rain = World ? World->GetSubsystem<UFTRainSubsystem>() : nullptr;
+	const UFTRainCoverSubsystem* Cover = World ? World->GetSubsystem<UFTRainCoverSubsystem>() : nullptr;
+	const ftcore::RainState State = Rain ? Rain->GetLeadRain() : ftcore::RainState{};
+	const ftcore::RainSpec Spec = Rain ? Rain->GetSpec() : ftcore::RainSpec{};
+	const ftcore::RainCoverSpec CoverSpec = Cover ? Cover->GetSpec() : ftcore::RainCoverSpec{};
+	const bool bChanged = ftcore::leadwet::leadRainStep(LeadRain, Spec, CoverSpec, State, DeltaSeconds, [&]
+	{
+#if !UE_BUILD_SHIPPING
+		LeadRainTracePrevAt = LeadRainTraceAt;
+		LeadRainTraceAt = GetActorLocation();
+		LeadRainTraceTime = World ? World->GetTimeSeconds() : 0.0;
+#endif
+		return TraceLeadCover(CoverSpec);
+	});
+#if !UE_BUILD_SHIPPING
+	// A line on each exposure flip (held to one a second at a roof edge, the count kept), else one every 5 s while wet.
+	if (ftcore::leadwet::leadRainLogDue(LeadRainLog, bChanged, State.wetness > 0.f || LeadRain.soak > 0.f, DeltaSeconds))
+	{
+		const FVector At = GetActorLocation();
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("LEAD_RAIN t %.2f s exposure %.2f soak %.3f rain %.3f (intensity %.2f) flips %d cover map %s; at (%.0f, %.0f, %.0f) cm; last trace t %.2f s at (%.0f, %.0f), the one before at (%.0f, %.0f)."),
+			World ? World->GetTimeSeconds() : 0.0, LeadRain.exposure, LeadRain.soak, State.wetness, State.intensity, LeadRainLog.flips,
+			(Cover && Cover->IsActive()) ? TEXT("on") : TEXT("off"), At.X, At.Y, At.Z, LeadRainTraceTime, LeadRainTraceAt.X, LeadRainTraceAt.Y,
+			LeadRainTracePrevAt.X, LeadRainTracePrevAt.Y);
+	}
+#else
+	(void)bChanged;
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+void AFTExploreCharacter::LogLeadCoverSet()
+{
+	// The cover map draws render geometry; the lead's trace hits collision. This lists what the map would draw that the
+	// trace cannot hit (it hits only WorldStatic/WorldDynamic objects with query collision, complex), and drawn meshes
+	// that are not static meshes (the trace skips them). Once, in a rainy run; what was loaded is said with it.
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	int32 Actors = 0, Drawn = 0, Hittable = 0, QueryOff = 0, ObjectType = 0, NoBody = 0, NoShapes = 0, SimpleOnly = 0, Other = 0;
+	FString First;
+	int32 Named = 0;
+	auto Note = [&](const UPrimitiveComponent* C, const TCHAR* Why)
+	{
+		if (Named < 8)
+		{
+			const FBox B = C->Bounds.GetBox();
+			First += FString::Printf(TEXT("%s%s.%s (%s, z %.1f..%.1f m)"), Named ? TEXT("; ") : TEXT(""), *GetNameSafe(C->GetOwner()), *C->GetName(), Why,
+				B.Min.Z * 0.01, B.Max.Z * 0.01);
+			++Named;
+		}
+	};
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		++Actors;
+		TInlineComponentArray<UMeshComponent*> Meshes(*It);
+		for (const UMeshComponent* Comp : Meshes)
+		{
+			if (Comp == nullptr || Comp->IsA<USkinnedMeshComponent>() || !Comp->IsVisible() || Comp->bHiddenInGame)
+			{
+				continue;
+			}
+			if (!Comp->IsA<UStaticMeshComponent>())
+			{
+				++Other;
+				Note(Comp, TEXT("drawn, not a static mesh"));
+				continue;
+			}
+			if (!CoverDrawn(Comp))
+			{
+				continue; // translucent: the map leaves it out too
+			}
+			++Drawn;
+			const ECollisionChannel Type = Comp->GetCollisionObjectType();
+			const UBodySetup* Body = const_cast<UMeshComponent*>(Comp)->GetBodySetup() /* not const in the engine; read only */;
+			if (!Comp->IsQueryCollisionEnabled())
+			{
+				++QueryOff;
+				Note(Comp, TEXT("query collision off"));
+			}
+			else if (Type != ECC_WorldStatic && Type != ECC_WorldDynamic)
+			{
+				++ObjectType;
+				Note(Comp, TEXT("object type not WorldStatic/WorldDynamic"));
+			}
+			else if (!Body)
+			{
+				++NoBody;
+				Note(Comp, TEXT("no body setup"));
+			}
+			else if (Body->GetCollisionTraceFlag() == CTF_UseSimpleAsComplex ? Body->AggGeom.GetElementCount() == 0
+																				 : (Body->TriMeshGeometries.Num() == 0 && Body->AggGeom.GetElementCount() == 0))
+			{
+				++NoShapes;
+				Note(Comp, TEXT("no collision shapes"));
+			}
+			else if (Body->GetCollisionTraceFlag() != CTF_UseSimpleAsComplex && Body->TriMeshGeometries.Num() == 0)
+			{
+				++SimpleOnly;
+				Note(Comp, TEXT("simple shapes only, no triangle mesh"));
+			}
+			else
+			{
+				++Hittable;
+			}
+		}
+	}
+	UE_LOG(LogForgottenThird, Display,
+		TEXT("LEAD_COVER_SET at %.1f s, %d actors loaded: %d drawn opaque static meshes, %d the lead's trace can hit, %d it cannot (query collision off %d, object type %d, no body %d, no shapes %d), %d with simple shapes only (a complex trace may miss them); %d other drawn meshes it skips. First: %s."),
+		World->GetTimeSeconds(), Actors, Drawn, Hittable, QueryOff + ObjectType + NoBody + NoShapes, QueryOff, ObjectType, NoBody, NoShapes, SimpleOnly, Other,
+		First.IsEmpty() ? TEXT("none") : *First);
+}
+#endif
 
 void AFTExploreCharacter::ShowLeadWet(float Weather, float DeltaSeconds)
 {
@@ -6193,7 +6644,24 @@ void AFTExploreCharacter::ShowLeadWet(float Weather, float DeltaSeconds)
 	// The wet-skin amount, eased; it goes to the materials ShowWetness gathered (any skin is wet only when the cloth is,
 	// so they are there) and to the hair without a wet groom.
 	const float Target = ftcore::leadwet::skin(Weather);
-	SkinWetEased = ftcore::leadwet::ease(SkinWetEased, Target, DeltaSeconds);
+	SkinWetEased = ftcore::leadwet::shownSkin(SkinWetEased, Target, DeltaSeconds, bSkinWetSnap);
+#if !UE_BUILD_SHIPPING
+	// Proof log (captures only): the shown skin on the first show after each look and about half a second later, so a
+	// start in the rain can be read for a snap (the first look eases, a later one lands at the member's soak).
+	if (SkinLogStage < 2)
+	{
+		const UWorld* World = GetWorld();
+		const double Now = World ? World->GetTimeSeconds() : 0.0;
+		if (SkinLogStage == 0 || Now >= SkinLogAt + 0.5)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("SKIN_LOOK %s: look %d, snap %d, surface %.2f, target %.3f, shown %.3f at %.2f s."),
+				SkinLogStage == 0 ? TEXT("first show") : TEXT("0.5 s on"), LooksWorn, bSkinWetSnap ? 1 : 0, Weather, Target, SkinWetEased, Now);
+			SkinLogAt = SkinLogStage == 0 ? Now : SkinLogAt;
+			++SkinLogStage;
+		}
+	}
+#endif
+	bSkinWetSnap = false;
 	const float Skin = SkinWetEased;
 	// Written when it has moved enough, and once more when it reaches its target (so the last small step lands).
 	const bool bChanged = FMath::Abs(Skin - SkinWetShown) > 0.004f || (Skin == Target && Skin != SkinWetShown);

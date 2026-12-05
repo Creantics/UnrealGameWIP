@@ -355,6 +355,43 @@ bool massingKitPlacement(const MassingBox& box, double side, const MassingVec& m
     return true;
 }
 
+MassingKitSize massingKitSizeCheck(const MassingKitPlace& place) {
+    const double f[3] = {std::fabs(place.scale.x), std::fabs(place.scale.y), std::fabs(place.scale.z)};
+    MassingKitSize out;
+    const double lo = std::min(f[0], std::min(f[1], f[2]));
+    const double hi = std::max(f[0], std::max(f[1], f[2]));
+    if (!(lo > 0.0)) {
+        out.ratio = 0.0;
+        out.fail = true;
+        out.issue = MassingKitSizeIssue::NoSize;
+        return out;
+    }
+    out.ratio = hi / lo;
+    double farthest = -1.0;
+    for (int a = 0; a < 3; ++a) {
+        const double off = std::fabs(f[a] - 0.5 * (f[(a + 1) % 3] + f[(a + 2) % 3]));
+        if (off > farthest) {
+            farthest = off;
+            out.stretchAxis = a;
+        }
+    }
+    // 1e-9 over the limit: a ratio the factors' rounding lifts past 1.10 by an ulp (2.2 / 2.0) is at the limit.
+    if (out.ratio > kMassingKitStretchMax + 1e-9) {
+        out.fail = true;
+        out.issue = MassingKitSizeIssue::Stretch;
+    }
+    return out;
+}
+
+const char* massingKitSizeReason(MassingKitSizeIssue issue) {
+    switch (issue) {
+    case MassingKitSizeIssue::None: return "its scale is even within the limit";
+    case MassingKitSizeIssue::Stretch: return "stretched: its largest scale factor over its smallest exceeds the limit";
+    case MassingKitSizeIssue::NoSize: return "a scale factor is 0: it has no size on that axis";
+    }
+    return "unknown";
+}
+
 namespace {
 
 // The flat boxes `include` marks, in order, and for each box the flat ones it shares a top with: stated tops within

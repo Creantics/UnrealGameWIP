@@ -116,6 +116,7 @@ add_library(ftcore STATIC
     src/WorldClock.cpp
     src/WorldChecks.cpp
     src/Roads.cpp
+    src/Interior.cpp
     src/WaterBodies.cpp
     src/WetPrints.cpp
     src/RoadGraph.cpp
@@ -418,6 +419,11 @@ if(FTCORE_BUILD_TESTS)
         tests/test_world_layout.cpp
         tests/test_terrain.cpp
         tests/test_massing_plan.cpp
+        tests/test_massing_kit_size.cpp
+        tests/test_greybox.cpp
+        tests/test_import_gate.cpp
+        tests/test_import_replace.cpp
+        tests/test_delete_guard.cpp
         tests/test_massing_props.cpp
         tests/test_massing_dress.cpp
         tests/test_massing_layout.cpp
@@ -450,6 +456,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_world_clock.cpp
         tests/test_world_checks.cpp
         tests/test_roads.cpp
+        tests/test_interior.cpp
         tests/test_water_bodies.cpp
         tests/test_wet_prints.cpp
         tests/test_water_exits.cpp
@@ -525,6 +532,8 @@ if(FTCORE_BUILD_TESTS)
         tests/test_garment_detail.cpp
         tests/test_look_review.cpp
         tests/test_lead_wet.cpp
+        tests/test_cloth_drive.cpp
+        tests/test_flag_number.cpp
         tests/test_skip.cpp
         tests/test_story.cpp
         tests/test_story_chain.cpp

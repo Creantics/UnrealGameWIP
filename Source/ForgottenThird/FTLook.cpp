@@ -714,7 +714,11 @@ int32 FTLook::AddPieces(AActor& Owner, USkeletalMeshComponent& Body, const TArra
 		Piece->bCollideWithEnvironment = true; // cloth pieces (FTBuildCloth) also push off the level, not just the body
 		const bool bHasCloth = PieceMesh->GetMeshClothingAssets().Num() > 0;
 		// -CapeStatic (off by default): a cloth piece named *Cape* is worn as its skinned mesh, with no cloth actors at all.
+#if !UE_BUILD_SHIPPING
 		static const bool bCapeStatic = FParse::Param(FCommandLine::Get(), TEXT("CapeStatic"));
+#else
+		constexpr bool bCapeStatic = false; // a dev switch: never in a shipped build
+#endif
 		const bool bStatic = bHasCloth && bCapeStatic && Name.Contains(TEXT("Cape"));
 		if (bStatic)
 		{
@@ -1072,7 +1076,8 @@ int32 FTLook::ShowWet(AActor& Owner, FFTWetState& State, const ftcore::WaterWetn
 			Swapped, Surface);
 	}
 	const float Target = ftcore::leadwet::skin(Surface);
-	State.SkinEased = ftcore::leadwet::ease(State.SkinEased, Target, DeltaSeconds);
+	State.SkinEased = State.bSkinSnap ? Target : ftcore::leadwet::ease(State.SkinEased, Target, DeltaSeconds);
+	State.bSkinSnap = false;
 	const float Skin = State.SkinEased;
 	const bool bChanged = FMath::Abs(Skin - State.SkinShown) > 0.004f || (Skin == Target && Skin != State.SkinShown);
 	if (!State.bMade || !bChanged)

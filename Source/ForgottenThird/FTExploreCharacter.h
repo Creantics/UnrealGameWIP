@@ -97,6 +97,8 @@
 #include "ftcore/DodgeRoll.h"
 #include "ftcore/HeldUpJump.h"
 #include "ftcore/LedgeHang.h"
+#include "ftcore/LeadWet.h"
+#include "ftcore/RainCover.h"
 #include "ftcore/StillCam.h"
 #include "ftcore/Swim.h"
 #include "ftcore/UiPartyScreen.h"
@@ -295,7 +297,7 @@ private:
 	// Traversal: finds what is ahead (FTTraversalProbe::Probe from the feet along the facing; false: nothing to go over or
 	// onto; bAir: a deep top to catch, In the way into its face), starts a traversal (false: none fits; bLog says why),
 	// carries the body along one under way, and builds -LocoVaultWall's (or -LocoCatch's) course.
-	bool ProbeObstacle(const ftcore::TraversalSet& Set, bool bAir, ftcore::TraversalObstacle& Out, FVector& In) const;
+	bool ProbeObstacle(const ftcore::TraversalSet& Set, bool bAir, ftcore::TraversalObstacle& Out, FVector& In, bool* OutBlocker = nullptr) const;
 	bool TryTraverse(bool bLog);
 	// Starts a catch (false: not in the air, mid-traversal, crouched, not asked for, or none fits or is in reach yet; bLog
 	// says the last two, once a flight each).
@@ -324,6 +326,7 @@ private:
 	void FixExposure(float Bias);
 	void GreyGround();
 #if !UE_BUILD_SHIPPING
+	void AddPortraitCard(); // -ExplorePortraitCard
 	void Nightfall(); // -ExploreNight
 	void SoakForReview(); // -ExploreWet
 #endif
@@ -343,12 +346,23 @@ private:
 	int32 SoakSwapStage = 0;
 	bool bSoakSwapBefore = false;
 	FTimerHandle SoakSwapTimer;
+	// -ExploreSwitchReview=<soak>@<switch s>[,<switch s>...]: review only (see the .cpp).
+	void SwitchForReview();
+	void LogSwitchReview(const TCHAR* Stage);
+	float SwitchReviewAt = -1.f;
+	float SwitchReviewTimes[4] = {}; // game times of the switches, rising
+	int32 SwitchReviewCount = 0;
+	int32 SwitchReviewDone = 0;
+	FTimerHandle SwitchReviewTimer;
 	// -StillCam=x,y,z,yaw,pitch,fov: review only (see the .cpp).
 	void HoldStillCam();
 	ftcore::StillCam StillCamView;
 	FTimerHandle StillCamTimer;
 	bool bStillCamHeld = false;
 #endif
+	// -StillCamLead (with -StillCam): the lead and what it wears stay in sight, a still of a move rather than of a place
+	// (the party is still hidden); each shot carries its index, so a yaw list of repeats is a sequence. Review only.
+	bool bStillCamLead = false;
 	void StepPortraitShots();
 	void HoldFaceAt(float Time);
 	void HoldBodyAt(float Time);
@@ -839,19 +853,43 @@ private:
 	float WetShown = 0.f;
 	float WetLineShown = 0.f;
 	float WetSiltShown = 0.f;
-	// The wet switch (ftcore/LeadWet.h): one weather value (ft.LeadWet; 0, the default, is no rain; below 0 follows the
-	// rain) soaks the cloth as the water does (through ShowWetness); the lead's surface wetness (that or its own water,
+	// The wet switch (ftcore/LeadWet.h): one weather value (ft.LeadWet; 0..1 forces it, 0 the default (dry); below 0,
+	// opt-in, follows the rain) soaks the cloth as the water does (through ShowWetness); the lead's surface wetness (that or its own water,
 	// whichever is wetter) wears the look's wet grooms and writes SkinWet (0..1) to the same dynamic materials, where the
 	// skin master smooths its up- and forward-facing open skin. The leads' MetaHuman skin takes it through its post-bake
 	// roughness and specular multipliers (their dry values kept in WetSkinDry, one per WetMaterials entry, -1 where the
 	// material has none); hair without a wet groom (a beard, brows) darkens and smooths through its own instances. The
 	// shown amount eases over 2 s. No drips.
 	float LeadWeather() const;
+	// The party's rain soak (ftcore::leadwet::LeadRain, stepped by leadRainStep): rain wets it only where the lead's head
+	// is open to the sky, by an upward collision trace every kCoverTraceS (TraceLeadCover). The trace runs with or without
+	// -RainCover: it needs no capture, only the cover's spec. Under cover the soak holds and dries at the rain's own rate.
+	// It is stepped in a played scene too (TickWater), not while the body is hidden. One value for the party: a lead
+	// switch keeps it, and the followers take it as their weather.
+	void StepLeadRain(float DeltaSeconds);
+	void ShowLeadWetness(float DeltaSeconds); // the water's soak under LeadWeather on the cloth and the surfaces
+	ftcore::leadwet::CoverAnswer TraceLeadCover(const ftcore::RainCoverSpec& Spec) const;
+	ftcore::leadwet::LeadRain LeadRain;
+#if !UE_BUILD_SHIPPING
+	ftcore::leadwet::LeadRainLog LeadRainLog;
+	FVector LeadRainTraceAt = FVector::ZeroVector;     // where the last trace ran
+	FVector LeadRainTracePrevAt = FVector::ZeroVector; // and the one before it (a flip's edge lies between them)
+	double LeadRainTraceTime = 0.0;
+	bool bLeadCoverSetLogged = false;
+	void LogLeadCoverSet(); // LEAD_COVER_SET: drawn meshes the trace can't hit, once 5 s into a rainy run
+#endif
 	void ShowLeadWet(float Weather, float DeltaSeconds);
 	void ShowHairWet(float Wet);
 	bool bGroomWet = false;
 	float SkinWetShown = 0.f;
 	float SkinWetEased = 0.f;
+	bool bSkinWetSnap = false; // a new look: the next show puts the skin at its target (the member's own soak), not eased
+	bool bLookWorn = false;    // a look has been worn (WearLook): only a later one snaps the skin (ftcore::leadwet::skinSnapOnLook)
+#if !UE_BUILD_SHIPPING
+	int32 LooksWorn = 0;       // SKIN_LOOK proof log: looks worn so far, the log's stage since the last one and its first time
+	int32 SkinLogStage = 2;
+	double SkinLogAt = 0.0;
+#endif
 	TArray<FVector2f> WetSkinDry;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UMaterialInstanceDynamic>> WetHairMaterials;
@@ -896,6 +934,12 @@ private:
 	float LeadGoRan = 0.f;
 	ftcore::HeldUpJump LeadGoTry;
 	TArray<FVector> LeadGoNext; // the scripted walk's further points, taken in turn as each is reached
+	// -LeadGoRoute=<x,y>@<s>[;<x,y>@<s>...]: at each game time (rising) the lead walks at that point (plan frame, as
+	// -LeadGo) and stands there until the next; up to six legs.
+	FVector LeadRouteTo[6];
+	float LeadRouteAt[6] = {};
+	int32 LeadRouteCount = 0;
+	int32 LeadRouteNext = 0;
 	// The held-up jump's events this frame (the release and the verdict, logged).
 	void LeadGoTryEvents(float Distance);
 	// What held the walk up, measured at a press (dev, not shipped): the top of what stands in the way ahead, over the
@@ -942,6 +986,8 @@ public:
 	void AddLeadGo(const FVector& To) { LeadGoNext.Add(To); }
 	const ftcore::WaterState& GetWaterState() const { return WaterNow; }
 	bool IsSwimming() const { return bSwimming; }
+	// The leads' weather value (ft.LeadWet, default 0 dry; below 0, opt-in, the rain), for the followers' wet switch (AFTExploreDirector::TickFollowers).
+	float GetLeadWeather() const { return LeadWeather(); }
 	// Under water (diving, under, surfacing) or being carried out by a rescue: the followers hold at the bank.
 	bool IsUnderWater() const { return bSwimUnder || bSwimRescue; }
 	// A start in the water (11-18 item 5: a scene or hold that begins in the sea): the lead put at At (cm; x and y) at its

@@ -34,6 +34,10 @@
 // AllowNanite gives the project material under each of Materials the Nanite usage (saving it), so a Nanite mesh
 // draws with it instead of the default material.
 //
+// Defer (UseProjectMasters, UsePropMasters, AllowNanite): null saves what each changed at once, as before; given, the
+// changed packages are added to it unsaved, for the caller to save once its guards pass (FTImportProp's import gate).
+// Count (CheckPropGloss): when given, the slots handed in, the materials checked and those failing.
+//
 // CompileErrors logs a master's compile errors for the current shader platform and returns how many.
 
 #include "CoreMinimal.h"
@@ -43,14 +47,24 @@
 
 class UMaterial;
 class UMaterialInterface;
+class UPackage;
 
 namespace FT
 {
+// What the gloss guard was handed and found (FTImportProp's import gate reads it).
+struct FGlossCount
+{
+	int32 Slots = 0;
+	int32 Checked = 0;
+	int32 Failed = 0;
+};
+
 bool CheckGlbFile(const TCHAR* Tag, const FString& Source, const ftcore::AssetRules& Rules);
-bool UseProjectMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials);
-bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, float Grime, bool bHeld);
-bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials);
-void AllowNanite(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials);
+bool UseProjectMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, TArray<UPackage*>* Defer = nullptr);
+bool UsePropMasters(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, float Grime, bool bHeld,
+	TArray<UPackage*>* Defer = nullptr);
+bool CheckPropGloss(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, FGlossCount* Count = nullptr);
+void AllowNanite(const TCHAR* Tag, TConstArrayView<UMaterialInterface*> Materials, TArray<UPackage*>* Defer = nullptr);
 int32 CompileErrors(const TCHAR* Tag, UMaterial* Master);
 const TCHAR* SkinMasterPath();
 } // namespace FT

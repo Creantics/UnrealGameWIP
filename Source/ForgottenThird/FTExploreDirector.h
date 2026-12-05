@@ -55,6 +55,7 @@
 
 #include "ftcore/Explore.h"
 #include "ftcore/Guard.h"
+#include "ftcore/LeadWet.h"
 #include "ftcore/Overworld.h"
 #include "ftcore/PartyTrail.h"
 #include "ftcore/WorldChecks.h"
@@ -162,8 +163,9 @@ public:
 	void Interact();
 
 	// From the pawn (AFTExploreCharacter): it switched to another lead, so the followers are spawned
-	// again in a line behind it; or it hid or showed them (hidden ones keep walking the trail).
-	void OnLeadChanged(const FString& Lead);
+	// again in a line behind it; or it hid or showed them (hidden ones keep walking the trail). Each member keeps its own
+	// soak: the old lead's is stored, the new lead takes its own back (ftcore::leadwet::PartyWet).
+	void OnLeadChanged(const FString& Lead, int32 OldLead, int32 NewLead);
 	// The followers spawned again now, about the lead where it is (AFTExploreCharacter::StartInWater); nothing if they
 	// are not spawned yet (the first tick spawns them). A held party stays held.
 	void RespawnFollowers(AFTExploreCharacter& Player);
@@ -176,6 +178,8 @@ public:
 	void SetPartyHeld(bool bHold);
 	bool IsPartyHeld() const { return bPartyHeld; }
 	const TArray<TObjectPtr<AFTPartyFollower>>& GetFollowers() const { return Followers; }
+	// Each follower's place in the party (its PartyLooks index), beside GetFollowers.
+	const ftcore::leadwet::FollowerRoster& GetFollowerRoster() const { return Roster; }
 	// This map's in-place cutscene host (null before BeginPlay, or when it could not spawn).
 	const AFTCutsceneDirector* GetCutsceneDirector() const;
 	// The big world's layout (null off a big world: on the Explore map and the overworld), and a district's spawn:
@@ -330,8 +334,12 @@ private:
 	void SpawnFollowers(AFTExploreCharacter& Player);
 	void PlaceFollowers(AFTExploreCharacter& Player, float DeltaSeconds);
 	void ClearFollowers();
+	// Stores a member's soak (PartyWetness) at game time Now; warns when the member is past those kept.
+	void StoreSoak(int32 Member, const ftcore::WaterWetness& Soak, double Now);
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AFTPartyFollower>> Followers;
+	ftcore::leadwet::FollowerRoster Roster; // each follower's walk place (ft.PartyWet's slot) and party member, beside Followers
+	ftcore::leadwet::PartyWet PartyWetness; // every member's soak, stored when the followers are cleared
 	ftcore::PartyTrail Trail;
 	TArray<ftcore::PartySlot> Slots; // each follower's place: behind, to one side, a beat late
 	uint32 LeadTurns = 0;       // the lead's turns begun, last seen

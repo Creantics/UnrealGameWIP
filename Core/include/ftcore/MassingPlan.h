@@ -210,6 +210,20 @@ struct MassingKitPlace {
 FTCORE_API bool massingKitPlacement(const MassingBox& box, double side, const MassingVec& meshMin, const MassingVec& meshMax,
                                     bool fitFootprint, double turnDeg, double dz, MassingKitPlace& out);
 
+// A kit piece's scale after massingKitPlacement: it fails when its largest scale factor over its smallest (by size,
+// so a mirrored axis counts by its magnitude) exceeds kMassingKitStretchMax, or when a factor is 0. stretchAxis is the
+// axis (0 x, 1 y, 2 z) furthest from the mean of the other two. A piece at its own size (scale 1) always passes.
+inline constexpr double kMassingKitStretchMax = 1.10;
+enum class MassingKitSizeIssue : std::uint8_t { None, Stretch, NoSize };
+struct MassingKitSize {
+    double ratio = 1.0;
+    int stretchAxis = -1;
+    bool fail = false;
+    MassingKitSizeIssue issue = MassingKitSizeIssue::None;
+};
+FTCORE_API MassingKitSize massingKitSizeCheck(const MassingKitPlace& place);
+FTCORE_API const char* massingKitSizeReason(MassingKitSizeIssue issue);
+
 // The world's 1 m height field (a raw grid of 16-bit samples, south-west corner first, rows running
 // north) as an Unreal Landscape takes it: a square whose side is the smallest quadsPerComponent * n + 1
 // that holds both of the grid's sides, the grid's last column and row repeated east and north to fill
