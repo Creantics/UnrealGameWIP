@@ -33,6 +33,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
+#include "ftcore/DeleteGuard.h"
 #include "ftcore/GarmentDetail.h"
 #include "ftcore/LookReview.h"
 #include "ftcore/SkinDetail.h"
@@ -362,22 +363,30 @@ FString PackageFile(const FString& Package)
 }
 
 // The old asset files, moved aside (to <file>.ftold, which the asset registry ignores) while the new ones are built.
-// Unless Commit() is called, the destructor deletes whatever was written in their place and moves them back.
+// Unless Commit() is called, the destructor deletes whatever was written in their place and moves them back. Every file is
+// made a full path when added, and every delete and move goes through ftcore::deletePathAllowed against the full Content
+// folder: an empty or relative path (the process's working folder) or one outside Content is never deleted or moved.
 class FSetAside
 {
 public:
+	FSetAside()
+		: Root(FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir()))
+	{
+	}
+	FSetAside(const FSetAside&) = delete;
+	FSetAside& operator=(const FSetAside&) = delete;
+
 	~FSetAside()
 	{
-		IFileManager& Files = IFileManager::Get();
 		for (const FString& File : Moved)
 		{
 			if (bCommitted)
 			{
-				Files.Delete(*(File + TEXT(".ftold")), false, true, true);
+				DeleteOne(File + TEXT(".ftold"));
 				continue;
 			}
-			Files.Delete(*File, false, true, true);
-			if (!Files.Move(*File, *(File + TEXT(".ftold"))))
+			DeleteOne(File);
+			if (!MoveOne(File, File + TEXT(".ftold")))
 			{
 				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: couldn't put back %s (left as %s.ftold)."), *File, *File);
 			}
@@ -386,7 +395,7 @@ public:
 		{
 			for (const FString& File : Created)
 			{
-				Files.Delete(*File, false, true, true); // saved by this run with nothing before it
+				DeleteOne(File); // saved by this run with nothing before it
 			}
 			if (!Moved.IsEmpty() || !Created.IsEmpty())
 			{
@@ -397,15 +406,22 @@ public:
 	}
 
 	// Moves the file aside when it exists, else notes it as new (removed if the build fails); false (logged) when it
-	// can't be. A .ftold left by a run that was killed is the last good copy: it is put back first.
-	bool Add(const FString& File)
+	// can't be. A .ftold left by a run that was killed is the last good copy: it is put back first. A file that is not a
+	// full path under Content (made full here first) is refused before anything is touched.
+	bool Add(const FString& InFile)
 	{
 		IFileManager& Files = IFileManager::Get();
+		const FString File = FPaths::ConvertRelativePathToFull(InFile);
 		const FString Old = File + TEXT(".ftold");
+		if (InFile.IsEmpty() || !Allowed(File) || !Allowed(Old))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: the asset file '%s' is not a full path under %s; nothing set aside."), *InFile, *Root);
+			return false;
+		}
 		if (Files.FileExists(*Old))
 		{
-			Files.Delete(*File, false, true, true);
-			if (Files.FileExists(*File) || !Files.Move(*File, *Old))
+			DeleteOne(File);
+			if (Files.FileExists(*File) || !MoveOne(File, Old))
 			{
 				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: %s.ftold from an earlier run couldn't be put back; restore it by hand."), *File);
 				return false;
@@ -417,7 +433,7 @@ public:
 			Created.Add(File);
 			return true;
 		}
-		if (!Files.Move(*(File + TEXT(".ftold")), *File))
+		if (!MoveOne(Old, File))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: couldn't set aside %s."), *File);
 			return false;
@@ -429,6 +445,42 @@ public:
 	void Commit() { bCommitted = true; }
 
 private:
+	// ftcore::deletePathAllowed against the full Content folder, both full paths: an asset file or its .ftold, never the
+	// folder, never an empty or relative path.
+	bool Allowed(const FString& Path) const
+	{
+		return ftcore::deletePathAllowed(std::string_view(TCHAR_TO_UTF8(*Path)), std::string_view(TCHAR_TO_UTF8(*Root)));
+	}
+
+	// One file deleted (true when gone or never there), only when it passes the guard.
+	bool DeleteOne(const FString& Path) const
+	{
+		const bool bAllowed = Allowed(Path);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildGarment: delete '%s' (root %s): guard %s."), *Path, *Root,
+			bAllowed ? TEXT("allowed") : TEXT("refused"));
+		if (!bAllowed)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: %s is not a full path under %s; not deleted."), *Path, *Root);
+			return false;
+		}
+		return IFileManager::Get().Delete(*Path, false, true, true);
+	}
+
+	// One file moved (To from From), only when both pass the guard.
+	bool MoveOne(const FString& To, const FString& From) const
+	{
+		const bool bAllowed = Allowed(To) && Allowed(From);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildGarment: move '%s' to '%s' (root %s): guard %s."), *From, *To, *Root,
+			bAllowed ? TEXT("allowed") : TEXT("refused"));
+		if (!bAllowed)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildGarment: %s or %s is not a full path under %s; not moved."), *To, *From, *Root);
+			return false;
+		}
+		return IFileManager::Get().Move(*To, *From);
+	}
+
+	FString Root;
 	TArray<FString> Moved;
 	TArray<FString> Created;
 	bool bCommitted = false;
@@ -933,6 +985,8 @@ int32 UFTBuildGarmentCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
 	using namespace FTGarmentBuild;
+	UE_LOG(LogForgottenThird, Display, TEXT("%s: process working folder %s; an empty path resolves to %s."), TEXT("FTBuildGarment"),
+		*FPlatformProcess::GetCurrentWorkingDirectory(), *FPaths::ConvertRelativePathToFull(FString()));
 	FString DumpDir;
 	FParse::Value(*Params, TEXT("DumpDir="), DumpDir);
 	if (!FApp::CanEverRender())

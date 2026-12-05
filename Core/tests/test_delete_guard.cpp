@@ -71,12 +71,73 @@ TEST_CASE("delete guard: a map file and its set-aside copy under the maps folder
     CHECK_FALSE(deletePathAllowed(".ftold", kMaps));
 }
 
+TEST_CASE("delete guard: a garment or rig package file and its set-aside copy under Content") {
+    // The garment set-aside and the rig's moved clip: package files made full, judged against the full Content folder.
+    constexpr const char* kContent = "D:/proj/Content";
+    CHECK(deletePathAllowed("D:/proj/Content/Characters/Shared/Materials/Garment/M_FTGarment.uasset", kContent));
+    CHECK(deletePathAllowed("D:/proj/Content/Characters/Shared/Materials/Garment/M_FTGarment.uasset.ftold", kContent));
+    CHECK(deletePathAllowed("D:/proj/Content/Combat/BeatAnims/Lead/lead_jab.uasset", kContent));
+    CHECK_FALSE(deletePathAllowed("D:/proj/Content/", "D:/proj/Content/"));  // the Content folder itself
+    // A package file as the engine first gives it (relative to the engine's binaries) is refused until it is made full.
+    CHECK_FALSE(deletePathAllowed("../../../../../proj/Content/Characters/M_FTGarment.uasset", kContent));
+    // An empty package name gives an empty file and ".ftold" alone: both refused.
+    CHECK_FALSE(deletePathAllowed("", kContent));
+    CHECK_FALSE(deletePathAllowed(".ftold", kContent));
+    // A package mounted outside the project's Content (an engine or plugin folder) is not under it.
+    CHECK_FALSE(deletePathAllowed("E:/Engine/Content/Animation/Old.uasset", kContent));
+    CHECK_FALSE(deletePathAllowed("D:/proj/Plugins/FTLook/Content/Old.uasset", kContent));
+    CHECK_FALSE(deletePathAllowed("D:/proj/ContentOld/Old.uasset", kContent));
+}
+
+TEST_CASE("still guard: an eye still's own .png file under its own folder") {
+    constexpr const char* kOut = "D:/prod/round_s2/";
+    CHECK(stillDeleteAllowed("D:/prod/round_s2/ko_land1.png", "D:/prod/round_s2"));
+    CHECK(stillDeleteAllowed("D:\\prod\\round_s2\\ko_land1.png", "D:\\prod\\round_s2"));
+    CHECK(stillDeleteAllowed("D:/prod/round_s2/still_high.PNG", kOut));  // letters without case
+    CHECK(stillDeleteAllowed("D:/prod/round_s2/sub/eye_2.png", kOut));   // a later eye's name with a folder under the root
+    CHECK(stillDeleteAllowed("/prod/round_s2/a.png", "/prod/round_s2"));  // a rooted path
+}
+
+TEST_CASE("still guard: an empty, relative or whole-drive still is never deleted") {
+    CHECK_FALSE(stillDeleteAllowed("", ""));                       // no -WorldEyeShot: no file, no folder
+    CHECK_FALSE(stillDeleteAllowed("ko_land1.png", ""));           // a bare name: the working folder's file
+    CHECK_FALSE(stillDeleteAllowed("round_s2/ko_land1.png", "round_s2"));
+    CHECK_FALSE(stillDeleteAllowed("D:ko_land1.png", "D:"));       // the drive's current folder
+    CHECK_FALSE(stillDeleteAllowed("D:/ko_land1.png", "D:"));      // a still at a drive's top: the root "D:" is no root
+    CHECK_FALSE(stillDeleteAllowed("/ko_land1.png", ""));
+}
+
+TEST_CASE("still guard: only a named .png file, never a folder or another kind of file") {
+    constexpr const char* kOut = "D:/prod/round_s2";
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2", kOut));             // the folder itself
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/.png", kOut));        // no name before the extension
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/s2b_note.txt", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/ue_ko_land1.log", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/ko_land1.png.bak", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/ko_land1png", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/eyes.png/", kOut));   // a folder named like a still
+}
+
+TEST_CASE("still guard: a later eye's name may not leave the first still's folder") {
+    constexpr const char* kOut = "D:/prod/round_s2";
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/../round_s1/ko_ctl1.png", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/./a.png", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s1/ko_ctl1.png", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2x/a.png", kOut));
+    CHECK_FALSE(stillDeleteAllowed("D:/prod/round_s2/a.png", "D:/prod/x/../round_s2"));
+}
+
 TEST_CASE("delete guard: judging allocates nothing") {
     const ftcore_test::AllocStats before = ftcore_test::allocStats();
     const bool a = deletePathAllowed("D:/proj/Saved/FTImportSetAside/P01", kRoot);
     const bool b = deletePathAllowed("", kRoot);
+    const bool c = stillDeleteAllowed("D:/prod/round_s2/ko_land1.png", "D:/prod/round_s2");
+    const bool d = stillDeleteAllowed("", "");
     const ftcore_test::AllocStats after = ftcore_test::allocStats();
     CHECK(a);
     CHECK_FALSE(b);
+    CHECK(c);
+    CHECK_FALSE(d);
     CHECK(after.count == before.count);
 }

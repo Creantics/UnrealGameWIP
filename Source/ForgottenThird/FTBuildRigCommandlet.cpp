@@ -28,6 +28,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "ftcore/AnimImport.h"
+#include "ftcore/DeleteGuard.h"
 #include "ftcore/TwistBake.h"
 
 namespace
@@ -1124,7 +1125,20 @@ bool TwistProbe(USkeletalMesh& Mesh, const FString& Dest)
 UAnimSequence* MoveClip(UAnimSequence& Clip, const FString& PackagePath)
 {
 	UPackage* Old = Clip.GetOutermost();
-	const FString OldFile = FPackageName::LongPackageNameToFilename(Old->GetName(), FPackageName::GetAssetPackageExtension());
+	// The old package's file, made full and judged by ftcore::deletePathAllowed against the full Content folder before
+	// anything moves: an empty or relative path (the process's working folder) or a file outside Content is never deleted.
+	const FString OldFile = FPaths::ConvertRelativePathToFull(
+		FPackageName::LongPackageNameToFilename(Old->GetName(), FPackageName::GetAssetPackageExtension()));
+	const FString ContentRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir());
+	const bool bOldAllowed = ftcore::deletePathAllowed(std::string_view(TCHAR_TO_UTF8(*OldFile)), std::string_view(TCHAR_TO_UTF8(*ContentRoot)));
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildRig: delete '%s' (root %s) after the move: guard %s."), *OldFile, *ContentRoot,
+		bOldAllowed ? TEXT("allowed") : TEXT("refused"));
+	if (!bOldAllowed)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildRig: %s is not a full path under %s; %s not moved, nothing deleted."), *OldFile,
+			*ContentRoot, *Clip.GetPathName());
+		return nullptr;
+	}
 	UPackage* Package = CreatePackage(*PackagePath);
 	Package->FullyLoad();
 	const FName Name(FPackageName::GetShortName(PackagePath));
@@ -1483,6 +1497,8 @@ UFTBuildRigCommandlet::UFTBuildRigCommandlet()
 int32 UFTBuildRigCommandlet::Main(const FString& Params)
 {
 #if WITH_EDITOR
+	UE_LOG(LogForgottenThird, Display, TEXT("%s: process working folder %s; an empty path resolves to %s."), TEXT("FTBuildRig"),
+		*FPlatformProcess::GetCurrentWorkingDirectory(), *FPaths::ConvertRelativePathToFull(FString()));
 	FString CompareList;
 	if (FParse::Value(*Params, TEXT("ComparePose="), CompareList, false))
 	{
