@@ -58,7 +58,8 @@ TEST_CASE("greybox: a landmark id beats its kind, and an enterable id beats a bu
 
 TEST_CASE("greybox: kinds laid on the ground are ground, kinds the player climbs are enterable, others are buildings") {
     for (const char* k : {"patch", "gutter", "kerb"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Ground);
-    for (const char* k : {"ramp", "landing", "stand", "deck"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Enterable);
+    for (const char* k : {"ramp", "landing", "stand", "deck", "grey_room_floor"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Enterable);
+    CHECK(greyClassOf(row("X", "grey_room"), marks()) == GreyClass::Building); // a grey room's walls and slabs
     for (const char* k : {"kit", "wall", "cliff", "pier", "unknown-kind", ""}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);
 }
 

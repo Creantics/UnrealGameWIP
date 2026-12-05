@@ -1,5 +1,6 @@
 // GreyRoom: rooms for the grey build, carved into a host box or drawn as a shell (made-up ids and numbers only).
 #include "ftcore/GreyRoom.h"
+#include "ftcore/Greybox.h"
 
 #include <ostream> // doctest prints std::string_view through operator<<
 #include <doctest/doctest.h>
@@ -739,4 +740,105 @@ TEST_CASE("grey room e3: a round room meets other shells by its circle; its keep
     posts.push_back(box("POST-R", "slab", 208.5, -91.5, 1.0, 1.0, 3.0, 9.0));
     CHECK(contains(build(roundRow("-"), posts).plans[0].why, "inside its clear volume not kept: POST-R"));
     CHECK(build(roundRow("-", "POST-R"), posts).plans[0].fate == GreyRoomFate::Shell);
+}
+
+TEST_CASE("grey room m: the rooms go into the boxes: a carved host leaves the build, every piece is a row of its own") {
+    auto boxes = world();
+    const std::string body = carvedRow("RM-01", "stair:ceiling:4:8:1.2:2:none") + "RM-02,ANC-A,none,6,8,3,-,-,-,-,-,anchor,-,-,box,-,yes\n";
+    const GreyRooms r = build(body, boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(r.plans[1].fate == GreyRoomFate::Shell);
+    REQUIRE(r.hosts.size() == 1);
+    const std::size_t before = boxes.size();
+    std::string error;
+    REQUIRE(greyRoomsIntoBoxes(r, boxes, &error));
+    REQUIRE(boxes.size() == before + r.pieces.size());
+    const GreyMarks marks;
+    CHECK(boxes[r.hosts[0]].source == MassingSource::Proxy);
+    CHECK(massingRole(boxes[r.hosts[0]]) == MassingRole::Proxy);
+    CHECK(greyClassOf(boxes[r.hosts[0]], marks) == GreyClass::Skip);
+    CHECK(greyClassOf(boxes[1], marks) == GreyClass::Skip); // the shell's anchor stays as it was: an interior, not built
+    int solids = 0, linings = 0, runs = 0;
+    for (std::size_t k = 0; k < r.pieces.size(); ++k) {
+        const MassingBox& b = boxes[before + k];
+        CAPTURE(b.id);
+        CHECK(b.id.find('/') == std::string::npos);
+        CHECK(b.cx == doctest::Approx(r.pieces[k].box.cx));
+        CHECK(b.z1 == doctest::Approx(r.pieces[k].box.z1));
+        CHECK(massingVisible(massingRole(b)));
+        switch (r.pieces[k].kind) {
+        case GreyPieceKind::Solid:
+            ++solids;
+            CHECK(greyClassOf(b, marks) == GreyClass::Building);
+            break;
+        case GreyPieceKind::Lining:
+            ++linings;
+            CHECK(greyClassOf(b, marks) == GreyClass::Enterable);
+            break;
+        case GreyPieceKind::Run:
+            ++runs;
+            CHECK(b.sloped);
+            CHECK(greyClassOf(b, marks) == GreyClass::Enterable);
+            break;
+        }
+    }
+    CHECK(solids > 6);
+    CHECK(linings == 2);
+    CHECK(runs == 1);
+    CHECK(boxes[before].id.rfind("HOST-A_P", 0) == 0);
+    // The list the build checks its counts by sees the same: the host gone, the pieces in.
+    std::vector<GreyBox> listed;
+    greyboxList(boxes, marks, nullptr, listed);
+    const GreyCounts n = greyCounts(listed);
+    CHECK(n.n[static_cast<int>(GreyClass::Building)] == solids); // the anchors are interiors and HOST-A a proxy now
+    CHECK(n.n[static_cast<int>(GreyClass::Enterable)] == linings + runs);
+}
+
+TEST_CASE("grey room n: a round room's ring pieces and floor strips go in as turned boxes, each listed at its own yaw") {
+    auto boxes = roundWorld();
+    const GreyRooms r = build(roundRow("door:B90:-:2:2.5:0:out"), boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Shell);
+    std::string error;
+    REQUIRE(greyRoomsIntoBoxes(r, boxes, &error));
+    std::vector<GreyBox> listed;
+    greyboxList(boxes, GreyMarks{}, nullptr, listed);
+    REQUIRE(listed.size() == r.pieces.size()); // the anchor is an interior: not built
+    int turned = 0, strips = 0;
+    for (std::size_t k = 0; k < listed.size(); ++k) {
+        CAPTURE(listed[k].id);
+        CHECK(listed[k].yaw == doctest::Approx(massingEngineYaw(r.pieces[k].box.rot)));
+        turned += std::fabs(std::remainder(r.pieces[k].box.rot - r.plans[0].rot, 90.0)) > 1e-6 ? 1 : 0;
+        strips += listed[k].cls == GreyClass::Enterable ? 1 : 0;
+    }
+    CHECK(turned > 0);   // ring pieces off the room's own quarter turns
+    CHECK(strips > 1);   // the floor lining as strips: /FLOOR, /FLOOR2 and on
+    bool floor2 = false;
+    for (const GreyBox& g : listed) floor2 = floor2 || g.id == "RM-01_FLOOR2";
+    CHECK(floor2);
+}
+
+TEST_CASE("grey room o: an id the pieces would take twice, or one a row already has, refuses and changes nothing") {
+    auto boxes = world();
+    const GreyRooms r = build(carvedRow("RM-01", "-"), boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(!r.pieces.empty());
+    auto taken = boxes;
+    std::string id = r.pieces[0].box.id;
+    for (char& c : id) c = c == '/' ? '_' : c;
+    taken.push_back(box(id.c_str(), "slab", 500.0, 500.0, 1.0, 1.0, 0.0, 1.0));
+    const auto kept = taken;
+    std::string error;
+    CHECK_FALSE(greyRoomsIntoBoxes(r, taken, &error));
+    CHECK(contains(error, "is already a row's"));
+    REQUIRE(taken.size() == kept.size());
+    CHECK(taken[0].source == kept[0].source);
+    GreyRooms twice = r;
+    twice.pieces.push_back(twice.pieces[0]);
+    CHECK_FALSE(greyRoomsIntoBoxes(twice, boxes, &error));
+    CHECK(contains(error, "is used twice"));
+    GreyRooms stray = r;
+    stray.hosts.push_back(99);
+    CHECK_FALSE(greyRoomsIntoBoxes(stray, boxes, &error));
+    CHECK(contains(error, "not a row"));
+    CHECK(boxes.size() == world().size());
 }

@@ -1177,6 +1177,44 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
     }
 }
 
+// The rooms into the grey build's boxes: each carved host leaves the build (its source becomes Proxy, a reference that
+// is never built: massingRole), and every piece is appended as a row of its own, in piece order, as it stands: a solid
+// (a host's remains, a shell's wall, floor, ceiling or ring piece) as kit "grey_room", a floor lining as
+// "grey_room_floor", a run as a sloped "ramp". A round room's pieces are turned boxes like any other. An id keeps
+// letters, digits, '-' and '_'; anything else becomes '_' (an engine object name takes no '/'). False, with nothing
+// changed, when a host is not a row of `boxes` or an id so spelt is already a row's or another piece's.
+inline bool greyRoomsIntoBoxes(const GreyRooms& rooms, std::vector<MassingBox>& boxes, std::string* error = nullptr) {
+    const auto fail = [error](std::string why) {
+        if (error) *error = std::move(why);
+        return false;
+    };
+    for (const std::size_t h : rooms.hosts)
+        if (h >= boxes.size()) return fail("a carved host is not a row of the boxes table");
+    std::vector<std::string> rowIds, pieceIds; // the table's own ids are not checked here: only what the rooms add
+    rowIds.reserve(boxes.size());
+    for (const MassingBox& b : boxes) rowIds.push_back(b.id);
+    std::sort(rowIds.begin(), rowIds.end());
+    std::vector<MassingBox> added;
+    added.reserve(rooms.pieces.size());
+    pieceIds.reserve(rooms.pieces.size());
+    for (const GreyPiece& piece : rooms.pieces) {
+        added.push_back(piece.box);
+        for (char& c : added.back().id) {
+            const bool keep = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            c = keep ? c : '_';
+        }
+        if (std::binary_search(rowIds.begin(), rowIds.end(), added.back().id))
+            return fail("the piece id " + added.back().id + " is already a row's");
+        pieceIds.push_back(added.back().id);
+    }
+    std::sort(pieceIds.begin(), pieceIds.end());
+    const auto twice = std::adjacent_find(pieceIds.begin(), pieceIds.end());
+    if (twice != pieceIds.end()) return fail("the piece id " + *twice + " is used twice");
+    for (const std::size_t h : rooms.hosts) boxes[h].source = MassingSource::Proxy;
+    boxes.insert(boxes.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    return true;
+}
+
 // The log line for one room: its id, fate, host, size by source, floor, openings and pieces; or why it is refused or
 // skipped. Names nothing but the room's id and the boxes table's ids.
 inline std::string greyRoomLine(const GreyRoomRow& row, const GreyRoomPlan& p, const std::vector<MassingBox>& boxes) {

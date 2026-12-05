@@ -77,14 +77,15 @@ inline bool nameChar(char c) {
 
 // A row's class. Not built (zones, hidden kinds, open options, proxies) and walls-table rows (hidden walls, which the
 // build makes apart): Skip. Then a landmark id, then an enterable id, then the kind: patch, gutter, kerb lie on the
-// ground; ramp, landing, stand, deck are climbed; anything else is a building.
+// ground; ramp, landing, stand, deck are climbed, and a grey room's floor (GreyRoom.h) is entered; anything else is a
+// building.
 inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
     const MassingRole role = massingRole(box);
     if (!massingBuilt(role) || role == MassingRole::Wall) return GreyClass::Skip;
     if (grey_detail::listed(marks.landmarks, box.id)) return GreyClass::Landmark;
     if (grey_detail::listed(marks.enterables, box.id)) return GreyClass::Enterable;
     if (grey_detail::kindIn(box.kind, {"patch", "gutter", "kerb"})) return GreyClass::Ground;
-    if (grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck"})) return GreyClass::Enterable;
+    if (grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck", "grey_room_floor"})) return GreyClass::Enterable;
     return GreyClass::Building;
 }
 
