@@ -58,7 +58,8 @@ TEST_CASE("greybox: a landmark id beats its kind, and an enterable id beats a bu
 
 TEST_CASE("greybox: kinds laid on the ground are ground, kinds the player climbs are enterable, others are buildings") {
     for (const char* k : {"patch", "gutter", "kerb"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Ground);
-    for (const char* k : {"ramp", "landing", "stand", "deck"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Enterable);
+    for (const char* k : {"ramp", "landing", "stand", "deck", "grey_room_floor"}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Enterable);
+    CHECK(greyClassOf(row("X", "grey_room"), marks()) == GreyClass::Building); // a grey room's walls and slabs
     for (const char* k : {"kit", "wall", "cliff", "pier", "unknown-kind", ""}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);
 }
 
@@ -184,9 +185,86 @@ TEST_CASE("greybox: the list's per-class counts, and a build's counts agree only
     CHECK(c.n[static_cast<int>(GreyClass::Landmark)] == 1);
     CHECK(c.n[static_cast<int>(GreyClass::Enterable)] == 1);
     CHECK(greyCountsAgree(c, c));
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kGreyClassCount; ++i) {
         GreyCounts d = c;
         ++d.n[i];
+        CHECK_FALSE(greyCountsAgree(c, d));
+    }
+}
+
+TEST_CASE("greybox: route, skiff and water are classes by exact kind, after the two lists and before the other kinds") {
+    CHECK(greyClassOf(row("X", "route"), marks()) == GreyClass::Route);
+    CHECK(greyClassOf(row("X", "skiff"), marks()) == GreyClass::Skiff);
+    CHECK(greyClassOf(row("X", "water"), marks()) == GreyClass::Water);
+    for (const char* k : {"Route", "SKIFF", "Water", " water", "water ", "routes", "skiffs", "waterway", "sea"})
+        CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);  // exact kinds only
+    CHECK(greyClassOf(row("LM-A", "water"), marks()) == GreyClass::Landmark);   // the landmarks list wins
+    CHECK(greyClassOf(row("EN-A", "route"), marks()) == GreyClass::Enterable);  // so does the enterables list
+    MassingBox proxy = row("P", "skiff");
+    proxy.source = MassingSource::Proxy;  // not built: skipped whatever its kind
+    CHECK(greyClassOf(proxy, marks()) == GreyClass::Skip);
+    MassingBox wall = row("W", "water");
+    wall.source = MassingSource::Wall;
+    CHECK(greyClassOf(wall, marks()) == GreyClass::Skip);
+    CHECK(kGreyClassCount == 7);
+    CHECK(static_cast<int>(GreyClass::Skip) == kGreyClassCount);
+}
+
+TEST_CASE("greybox: route a muted warm tone, skiff blue, water dark blue; each its own colour, none a grey") {
+    const GreyTint route = greyTint(GreyClass::Route);
+    const GreyTint skiff = greyTint(GreyClass::Skiff);
+    const GreyTint water = greyTint(GreyClass::Water);
+    CHECK(route.r == doctest::Approx(0.55f));
+    CHECK(route.g == doctest::Approx(0.50f));
+    CHECK(route.b == doctest::Approx(0.35f));
+    // Warm (red over blue), and lighter than a building by at least 0.07 in luma (Rec. 709), so it reads apart from the
+    // building grey without being darker than it.
+    const auto luma = [](const GreyTint& t) { return 0.2126f * t.r + 0.7152f * t.g + 0.0722f * t.b; };
+    CHECK(route.r > route.b);
+    CHECK(luma(route) - luma(greyTint(GreyClass::Building)) >= 0.07f);
+    CHECK(skiff.r == doctest::Approx(0.10f));
+    CHECK(skiff.g == doctest::Approx(0.55f));
+    CHECK(skiff.b == doctest::Approx(0.75f));
+    CHECK(water.r == doctest::Approx(0.10f));
+    CHECK(water.g == doctest::Approx(0.16f));
+    CHECK(water.b == doctest::Approx(0.24f));
+    // No two drawn classes share a colour, so a still tells them apart.
+    for (int a = 0; a < kGreyClassCount; ++a)
+        for (int b = a + 1; b < kGreyClassCount; ++b) {
+            const GreyTint ta = greyTint(static_cast<GreyClass>(a));
+            const GreyTint tb = greyTint(static_cast<GreyClass>(b));
+            CHECK_FALSE((ta.r == tb.r && ta.g == tb.g && ta.b == tb.b));
+        }
+}
+
+TEST_CASE("greybox: a skiff and water draw with no collision; every other drawn class collides") {
+    CHECK_FALSE(greyCollides(GreyClass::Skiff));
+    CHECK_FALSE(greyCollides(GreyClass::Water));
+    CHECK_FALSE(greyCollides(GreyClass::Skip));
+    for (const GreyClass c : {GreyClass::Ground, GreyClass::Building, GreyClass::Landmark, GreyClass::Enterable, GreyClass::Route})
+        CHECK(greyCollides(c));
+    CHECK(greyCollides(GreyClass::Route) == greyCollides(GreyClass::Enterable));
+}
+
+TEST_CASE("greybox: the counts hold all seven drawn classes, and a mismatch in any of the three new ones disagrees") {
+    const std::vector<MassingBox> boxes{row("G1", "patch"), row("B1", "kit"),   row("R1", "route"), row("R2", "route"),
+                                        row("S1", "skiff"), row("W1", "water"), row("W2", "water"), row("W3", "water")};
+    std::vector<GreyBox> out;
+    REQUIRE(greyboxList(boxes, marks(), nullptr, out) == 8);
+    const GreyCounts c = greyCounts(out);
+    CHECK(c.n[static_cast<int>(GreyClass::Ground)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Building)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Landmark)] == 0);
+    CHECK(c.n[static_cast<int>(GreyClass::Enterable)] == 0);
+    CHECK(c.n[static_cast<int>(GreyClass::Route)] == 2);
+    CHECK(c.n[static_cast<int>(GreyClass::Skiff)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Water)] == 3);
+    int total = 0;
+    for (const int n : c.n) total += n;
+    CHECK(total == 8);
+    for (const GreyClass k : {GreyClass::Route, GreyClass::Skiff, GreyClass::Water}) {
+        GreyCounts d = c;
+        --d.n[static_cast<int>(k)];
         CHECK_FALSE(greyCountsAgree(c, d));
     }
 }

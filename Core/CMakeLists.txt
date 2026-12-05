@@ -347,6 +347,16 @@ else()
     target_compile_options(ftcore_storywalk PRIVATE -fno-exceptions -fno-rtti)
 endif()
 
+# ftcore_greyrooms: the grey build's rooms table checked against a boxes table (an offline build step, not the game).
+add_executable(ftcore_greyrooms tools/ftcore_greyrooms.cpp)
+target_link_libraries(ftcore_greyrooms PRIVATE ftcore ftcore_warnings)
+if(MSVC)
+    target_compile_options(ftcore_greyrooms PRIVATE /EHs-c- /GR-)
+    target_compile_definitions(ftcore_greyrooms PRIVATE _HAS_EXCEPTIONS=0)
+else()
+    target_compile_options(ftcore_greyrooms PRIVATE -fno-exceptions -fno-rtti)
+endif()
+
 if(FTCORE_BUILD_TESTS)
     include(FetchContent)
     # CMake 4 rejects cmake_minimum_required(< 3.5), which doctest 2.4.11 still declares.
@@ -421,6 +431,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_massing_plan.cpp
         tests/test_massing_kit_size.cpp
         tests/test_greybox.cpp
+        tests/test_grey_room.cpp
         tests/test_import_gate.cpp
         tests/test_import_replace.cpp
         tests/test_delete_guard.cpp

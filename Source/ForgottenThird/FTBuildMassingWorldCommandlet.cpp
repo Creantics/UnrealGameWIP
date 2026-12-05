@@ -25,6 +25,7 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Builders/CubeBuilder.h"
 #include "Components/BrushComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/RectLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -36,6 +37,7 @@
 #include "EditorWorldUtils.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/LevelStreamingAlwaysLoaded.h"
+#include "Engine/PointLight.h"
 #include "Engine/Polys.h"
 #include "Engine/RectLight.h"
 #include "Engine/StaticMesh.h"
@@ -81,6 +83,7 @@
 
 #include "ftcore/DeleteGuard.h"
 #include "ftcore/Greybox.h"
+#include "ftcore/GreyRoom.h"
 #include "ftcore/HeroCorner.h"
 #include "ftcore/Interior.h"
 #include "ftcore/Json.h"
@@ -2100,6 +2103,37 @@ bool LoadGreyIds(const FString& File, std::vector<std::string>& Ids)
 	return true;
 }
 
+// -Rooms: a room light's output, by the room's floor area (lm a square metre), and the least a room gets (lm).
+constexpr double kGreyRoomLumensPerM2 = 150.0;
+constexpr double kGreyRoomLumensMin = 3000.0;
+
+// -Rooms=<csv>: the grey rooms table (ftcore/GreyRoom.h), read and parsed whole; a parse error names its line.
+bool LoadGreyRooms(const FString& File, std::vector<ftcore::GreyRoomRow>& Rows)
+{
+	Rows.clear();
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *File))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: couldn't read '%s'."), *File);
+		return false;
+	}
+	std::string Error;
+	if (!ftcore::greyRoomsParse(std::string(TCHAR_TO_UTF8(*Text)), Rows, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: %s: %s"), *File, UTF8_TO_TCHAR(Error.c_str()));
+		return false;
+	}
+	return true;
+}
+
+// The ground under a plan point (m), for the rooms' street+ floors: the height field the ground is built from.
+double GreyRoomGroundAt(const void* Ctx, double X, double Y)
+{
+	const FHeightField& Field = *static_cast<const FHeightField*>(Ctx);
+	return ftcore::massingGroundAt(Field.Grid.GetData(), static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY), Field.Spacing,
+		Field.OriginX, Field.OriginY, X, Y);
+}
+
 // -Entries=<csv>: a header line, then id, x, y, z, facing a row (plan frame, m; facing outward in degrees,
 // counter-clockwise from +x); '#' lines skipped. The entries' ids view Ids, which is filled first and not grown after.
 bool LoadGreyEntries(const FString& File, std::vector<std::string>& Ids, std::vector<ftcore::GreyEntry>& Entries)
@@ -2233,6 +2267,24 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	std::vector<ftcore::GreyEntry> GreyEntries;
 	ftcore::GreyBounds GreySlice;
 	bool bGreySlice = false;
+	// -Rooms=<csv> (with -Grey only): the story rooms, carved into their host boxes or drawn as shells (ftcore/GreyRoom.h),
+	// each lit by a movable point light under its ceiling. Read and parsed here; built against the boxes once they load.
+	FString GreyRoomsFile;
+	std::vector<ftcore::GreyRoomRow> GreyRoomRows;
+	FParse::Value(*Params, TEXT("Rooms="), GreyRoomsFile);
+	if (!GreyRoomsFile.IsEmpty() && !bGrey)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms= is read with -Grey only; nothing built."));
+		return 1;
+	}
+	if (!GreyRoomsFile.IsEmpty())
+	{
+		if (!LoadGreyRooms(GreyRoomsFile, GreyRoomRows))
+		{
+			return 1;
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %s: %d rows read."), *GreyRoomsFile, static_cast<int32>(GreyRoomRows.size()));
+	}
 	if (bGrey)
 	{
 		FString GivenMap;
@@ -2612,6 +2664,54 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				return 1;
 			}
 			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld -HeroProbeOut: %d probe points to %s."), ProbeCount, *ProbeFile);
+		}
+	}
+	// -Rooms: built against the boxes as loaded (and the ground for street+ floors); any refused room stops the build.
+	// Then each carved host leaves the build and every piece is a box of its own (ftcore::greyRoomsIntoBoxes), drawn,
+	// classed and counted below like any other row: solids in the building grey, floor linings and runs in the
+	// enterable colour, a run or a sloped shell as its own mesh.
+	ftcore::GreyRooms GreyRoomsBuilt;
+	if (!GreyRoomRows.empty())
+	{
+		const ftcore::GreyGround RoomGround{&GreyRoomGroundAt, &Field};
+		ftcore::greyRoomsBuild(GreyRoomRows, Boxes, &RoomGround, GreyRoomsBuilt);
+		for (size_t I = 0; I < GreyRoomRows.size(); ++I)
+		{
+			const bool bBad = GreyRoomsBuilt.plans[I].fate == ftcore::GreyRoomFate::Refused;
+			const FString Line = UTF8_TO_TCHAR(ftcore::greyRoomLine(GreyRoomRows[I], GreyRoomsBuilt.plans[I], Boxes).c_str());
+			if (bBad)
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: %s"), *Line);
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %s"), *Line);
+			}
+		}
+		int32 PieceCount[3] = {0, 0, 0};
+		for (const ftcore::GreyPiece& Piece : GreyRoomsBuilt.pieces)
+		{
+			++PieceCount[static_cast<int32>(Piece.kind)];
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %s: carved %d, shells %d, refused %d, skipped %d; %d pieces (%d solid, "
+			"%d floor lining, %d runs), %d hosts out of the build, %d lights."), *GreyRoomsFile, GreyRoomsBuilt.carved, GreyRoomsBuilt.shells,
+			GreyRoomsBuilt.refused, GreyRoomsBuilt.skipped, static_cast<int32>(GreyRoomsBuilt.pieces.size()), PieceCount[0], PieceCount[1], PieceCount[2],
+			static_cast<int32>(GreyRoomsBuilt.hosts.size()), static_cast<int32>(GreyRoomsBuilt.lights.size()));
+		if (GreyRoomsBuilt.refused > 0)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: %d rooms refused (above); nothing built."), GreyRoomsBuilt.refused);
+			return 1;
+		}
+		std::string Why;
+		if (!ftcore::greyRoomsIntoBoxes(GreyRoomsBuilt, Boxes, &Why))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: %s; nothing built."), UTF8_TO_TCHAR(Why.c_str()));
+			return 1;
+		}
+		for (const size_t H : GreyRoomsBuilt.hosts)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: host %s out of the build (its pieces stand in its place)."),
+				*Utf8(Boxes[H].id));
 		}
 	}
 	// The hero corner's bay index of box I, or -1.
@@ -3339,11 +3439,12 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	// Still water: dark, and smooth enough to carry the sky's reflection.
 	UMaterialInterface* SeaTint = Tint(Package, Base, TEXT("MI_Massing_Sea"), FLinearColor(0.05f, 0.11f, 0.14f), 0.05f);
 	// -Grey: one flat colour a role (ftcore::greyTint), by GreyClass.
-	UMaterialInterface* GreyMat[4] = {};
+	UMaterialInterface* GreyMat[ftcore::kGreyClassCount] = {};
 	if (bGrey)
 	{
-		const TCHAR* const Names[4] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"), TEXT("MI_Grey_Enterable")};
-		for (int32 C = 0; C < 4; ++C)
+		const TCHAR* const Names[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"),
+			TEXT("MI_Grey_Enterable"), TEXT("MI_Grey_Route"), TEXT("MI_Grey_Skiff"), TEXT("MI_Grey_Water")};
+		for (int32 C = 0; C < ftcore::kGreyClassCount; ++C)
 		{
 			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
 			GreyMat[C] = Tint(Package, Base, Names[C], FLinearColor(T.r, T.g, T.b));
@@ -3575,8 +3676,10 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 	int32 Named = 0, Kit = 0, Sloped = 0, Nudged = 0, Skipped = 0, BoxesLeft = 0;
-	int32 GreyCount[4] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
+	int32 GreyCount[ftcore::kGreyClassCount] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
 	int32 GreyLeftOut = 0;   // -Grey: visible boxes not built (a walls-table row, or outside the slice)
+	int32 GreyNoCollide = 0; // -Grey: skiff and water boxes drawn with no collision (ftcore::greyCollides)
+	int32 Tilted = 0;        // flat boxes laid on a grade (rise_u, rise_w), drawn as posed instanced cubes
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 InteriorColliders = 0; // -Interiors=hero: the room shells' and floors' hidden colliders laid (strip's run)
 	// Every flat box, piece of dressing, placed mesh and road solid below is an instance of its cell
@@ -3657,6 +3760,14 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				Built->GetStaticMeshComponent()->SetCastShadow(false);
 				Built->SetActorHiddenInGame(true);
 			}
+			else if (bGrey && !ftcore::greyCollides(Grey))
+			{
+				// -Grey: a skiff or water draws with no collision, and cuts no navmesh.
+				Built->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Built->GetStaticMeshComponent()->SetCanEverAffectNavigation(false);
+				Built->SetActorEnableCollision(false);
+				++GreyNoCollide;
+			}
 			if (ftcore::massingNavObstacle(Box))
 			{
 				++NavObstacles;
@@ -3699,8 +3810,19 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		FFTCellOptions CellOpts;
 		CellOpts.Label = Id;
 		UMaterialInterface* const BoxMats[1] = {Material};
-		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
-			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden : EFTCellKind::Solid, CellOpts);
+		// A row laid on a grade (the table's rise_u and rise_w): the same instanced cube, posed by ftcore::massingCubePose so
+		// its top lies on the row's plane. A level row keeps the level transform.
+		const bool bTilted = Box.riseU != 0.0 || Box.riseW != 0.0;
+		const ftcore::MassingCubePose Pose = ftcore::massingCubePose(Box, Height);
+		const FTransform BoxXf = bTilted
+			? FTransform(FRotator(Pose.pitch, Pose.yaw, Pose.roll), Cm(ftcore::massingEnginePoint(Side, Box.cx, Box.cy, Box.z0 + Height * 0.5 + Pose.lift)),
+				FVector(Pose.scale.x, Pose.scale.y, Pose.scale.z))
+			: FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid, FVector(Box.sx, Box.sy, Height));
+		Tilted += bTilted ? 1 : 0;
+		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, BoxXf, {}, Replaced[I] ? EFTCellKind::Hidden
+			: bGrey && !ftcore::greyCollides(Grey)	? EFTCellKind::NoCollide // -Grey: a skiff or water, no collision
+													: EFTCellKind::Solid, CellOpts);
+		GreyNoCollide += bGrey && !Replaced[I] && !ftcore::greyCollides(Grey) ? 1 : 0;
 		GreyCount[static_cast<int32>(Grey)] += bGrey && !Replaced[I] ? 1 : 0; // -Grey: counted where it is drawn
 		if (WindowMaterial && Material == WindowMaterial)
 		{
@@ -3722,6 +3844,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: cover plates: %d boxes are navmesh obstacles, %d null strips (each rising at most "
 		"%.2f m, %.2f m past the slab); they keep their collision."), NavObstacles, NullStrips, ftcore::kMassingNullRise, ftcore::kMassingNullMargin);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %d flat boxes laid on a grade (rise_u, rise_w), each a posed instanced cube."), Tilted);
 
 	// The kit: each row's mesh in its box's stead. It collides with nothing, its box stopping the lead instead; a box the
 	// build doesn't make leaves its mesh without a collider, and says so.
@@ -3791,12 +3914,19 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		ftcore::greyboxList(Boxes, GreyMarksIn, bGreySlice ? &GreySlice : nullptr, Listed);
 		const ftcore::GreyCounts ListedCounts = ftcore::greyCounts(Listed);
 		ftcore::GreyCounts BuiltCounts;
-		for (int32 C = 0; C < 4; ++C)
+		for (int32 C = 0; C < ftcore::kGreyClassCount; ++C)
 		{
 			BuiltCounts.n[C] = GreyCount[C];
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: the Core list counts %d ground, %d building, %d landmark and %d enterable."),
 			ListedCounts.n[0], ListedCounts.n[1], ListedCounts.n[2], ListedCounts.n[3]);
+		constexpr int32 RouteC = static_cast<int32>(ftcore::GreyClass::Route);
+		constexpr int32 SkiffC = static_cast<int32>(ftcore::GreyClass::Skiff);
+		constexpr int32 WaterC = static_cast<int32>(ftcore::GreyClass::Water);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d route, %d skiff and %d water boxes; the Core list counts %d route, "
+			"%d skiff and %d water."), GreyCount[RouteC], GreyCount[SkiffC], GreyCount[WaterC], ListedCounts.n[RouteC], ListedCounts.n[SkiffC],
+			ListedCounts.n[WaterC]);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d skiff and water boxes drawn with no collision."), GreyNoCollide);
 		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "
@@ -3825,6 +3955,39 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d figures, %.1f m tall, %.1f m outside their entries%s."),
 			static_cast<int32>(Figures.size()), ftcore::kGreyFigureHeight, ftcore::kGreyFigureOut, Figures.empty() ? TEXT(" (no -Entries)") : TEXT(""));
+		// -Rooms: one movable point light a room, under its ceiling's middle (ftcore::GreyLight), white, in lumens by its
+		// floor area, reaching its far corners: a buried room has no other light.
+		int32 RoomLights = 0;
+		for (const ftcore::GreyLight& Lamp : GreyRoomsBuilt.lights)
+		{
+			const ftcore::GreyRoomPlan& Plan = GreyRoomsBuilt.plans[Lamp.room];
+			const FString Label = FString::Printf(TEXT("ROOMLIGHT-%s"), UTF8_TO_TCHAR(GreyRoomRows[Lamp.room].room.c_str()));
+			APointLight* Light = World->SpawnActor<APointLight>(Cm(ftcore::massingEnginePoint(Side, Lamp.x, Lamp.y, Lamp.z)), FRotator::ZeroRotator, Spawn);
+			UPointLightComponent* Bulb = Light ? Cast<UPointLightComponent>(Light->GetLightComponent()) : nullptr;
+			if (!Bulb)
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Rooms: couldn't spawn %s; the map is not saved."), *Label);
+				World->DestroyWorld(false);
+				return 1;
+			}
+			const double Reach = 0.5 * FMath::Sqrt(Plan.size[0] * Plan.size[0] + Plan.size[1] * Plan.size[1] + Plan.size[2] * Plan.size[2]) + 1.0;
+			const double Lumens = FMath::Max(kGreyRoomLumensMin, kGreyRoomLumensPerM2 * Plan.size[0] * Plan.size[1]);
+			Light->SetActorLabel(Label);
+			Bulb->SetMobility(EComponentMobility::Movable);
+			Bulb->SetIntensityUnits(ELightUnits::Lumens);
+			Bulb->SetIntensity(static_cast<float>(Lumens));
+			Bulb->SetAttenuationRadius(static_cast<float>(Reach * 100.0));
+			Bulb->SetUseTemperature(true);
+			Bulb->SetTemperature(5000.f);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %s at %.2f, %.2f, %.2f m; %.0f lm, reach %.1f m."), *Label, Lamp.x, Lamp.y,
+				Lamp.z, Lumens, Reach);
+			++RoomLights;
+		}
+		if (!GreyRoomsBuilt.lights.empty())
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %d of %d room lights spawned."), RoomLights,
+				static_cast<int32>(GreyRoomsBuilt.lights.size()));
+		}
 	}
 	TMap<int32, int32> KitOnBox;
 	TMap<FString, int32> KitPerAsset;
