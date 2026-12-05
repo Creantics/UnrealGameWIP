@@ -11,12 +11,16 @@
 #include <vector>
 
 // Greybox: a slice's layout rows (MassingPlan.h boxes) as plain boxes by role, for a test map of plain greys: ground,
-// building and landmark, plus one colour for anything the player can enter or climb, and a 1.8 m figure at every entry
-// for scale. Header-only; no engine types; listing into a reserved vector allocates nothing.
+// building and landmark, plus one colour for anything the player can enter or climb, one each for routes, skiffs and
+// water, and a 1.8 m figure at every entry for scale. Header-only; no engine types; listing into a reserved vector allocates nothing.
 
 namespace ftcore {
 
-enum class GreyClass : unsigned char { Ground, Building, Landmark, Enterable, Skip };
+// Route, Skiff and Water mark a world's paths, boats and water surfaces by exact kind ("route", "skiff", "water"), so a
+// lane's grey build reads them apart from the buildings. Skip stays last: the classes before it are the drawn ones.
+enum class GreyClass : unsigned char { Ground, Building, Landmark, Enterable, Route, Skiff, Water, Skip };
+
+inline constexpr int kGreyClassCount = static_cast<int>(GreyClass::Skip);  // the drawn classes
 
 // The ids marked by hand (two input files): each list sorted ascending, as std::sort leaves std::string. Null: none.
 struct GreyMarks {
@@ -76,7 +80,8 @@ inline bool nameChar(char c) {
 } // namespace grey_detail
 
 // A row's class. Not built (zones, hidden kinds, open options, proxies) and walls-table rows (hidden walls, which the
-// build makes apart): Skip. Then a landmark id, then an enterable id, then the kind: patch, gutter, kerb lie on the
+// build makes apart): Skip. Then a landmark id, then an enterable id, then the kind: exactly "route", "skiff" or "water"
+// is its own class (case and spacing as written: "Water" or "water " is a building); patch, gutter, kerb lie on the
 // ground; ramp, landing, stand, deck are climbed, and a grey room's floor (GreyRoom.h) is entered; anything else is a
 // building.
 inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
@@ -84,6 +89,9 @@ inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
     if (!massingBuilt(role) || role == MassingRole::Wall) return GreyClass::Skip;
     if (grey_detail::listed(marks.landmarks, box.id)) return GreyClass::Landmark;
     if (grey_detail::listed(marks.enterables, box.id)) return GreyClass::Enterable;
+    if (box.kind == "route") return GreyClass::Route;
+    if (box.kind == "skiff") return GreyClass::Skiff;
+    if (box.kind == "water") return GreyClass::Water;
     if (grey_detail::kindIn(box.kind, {"patch", "gutter", "kerb"})) return GreyClass::Ground;
     if (grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck", "grey_room_floor"})) return GreyClass::Enterable;
     return GreyClass::Building;
@@ -94,8 +102,9 @@ inline bool greyInSlice(const MassingBox& b, const GreyBounds* slice) {
     return slice == nullptr || (b.cx >= slice->x0 && b.cx <= slice->x1 && b.cy >= slice->y0 && b.cy <= slice->y1);
 }
 
-// A class's flat colour (linear, 0..1): three greys by role, ground darkest and landmark lightest, and one colour for
-// anything entered or climbed. Skip has none (black; never drawn).
+// A class's flat colour (linear, 0..1): three greys by role, ground darkest and landmark lightest, one colour for
+// anything entered or climbed, and one each for a route (yellow), a skiff (blue) and water (dark blue). Skip has none
+// (black; never drawn).
 struct GreyTint {
     float r = 0.f, g = 0.f, b = 0.f;
 };
@@ -106,9 +115,18 @@ inline GreyTint greyTint(GreyClass cls) {
     case GreyClass::Building: return {0.42f, 0.42f, 0.42f};
     case GreyClass::Landmark: return {0.62f, 0.62f, 0.62f};
     case GreyClass::Enterable: return {0.80f, 0.42f, 0.10f};
+    case GreyClass::Route: return {0.85f, 0.72f, 0.30f};
+    case GreyClass::Skiff: return {0.10f, 0.55f, 0.75f};
+    case GreyClass::Water: return {0.10f, 0.16f, 0.24f};
     case GreyClass::Skip: break;
     }
     return {};
+}
+
+// Whether a class's boxes collide. A skiff and water draw with no collision (the lead passes through them; a lane's
+// own boat and water carry their own); a route collides as an enterable box does. Skip has nothing to collide.
+inline bool greyCollides(GreyClass cls) {
+    return cls != GreyClass::Skiff && cls != GreyClass::Water && cls != GreyClass::Skip;
 }
 
 // Every row not skipped whose centre lies in `slice` (every row when null), in table order, into `out` (cleared first;
@@ -152,9 +170,10 @@ inline bool greyMapNameOk(std::string_view name) {
     return true;
 }
 
-// Boxes listed per class (Ground, Building, Landmark, Enterable), so a build can compare what it made with the list.
+// Boxes listed per drawn class (Ground, Building, Landmark, Enterable, Route, Skiff, Water), so a build can compare what
+// it made with the list.
 struct GreyCounts {
-    int n[4] = {0, 0, 0, 0};
+    int n[kGreyClassCount] = {};
 };
 
 inline GreyCounts greyCounts(const std::vector<GreyBox>& boxes) {
@@ -165,7 +184,7 @@ inline GreyCounts greyCounts(const std::vector<GreyBox>& boxes) {
 }
 
 inline bool greyCountsAgree(const GreyCounts& a, const GreyCounts& b) {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < kGreyClassCount; ++i)
         if (a.n[i] != b.n[i]) return false;
     return true;
 }

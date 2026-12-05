@@ -3439,11 +3439,12 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	// Still water: dark, and smooth enough to carry the sky's reflection.
 	UMaterialInterface* SeaTint = Tint(Package, Base, TEXT("MI_Massing_Sea"), FLinearColor(0.05f, 0.11f, 0.14f), 0.05f);
 	// -Grey: one flat colour a role (ftcore::greyTint), by GreyClass.
-	UMaterialInterface* GreyMat[4] = {};
+	UMaterialInterface* GreyMat[ftcore::kGreyClassCount] = {};
 	if (bGrey)
 	{
-		const TCHAR* const Names[4] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"), TEXT("MI_Grey_Enterable")};
-		for (int32 C = 0; C < 4; ++C)
+		const TCHAR* const Names[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"),
+			TEXT("MI_Grey_Enterable"), TEXT("MI_Grey_Route"), TEXT("MI_Grey_Skiff"), TEXT("MI_Grey_Water")};
+		for (int32 C = 0; C < ftcore::kGreyClassCount; ++C)
 		{
 			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
 			GreyMat[C] = Tint(Package, Base, Names[C], FLinearColor(T.r, T.g, T.b));
@@ -3675,8 +3676,9 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 	int32 Named = 0, Kit = 0, Sloped = 0, Nudged = 0, Skipped = 0, BoxesLeft = 0;
-	int32 GreyCount[4] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
+	int32 GreyCount[ftcore::kGreyClassCount] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
 	int32 GreyLeftOut = 0;   // -Grey: visible boxes not built (a walls-table row, or outside the slice)
+	int32 GreyNoCollide = 0; // -Grey: skiff and water boxes drawn with no collision (ftcore::greyCollides)
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 InteriorColliders = 0; // -Interiors=hero: the room shells' and floors' hidden colliders laid (strip's run)
 	// Every flat box, piece of dressing, placed mesh and road solid below is an instance of its cell
@@ -3757,6 +3759,14 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				Built->GetStaticMeshComponent()->SetCastShadow(false);
 				Built->SetActorHiddenInGame(true);
 			}
+			else if (bGrey && !ftcore::greyCollides(Grey))
+			{
+				// -Grey: a skiff or water draws with no collision, and cuts no navmesh.
+				Built->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Built->GetStaticMeshComponent()->SetCanEverAffectNavigation(false);
+				Built->SetActorEnableCollision(false);
+				++GreyNoCollide;
+			}
 			if (ftcore::massingNavObstacle(Box))
 			{
 				++NavObstacles;
@@ -3800,7 +3810,10 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		CellOpts.Label = Id;
 		UMaterialInterface* const BoxMats[1] = {Material};
 		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
-			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden : EFTCellKind::Solid, CellOpts);
+			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden
+			: bGrey && !ftcore::greyCollides(Grey)	? EFTCellKind::NoCollide // -Grey: a skiff or water, no collision
+													: EFTCellKind::Solid, CellOpts);
+		GreyNoCollide += bGrey && !Replaced[I] && !ftcore::greyCollides(Grey) ? 1 : 0;
 		GreyCount[static_cast<int32>(Grey)] += bGrey && !Replaced[I] ? 1 : 0; // -Grey: counted where it is drawn
 		if (WindowMaterial && Material == WindowMaterial)
 		{
@@ -3891,12 +3904,19 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		ftcore::greyboxList(Boxes, GreyMarksIn, bGreySlice ? &GreySlice : nullptr, Listed);
 		const ftcore::GreyCounts ListedCounts = ftcore::greyCounts(Listed);
 		ftcore::GreyCounts BuiltCounts;
-		for (int32 C = 0; C < 4; ++C)
+		for (int32 C = 0; C < ftcore::kGreyClassCount; ++C)
 		{
 			BuiltCounts.n[C] = GreyCount[C];
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: the Core list counts %d ground, %d building, %d landmark and %d enterable."),
 			ListedCounts.n[0], ListedCounts.n[1], ListedCounts.n[2], ListedCounts.n[3]);
+		constexpr int32 RouteC = static_cast<int32>(ftcore::GreyClass::Route);
+		constexpr int32 SkiffC = static_cast<int32>(ftcore::GreyClass::Skiff);
+		constexpr int32 WaterC = static_cast<int32>(ftcore::GreyClass::Water);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d route, %d skiff and %d water boxes; the Core list counts %d route, "
+			"%d skiff and %d water."), GreyCount[RouteC], GreyCount[SkiffC], GreyCount[WaterC], ListedCounts.n[RouteC], ListedCounts.n[SkiffC],
+			ListedCounts.n[WaterC]);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d skiff and water boxes drawn with no collision."), GreyNoCollide);
 		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "
