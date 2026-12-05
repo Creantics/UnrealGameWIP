@@ -59,8 +59,9 @@ struct MassingBox {
     double slopeFrom = 0.0;    // top at u = -sx/2
     double slopeTo = 0.0;      // top at u = +sx/2
     double slopeThick = -1.0;  // < 0: none given
-    // A flat dressing box laid on a grade (a kerb, a paving pad; the table never sets these): its top and bottom rise
-    // riseU m per m of the plan along u and riseW along w, z0 and z1 standing at its centre. 0, 0: level.
+    // A flat box laid on a grade (a kerb, a paving pad, or a table row with the optional rise_u and rise_w columns; a
+    // sloped row has none): its top and bottom rise riseU m per m of the plan along u and riseW along w, z0 and z1
+    // standing at its centre. 0, 0: level.
     double riseU = 0.0, riseW = 0.0;
 };
 

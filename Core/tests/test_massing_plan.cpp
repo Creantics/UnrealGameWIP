@@ -169,6 +169,59 @@ TEST_CASE("massing: errors name the line") {
     }
 }
 
+TEST_CASE("massing: optional rise_u and rise_w lay a flat row on a grade; blank or absent is level") {
+    const std::string csv =
+        "id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,rise_w,rise_u\n"
+        "S1,INV,route,0,0,6,2,15,10,10.2,True,,,0.04\n"
+        "S2,INV,route,0,0,6,2,0,10,10.2,True,,-0.02,0.04\n"
+        "S3,INV,route,0,0,6,2,0,10,10.2,True,,,\n"
+        "R1,INV,ramp,0,0,10,4,0,0,10,True,x 1 to 2,0,0\n";
+    std::vector<MassingBox> boxes;
+    std::string error;
+    REQUIRE_MESSAGE(importMassingBoxes(csv, boxes, &error), error);
+    REQUIRE(boxes.size() == 4);
+    CHECK(boxes[0].riseU == 0.04);
+    CHECK(boxes[0].riseW == 0.0);
+    CHECK(boxes[1].riseU == 0.04);
+    CHECK(boxes[1].riseW == -0.02);
+    CHECK(boxes[2].riseU == 0.0);
+    CHECK(boxes[2].riseW == 0.0);
+    CHECK(boxes[3].sloped);  // a zero rise on a sloped row is no rise
+    // The posed cube's top lies on the row's grade: the +u end stands 0.04 * 3 m above the centre's top.
+    std::array<MassingVec, 8> c{};
+    massingCorners(boxes[1], 0.0, c);
+    CHECK(near(c[5].z - c[4].z, 0.04 * 6.0));
+    CHECK(near(c[7].z - c[4].z, -0.02 * 2.0));
+    const MassingCubePose pose = massingCubePose(boxes[1], 0.2);
+    CHECK(pose.pitch > 0.0);
+    CHECK(pose.roll != 0.0);
+
+    // Without the columns a table loads as before.
+    const std::string plain = "id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope\nP1,INV,route,0,0,6,2,0,10,10.2,True,\n";
+    REQUIRE_MESSAGE(importMassingBoxes(plain, boxes, &error), error);
+    REQUIRE(boxes.size() == 1);
+    CHECK(boxes[0].riseU == 0.0);
+    CHECK(boxes[0].riseW == 0.0);
+
+    const char* const head = "id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,rise_u,rise_w\n";
+    struct Bad {
+        std::string csv;
+        const char* says;
+    };
+    const Bad bad[] = {
+        {std::string(head) + "A,INV,route,0,0,1,1,0,0,1,True,,steep,\n", "A: rise_u is not a number"},
+        {std::string(head) + "A,INV,route,0,0,1,1,0,0,1,True,,,1.5\n", "A: rise_w must lie in -1 to 1"},
+        {std::string(head) + "A,INV,route,0,0,1,1,0,0,1,True,,-1.01,\n", "A: rise_u must lie in -1 to 1"},
+        {std::string(head) + "A,INV,ramp,0,0,10,4,0,0,10,True,x 1 to 2,0.04,\n", "A: a sloped row takes no rise_u or rise_w"},
+        {"id,src,kind,cx,cy,sx,sy,rot,z0,z1,cover,slope,rise_u,rise_u\nA,INV,route,0,0,1,1,0,0,1,True,,,\n", "column rise_u twice"},
+    };
+    for (const Bad& b : bad) {
+        CAPTURE(b.csv);
+        CHECK_FALSE(importMassingBoxes(b.csv, boxes, &error));
+        CHECK_MESSAGE(error.find(b.says) != std::string::npos, error);
+    }
+}
+
 TEST_CASE("massing: roles in the build's order, and finishes") {
     MassingBox b = flatBox(0, 0, 1, 1, 0, 0, 1);
     b.kind = "interior";

@@ -3679,6 +3679,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	int32 GreyCount[ftcore::kGreyClassCount] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
 	int32 GreyLeftOut = 0;   // -Grey: visible boxes not built (a walls-table row, or outside the slice)
 	int32 GreyNoCollide = 0; // -Grey: skiff and water boxes drawn with no collision (ftcore::greyCollides)
+	int32 Tilted = 0;        // flat boxes laid on a grade (rise_u, rise_w), drawn as posed instanced cubes
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 InteriorColliders = 0; // -Interiors=hero: the room shells' and floors' hidden colliders laid (strip's run)
 	// Every flat box, piece of dressing, placed mesh and road solid below is an instance of its cell
@@ -3809,8 +3810,16 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		FFTCellOptions CellOpts;
 		CellOpts.Label = Id;
 		UMaterialInterface* const BoxMats[1] = {Material};
-		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid,
-			FVector(Box.sx, Box.sy, Height)), {}, Replaced[I] ? EFTCellKind::Hidden
+		// A row laid on a grade (the table's rise_u and rise_w): the same instanced cube, posed by ftcore::massingCubePose so
+		// its top lies on the row's plane. A level row keeps the level transform.
+		const bool bTilted = Box.riseU != 0.0 || Box.riseW != 0.0;
+		const ftcore::MassingCubePose Pose = ftcore::massingCubePose(Box, Height);
+		const FTransform BoxXf = bTilted
+			? FTransform(FRotator(Pose.pitch, Pose.yaw, Pose.roll), Cm(ftcore::massingEnginePoint(Side, Box.cx, Box.cy, Box.z0 + Height * 0.5 + Pose.lift)),
+				FVector(Pose.scale.x, Pose.scale.y, Pose.scale.z))
+			: FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid, FVector(Box.sx, Box.sy, Height));
+		Tilted += bTilted ? 1 : 0;
+		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, BoxXf, {}, Replaced[I] ? EFTCellKind::Hidden
 			: bGrey && !ftcore::greyCollides(Grey)	? EFTCellKind::NoCollide // -Grey: a skiff or water, no collision
 													: EFTCellKind::Solid, CellOpts);
 		GreyNoCollide += bGrey && !Replaced[I] && !ftcore::greyCollides(Grey) ? 1 : 0;
@@ -3835,6 +3844,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: cover plates: %d boxes are navmesh obstacles, %d null strips (each rising at most "
 		"%.2f m, %.2f m past the slab); they keep their collision."), NavObstacles, NullStrips, ftcore::kMassingNullRise, ftcore::kMassingNullMargin);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %d flat boxes laid on a grade (rise_u, rise_w), each a posed instanced cube."), Tilted);
 
 	// The kit: each row's mesh in its box's stead. It collides with nothing, its box stopping the lead instead; a box the
 	// build doesn't make leaves its mesh without a collider, and says so.

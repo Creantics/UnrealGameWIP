@@ -126,6 +126,7 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
     std::size_t col[Count] = {};
     std::size_t width = 0;
     std::size_t rowCol = 0; // the optional row column; width when absent
+    std::size_t riseUCol = 0, riseWCol = 0; // the optional rise_u and rise_w columns; width when absent
     bool haveHeader = false;
     std::unordered_set<std::string> ids;
 
@@ -133,8 +134,16 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
         if (isComment(r)) continue;
         if (!haveHeader) {
             rowCol = r.fields.size();
-            for (std::size_t f = 0; f < r.fields.size(); ++f)
-                if (trim(r.fields[f]) == "row") rowCol = f;
+            riseUCol = r.fields.size();
+            riseWCol = r.fields.size();
+            for (std::size_t f = 0; f < r.fields.size(); ++f) {
+                const std::string_view name = trim(r.fields[f]);
+                if (name == "row") rowCol = f; // as before: the last one named row
+                std::size_t* const opt = name == "rise_u" ? &riseUCol : name == "rise_w" ? &riseWCol : nullptr;
+                if (opt == nullptr) continue;
+                if (*opt != r.fields.size()) return fail(error, r.line, std::string("column ") + std::string(name) + " twice");
+                *opt = f;
+            }
             for (std::size_t c = 0; c < Count; ++c) {
                 col[c] = r.fields.size();
                 for (std::size_t f = 0; f < r.fields.size(); ++f) {
@@ -176,6 +185,23 @@ bool importMassingBoxes(std::string_view csv, std::vector<MassingBox>& out, std:
         const std::string_view slope = trim(r.fields[col[Slope]]);
         if (!slope.empty() && !parseSlope(slope, b))
             return fail(error, r.line, b.id + ": slope must be \"x A to B\" with an optional \", T thick\"");
+        // A flat box laid on a grade: rise_u m per m along u (the row's rot) and rise_w across it, z0 and z1 at the
+        // centre. Blank is level. A sloped row takes no rise; a rise past 1 (45 degrees) is not a grade.
+        struct Rise {
+            std::size_t c;
+            const char* name;
+            double* v;
+        };
+        const Rise rises[] = {{riseUCol, "rise_u", &b.riseU}, {riseWCol, "rise_w", &b.riseW}};
+        for (const Rise& rise : rises) {
+            if (rise.c >= width) continue;
+            const std::string_view text = trim(r.fields[rise.c]);
+            if (text.empty()) continue;
+            if (!parseNumber(text, *rise.v)) return fail(error, r.line, b.id + ": " + rise.name + " is not a number");
+            if (!(std::fabs(*rise.v) <= 1.0)) return fail(error, r.line, b.id + ": " + rise.name + " must lie in -1 to 1");
+        }
+        if (b.sloped && (b.riseU != 0.0 || b.riseW != 0.0))
+            return fail(error, r.line, b.id + ": a sloped row takes no rise_u or rise_w");
         out.push_back(std::move(b));
     }
     if (!haveHeader) return fail(error, 1, "no header row");
