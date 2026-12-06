@@ -172,6 +172,8 @@ add_library(ftcore STATIC
     src/LookTable.cpp
     src/GreyNight.cpp
     src/Dress.cpp
+    src/GroundRules.cpp
+    src/WaterLevels.cpp
     src/ClipBodyAlias.cpp
     src/SeaWaves.cpp
     src/StylePack.cpp
@@ -562,6 +564,8 @@ if(FTCORE_BUILD_TESTS)
         tests/test_look_table.cpp
         tests/test_grey_night.cpp
         tests/test_dress.cpp
+        tests/test_ground_rules.cpp
+        tests/test_water_levels.cpp
         tests/test_clip_body_alias.cpp
         tests/test_sea_waves.cpp
         tests/test_style.cpp
