@@ -200,6 +200,8 @@ bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& 
             if (l.spotDrawM > 0.f && l.spotFadeM > l.spotDrawM) r.error(at + ": expected spotFadeM <= spotDrawM");
             if (l.spotCandela > 0.f && !(l.heightM > 0.f && l.spotRadiusM > l.heightM))
                 r.error(at + ": expected a spot to reach the ground under it (heightM > 0 and spotRadiusM > heightM)");
+            if (l.deadShare > 0.f && l.spotCandela <= 0.f && l.poolNits <= 0.f)
+                r.warn(at + ".deadShare: set with no lamp light (spotCandela and poolNits 0): only the dead lamps' dots go dark");
         } else if (key == "edges") {
             GreyNight::Edges& e = g.edges;
             e.on = true;

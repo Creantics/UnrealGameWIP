@@ -144,6 +144,24 @@ TEST_CASE("grey_night: unknown keys warn and load") {
     CHECK(contains(warnings[2], "worlds.town.grey_night.sky: unknown key: dawn"));
 }
 
+TEST_CASE("grey_night: dead lamps with no lamp light warn and load") {
+    LookTable t;
+    std::string error;
+    std::vector<std::string> warnings;
+    REQUIRE_MESSAGE(load(R"({"lamps": {"deadShare": 0.2}})", t, &error, &warnings), error);
+    REQUIRE(warnings.size() == 1);
+    CHECK(contains(warnings[0], "worlds.town.grey_night.lamps.deadShare: set with no lamp light"));
+    // With a spot or a pool it says nothing, nor with no dead lamps.
+    for (const char* block : {R"({"lamps": {"deadShare": 0.2, "spotCandela": 40, "heightM": 5, "spotRadiusM": 7}})",
+                              R"({"lamps": {"deadShare": 0.2, "poolNits": 0.4}})", R"({"lamps": {"pitchM": 20}})"}) {
+        CAPTURE(block);
+        LookTable u;
+        warnings.clear();
+        REQUIRE_MESSAGE(load(block, u, &error, &warnings), error);
+        CHECK(warnings.empty());
+    }
+}
+
 TEST_CASE("grey_night: a bad block refuses the whole table, naming each fault") {
     const struct {
         const char* block;
