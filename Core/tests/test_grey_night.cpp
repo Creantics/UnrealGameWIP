@@ -167,6 +167,9 @@ TEST_CASE("grey_night: a bad block refuses the whole table, naming each fault") 
         {R"({"water": {"r": 2}})", "water.r: 2 is out of range"},
         {R"({"water": {"sea": 0.5}})", "water.sea: expected 0 or 1"},
         {R"({"water": {"sea": 2}})", "water.sea: 2 is out of range"},
+        {R"({"lamps": {"alongX": 0.5}})", "lamps.alongX: expected 0 or 1"},
+        {R"({"lamps": {"alongX": 2}})", "lamps.alongX: 2 is out of range"},
+        {R"({"lamps": {"minGapM": -1}})", "lamps.minGapM: -1 is out of range"},
         {R"({"windows": 1})", "grey_night.windows: expected an object"},
     };
     for (const auto& b : bad) {
@@ -298,6 +301,64 @@ TEST_CASE("grey_night: lamps run along the long side at the pitch, centred, two 
     // A flat nothing has none.
     out.clear();
     CHECK(greyNightLamps(l, 0.f, 2.f, 0.f, out) == 0);
+}
+
+TEST_CASE("grey_night: lamps with alongX run along the box's own x, even on a box wider than long") {
+    LookTable t;
+    std::string error;
+    REQUIRE_MESSAGE(load(R"({"lamps": {"alongX": 1, "minGapM": 2}})", t, &error), error);
+    REQUIRE(t.findGreyNight("town") != nullptr);
+    const GreyNight::Lamps& parsed = t.findGreyNight("town")->lamps;
+    CHECK(parsed.alongX == 1.f);
+    CHECK(parsed.minGapM == 2.f);
+    CHECK(GreyNight::Lamps{}.alongX == 0.f);
+    CHECK(GreyNight::Lamps{}.minGapM == 0.f);
+    GreyNight::Lamps l;
+    l.on = true;
+    l.pitchM = 20.f;
+    l.insetM = 0.5f;
+    l.twoRowsFromM = 6.f;
+    std::vector<GreyNightPiece> out;
+    // 25 m along x by 28 m across: by the long side the rows would run along y, at the box's two x ends.
+    CHECK(greyNightLamps(l, 12.5f, 14.f, 0.f, out) == 2);
+    for (const GreyNightPiece& p : out) CHECK(std::fabs(p.x) == doctest::Approx(12.f));
+    // With alongX the rows run along x, one at each side (y = +-13.5), one dot each at the middle.
+    out.clear();
+    l.alongX = 1.f;
+    CHECK(greyNightLamps(l, 12.5f, 14.f, 0.f, out) == 2);
+    for (const GreyNightPiece& p : out) {
+        CHECK(p.x == doctest::Approx(0.f));
+        CHECK(std::fabs(p.y) == doctest::Approx(13.5f));
+    }
+    // A box longer along x lays as before.
+    out.clear();
+    CHECK(greyNightLamps(l, 50.f, 5.f, 0.f, out) == 10);
+    for (const GreyNightPiece& p : out) CHECK(std::fabs(p.y) == doctest::Approx(4.5f));
+}
+
+TEST_CASE("grey_night: a lamp dot within minGapM of one already laid is dropped") {
+    // Three dots: the second 0.4 m from the first, the third 5 m away.
+    const std::vector<float> xyz{0.f, 0.f, 5.f, 0.4f, 0.f, 5.f, 5.f, 0.f, 5.f};
+    std::vector<unsigned char> keep;
+    CHECK(greyNightDropNear(xyz, 2.f, keep) == 1);
+    REQUIRE(keep.size() == 3u);
+    CHECK(keep[0] == 1);
+    CHECK(keep[1] == 0);
+    CHECK(keep[2] == 1);
+    // A dropped dot holds nothing back: the third (1.9 m from the first) goes for the first, and the fourth (2.1 m
+    // from the first) stays, though it stands within 2 m of both dropped ones.
+    const std::vector<float> chain{0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.9f, 0.f, 0.f, 2.1f, 0.f, 0.f};
+    CHECK(greyNightDropNear(chain, 2.f, keep) == 2);
+    CHECK(keep[0] == 1);
+    CHECK(keep[1] == 0);
+    CHECK(keep[2] == 0);
+    CHECK(keep[3] == 1);
+    // A gap of 0 drops none; no dots, none.
+    CHECK(greyNightDropNear(xyz, 0.f, keep) == 0);
+    CHECK(keep.size() == 3u);
+    CHECK((keep[0] == 1 && keep[1] == 1 && keep[2] == 1));
+    CHECK(greyNightDropNear(std::vector<float>{}, 2.f, keep) == 0);
+    CHECK(keep.empty());
 }
 
 TEST_CASE("grey_night: edges ring the top without overlapping, and a box narrower than two strips has none") {

@@ -181,8 +181,10 @@ bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& 
                 {"twoRowsFromM", &l.twoRowsFromM, 0.f, 200.f},
                 {"r", &l.rgb.r, 0.f, 4.f},          {"g", &l.rgb.g, 0.f, 4.f},
                 {"b", &l.rgb.b, 0.f, 4.f},          {"nits", &l.nits, 0.f, 100000.f},
+                {"alongX", &l.alongX, 0.f, 1.f},    {"minGapM", &l.minGapM, 0.f, 100.f},
             };
             r.fields(v, at, f, &l.classes);
+            if (l.alongX != 0.f && l.alongX != 1.f) r.error(at + ".alongX: expected 0 or 1");
         } else if (key == "edges") {
             GreyNight::Edges& e = g.edges;
             e.on = true;
@@ -286,7 +288,7 @@ int greyNightWindows(const GreyNight::Windows& w, float hx, float hy, float hz, 
 
 int greyNightLamps(const GreyNight::Lamps& l, float hx, float hy, float hz, std::vector<GreyNightPiece>& out) {
     if (!(hx > 0.f) || !(hy > 0.f)) return 0;
-    const bool alongX = hx >= hy;
+    const bool alongX = l.alongX > 0.5f || hx >= hy;
     const float length = 2.f * (alongX ? hx : hy);
     const float width = 2.f * (alongX ? hy : hx);
     const int n = fits(length, l.pitchM) > 0 ? fits(length, l.pitchM) : 1;
@@ -305,6 +307,28 @@ int greyNightLamps(const GreyNight::Lamps& l, float hx, float hy, float hz, std:
         }
     }
     return placed;
+}
+
+int greyNightDropNear(const std::vector<float>& xyz, float minGapM, std::vector<unsigned char>& keep) {
+    const std::size_t n = xyz.size() / 3;
+    keep.assign(n, 1);
+    if (!(minGapM > 0.f)) return 0;
+    const float gap2 = minGapM * minGapM;
+    int dropped = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < i; ++j) {
+            if (!keep[j]) continue;
+            const float dx = xyz[3 * i] - xyz[3 * j];
+            const float dy = xyz[3 * i + 1] - xyz[3 * j + 1];
+            const float dz = xyz[3 * i + 2] - xyz[3 * j + 2];
+            if (dx * dx + dy * dy + dz * dz < gap2) {
+                keep[i] = 0;
+                ++dropped;
+                break;
+            }
+        }
+    }
+    return dropped;
 }
 
 int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std::vector<GreyNightPiece>& out) {

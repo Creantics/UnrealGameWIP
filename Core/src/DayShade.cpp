@@ -40,8 +40,12 @@ DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeBase& base, 
     return f;
 }
 
-float stillDayShadeAmount(const SceneLook& look, float amount) {
-    return look.hasTimeOfDay() ? amount : -1.f;
+bool worldClockRunsInPlay(const SceneLook& look, std::string_view mapWorld) {
+    return mapWorld == "solhaven" && look.hasTimeOfDay();
+}
+
+float stillDayShadeAmount(const SceneLook& look, std::string_view mapWorld, float amount) {
+    return worldClockRunsInPlay(look, mapWorld) ? amount : -1.f;
 }
 
 } // namespace ftcore

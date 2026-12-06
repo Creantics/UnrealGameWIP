@@ -60,13 +60,15 @@ struct GreyNight {
     struct Lamps {
         bool on = false;
         unsigned classes = 0;
-        float pitchM = 20.f;       // between lamps along the box's long side
+        float pitchM = 20.f;       // between lamps along the box's long side (its x with alongX)
         float dotM = 0.6f;         // a dot's diameter
         float heightM = 5.f;       // a dot's centre over the box's top
         float insetM = 0.5f;       // a row's distance in from the long side
         float twoRowsFromM = 6.f;  // a box this wide or wider has a row along each long side; a narrower one, one row down the middle
         GreyNightRgb rgb{0.9f, 0.93f, 1.f};
         float nits = 200.f;
+        float alongX = 0.f;        // 1: the rows run along the box's own x (its heading), whichever side is longer; 0: along the long side
+        float minGapM = 0.f;       // a dot within this of one already laid (world space, in box order) is dropped; 0 drops none
         bool operator==(const Lamps&) const = default;
     };
     struct Edges {
@@ -80,7 +82,7 @@ struct GreyNight {
     };
     struct SkyNight {
         bool on = false;
-        GreyNightRgb fog{0.55f, 0.58f, 0.64f}; // the height fog's inscattering luminance, cd/m2
+        GreyNightRgb fog{0.55f, 0.58f, 0.64f}; // the height fog's volumetric fog emissive (its glow), cd/m2
         float fogDensity = -1.f;               // the height fog's density; below 0 keeps the look's
         bool operator==(const SkyNight&) const = default;
     };
@@ -133,6 +135,10 @@ FTCORE_API int greyNightWindows(const GreyNight::Windows& w, float hx, float hy,
                                 std::vector<GreyNightPiece>& out);
 // Appends the box's lamp dots; returns how many.
 FTCORE_API int greyNightLamps(const GreyNight::Lamps& l, float hx, float hy, float hz, std::vector<GreyNightPiece>& out);
+// Of dots at centres xyz (x, y, z triples in world metres, in laying order), which to keep when a dot within minGapM
+// of one already kept is dropped: keep[i] is 1 to keep dot i. minGapM 0 or less keeps every dot. Returns how many
+// are dropped. Each dot is checked against every kept one before it, once, when the pieces are laid.
+FTCORE_API int greyNightDropNear(const std::vector<float>& xyz, float minGapM, std::vector<unsigned char>& keep);
 // Appends the strips round the box's top (none when the box is narrower than two strips); returns how many.
 FTCORE_API int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std::vector<GreyNightPiece>& out);
 

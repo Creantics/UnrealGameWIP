@@ -135,19 +135,27 @@ TEST_CASE("day shade: full at 08, 12 and 16 h, none at midnight, and allocation-
     CHECK(after.count == before.count);
 }
 
-TEST_CASE("stillDayShadeAmount: a look with no time of day takes no still shade") {
+TEST_CASE("stillDayShadeAmount: a still takes the day shade only where play runs a world clock") {
     SceneLook hour; // skyFlat 0: the look has an hour
     SceneLook dome;
     dome.skyFlat = 1.f; // a flat dome: no hour
     REQUIRE(hour.hasTimeOfDay());
     REQUIRE_FALSE(dome.hasTimeOfDay());
+    // The clock runs in play only on a Solhaven map under a look with an hour.
+    CHECK(worldClockRunsInPlay(hour, "solhaven"));
+    CHECK_FALSE(worldClockRunsInPlay(dome, "solhaven"));
+    CHECK_FALSE(worldClockRunsInPlay(hour, "lattice"));
+    CHECK_FALSE(worldClockRunsInPlay(hour, ""));
     // A no-hour look with a day amount gives none.
-    CHECK(stillDayShadeAmount(dome, 1.f) == -1.f);
-    CHECK(stillDayShadeAmount(dome, 0.4f) == -1.f);
-    // A look with an hour keeps its amount.
-    CHECK(stillDayShadeAmount(hour, 1.f) == 1.f);
-    CHECK(stillDayShadeAmount(hour, 0.4f) == doctest::Approx(0.4f));
+    CHECK(stillDayShadeAmount(dome, "solhaven", 1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, "solhaven", 0.4f) == -1.f);
+    // A look with an hour on a map whose world runs no clock in play gives none.
+    CHECK(stillDayShadeAmount(hour, "lattice", 1.f) == -1.f);
+    CHECK(stillDayShadeAmount(hour, "", 0.4f) == -1.f);
+    // A look with an hour on a Solhaven map keeps its amount.
+    CHECK(stillDayShadeAmount(hour, "solhaven", 1.f) == 1.f);
+    CHECK(stillDayShadeAmount(hour, "solhaven", 0.4f) == doctest::Approx(0.4f));
     // None stays none.
-    CHECK(stillDayShadeAmount(hour, -1.f) == -1.f);
-    CHECK(stillDayShadeAmount(dome, -1.f) == -1.f);
+    CHECK(stillDayShadeAmount(hour, "solhaven", -1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, "lattice", -1.f) == -1.f);
 }

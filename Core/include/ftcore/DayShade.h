@@ -24,6 +24,7 @@
 #include "ftcore/Api.h"
 
 #include <array>
+#include <string_view>
 
 namespace ftcore {
 
@@ -80,9 +81,14 @@ FTCORE_API DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeB
 
 struct SceneLook;
 
-// The day shade a world-eye still asks for (amount, or -1 for none) as look takes it: -1 when look has no time of
-// day (a flat dome, SceneLook::hasTimeOfDay), since play runs no world clock under such a look and the still must
-// show what play draws; amount otherwise.
-FTCORE_API float stillDayShadeAmount(const SceneLook& look, float amount);
+// Whether the world clock runs in play (no -TimeOfDay, no world-eye shot): only on a map whose world is "solhaven"
+// (lookWorldForMap), and only under a look with an hour (SceneLook::hasTimeOfDay). FTWorldClockSubsystem's begin
+// play keeps the same rule; anywhere else play draws the look as written, with no clock.
+FTCORE_API bool worldClockRunsInPlay(const SceneLook& look, std::string_view mapWorld);
+
+// The day shade a world-eye still asks for (amount, or -1 for none) as its map takes it: -1 when no world clock runs
+// there in play (worldClockRunsInPlay: a look with no hour, or a world other than Solhaven), since play then draws
+// no day shade and the still must show what play draws; amount otherwise.
+FTCORE_API float stillDayShadeAmount(const SceneLook& look, std::string_view mapWorld, float amount);
 
 } // namespace ftcore

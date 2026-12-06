@@ -469,11 +469,22 @@ void UFTLookSubsystem::ApplyStillDayShade()
 	// A running clock writes the day's shadow floor itself; this is for a day world-eye still, which runs none.
 	UWorld* World = GetWorld();
 	const float Asked = WorldId.IsEmpty() ? -1.f : FTDayShade::StillAmount();
-	// A look with no hour (a flat dome) takes none: play runs no clock under it, so the still shows what play draws.
-	const float Amount = ftcore::stillDayShadeAmount(Wanted, Asked);
+	// Only where play runs a world clock (a Solhaven map under a look with an hour): anywhere else play draws no day
+	// shade, so the still shows what play draws.
+	const FTCHARToUTF8 Map(World ? *World->GetMapName() : TEXT(""));
+	const std::string_view MapWorld = ftcore::lookWorldForMap(std::string_view(Map.Get(), static_cast<size_t>(Map.Length())));
+	const float Amount = ftcore::stillDayShadeAmount(Wanted, MapWorld, Asked);
 	if (Asked >= 0.f && Amount < 0.f)
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("Look: no day shade for the still (the %s look has no time of day)."), *WorldId);
+		if (!Wanted.hasTimeOfDay())
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Look: no day shade for the still (the %s look has no time of day)."), *WorldId);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Look: no day shade for the still (the %s world runs no clock in play)."),
+				MapWorld.empty() ? TEXT("map's") : *FT::ToFString(std::string(MapWorld)));
+		}
 	}
 	if (!World || Amount < 0.f)
 	{

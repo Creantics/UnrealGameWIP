@@ -297,6 +297,36 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					++EdgeBoxes;
 				}
 			}
+			// A lamp dot within minGapM of one already laid (world space, in box order) is dropped: where two route boxes
+			// meet, their end dots would stand on each other.
+			int32 LampsDropped = 0;
+			if (G.lamps.on && G.lamps.minGapM > 0.f && Lamps.Num() > 1)
+			{
+				std::vector<float> Centres;
+				Centres.reserve(static_cast<size_t>(Lamps.Num()) * 3);
+				for (const FTransform& X : Lamps)
+				{
+					const FVector P = X.GetLocation() * 0.01; // metres
+					Centres.push_back(static_cast<float>(P.X));
+					Centres.push_back(static_cast<float>(P.Y));
+					Centres.push_back(static_cast<float>(P.Z));
+				}
+				std::vector<unsigned char> Keep;
+				LampsDropped = ftcore::greyNightDropNear(Centres, G.lamps.minGapM, Keep);
+				if (LampsDropped > 0)
+				{
+					TArray<FTransform> Kept;
+					Kept.Reserve(Lamps.Num() - LampsDropped);
+					for (int32 I = 0; I < Lamps.Num(); ++I)
+					{
+						if (Keep[static_cast<size_t>(I)] != 0)
+						{
+							Kept.Add(Lamps[I]);
+						}
+					}
+					Lamps = MoveTemp(Kept);
+				}
+			}
 			const auto Lay = [&](const TArray<FTransform>& Xfs, UStaticMesh* Mesh, const ftcore::GreyNightRgb& Rgb, float Nits, const TCHAR* Name, bool bLight) {
 				if (Xfs.IsEmpty())
 				{
@@ -317,9 +347,10 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 			{
 				Lay(Lamps, Sphere, G.lamps.rgb, G.lamps.nits, TEXT("GreyNightLamps"), true);
 				UE_LOG(LogForgottenThird, Display,
-					TEXT("GreyNight: %s lamps on %s: %d boxes, %d dots (pitch %.1f m, dot %.2f m, %.1f m up, inset %.2f m, two rows from %.1f m), rgb %.2f %.2f %.2f, %.1f nits"),
+					TEXT("GreyNight: %s lamps on %s: %d boxes, %d dots (pitch %.1f m, dot %.2f m, %.1f m up, inset %.2f m, two rows from %.1f m, rows along %s, dropped %d within %.1f m), rgb %.2f %.2f %.2f, %.1f nits"),
 					*LookId, *ClassList(G.lamps.classes), LampBoxes, Lamps.Num(), G.lamps.pitchM, G.lamps.dotM, G.lamps.heightM, G.lamps.insetM,
-					G.lamps.twoRowsFromM, G.lamps.rgb.r, G.lamps.rgb.g, G.lamps.rgb.b, G.lamps.nits);
+					G.lamps.twoRowsFromM, G.lamps.alongX > 0.5f ? TEXT("each box's x") : TEXT("each box's long side"), LampsDropped, G.lamps.minGapM,
+					G.lamps.rgb.r, G.lamps.rgb.g, G.lamps.rgb.b, G.lamps.nits);
 			}
 			if (G.edges.on)
 			{
