@@ -23,8 +23,8 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     std::vector<std::string> warnings;
     REQUIRE_MESSAGE(importLookTable(text, t, &error, &warnings), error);
     CHECK(warnings.empty());
-    CHECK(t.worlds.size() == 4);
-    const char* ids[] = {"solhaven", "solhaven_rain", "lattice", "unwritten"};
+    CHECK(t.worlds.size() == 6);
+    const char* ids[] = {"solhaven", "solhaven_rain", "lattice", "lattice_overcast", "lattice_after", "unwritten"};
     for (const char* id : ids) {
         CAPTURE(id);
         const SceneLook* look = t.find(id);
@@ -82,7 +82,27 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     CHECK(tierValue("high", "r.RayTracing.Shadows") == 1.f);
     // Water, wetness, fog albedo, practical lights and glow are set per world.
     CHECK(t.find("solhaven")->wetness > 0.f);
-    CHECK(t.find("lattice")->glowStrength > 0.f);
+    CHECK(t.find("lattice_after")->glowStrength > 0.f);
+    // The lit city has no glow of its own: its made light is the grey build's night pieces and the practicals.
+    CHECK(t.find("lattice")->glowStrength == 0.f);
+    CHECK(t.find("lattice")->practicalCandela > 0.f);
+    CHECK(t.findGreyNight("lattice") != nullptr);
+    CHECK(t.findGreyNight("lattice_overcast") != nullptr);
+    CHECK(t.findGreyNight("lattice_after") == nullptr);
+    CHECK(t.findGreyNight("solhaven") == nullptr);
+    CHECK(t.findGreyNight("unwritten") == nullptr);
+    // The night look glows in its haze; the overcast day tints it flat. Each is its own entry, full cover by day only.
+    CHECK(t.findGreyNight("lattice")->skyNight.on);
+    CHECK_FALSE(t.findGreyNight("lattice")->skyOvercast.on);
+    CHECK(t.findGreyNight("lattice_overcast")->skyOvercast.on);
+    CHECK_FALSE(t.findGreyNight("lattice_overcast")->skyNight.on);
+    CHECK(t.find("lattice_overcast")->cloudCover == 1.f);
+    CHECK(t.find("lattice")->cloudCover == 0.f);
+    // Only the moved entry differs in its glow, candela and violet keep from the lit city's.
+    CHECK(t.find("lattice_after")->practicalCandela == 0.f);
+    CHECK(t.find("lattice_after")->keepBHue == 305.f);
+    // A map named for the Lattice still takes the lit city.
+    CHECK(lookWorldForMap("World_Grey_Lattice_E") == "lattice");
     CHECK(t.find("solhaven")->glowStrength == 0.f);
     CHECK(t.find("unwritten")->waterWaveStrength < 0.5f);
     // The town's street lamps are high-pressure sodium at 2000 K; its other practicals, interior lamps, are 2700 K.

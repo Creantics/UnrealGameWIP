@@ -170,6 +170,7 @@ add_library(ftcore STATIC
     src/AnimImport.cpp
     src/LookGrade.cpp
     src/LookTable.cpp
+    src/GreyNight.cpp
     src/ClipBodyAlias.cpp
     src/SeaWaves.cpp
     src/StylePack.cpp
@@ -558,6 +559,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_scene_look.cpp
         tests/test_look_grade.cpp
         tests/test_look_table.cpp
+        tests/test_grey_night.cpp
         tests/test_clip_body_alias.cpp
         tests/test_sea_waves.cpp
         tests/test_style.cpp

@@ -6,6 +6,7 @@
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "FTGreyNightSubsystem.h"
 #include "FTLookGrade.h"
 #include "FTSceneLook.h"
 #include "FTText.h"
@@ -296,6 +297,7 @@ void UFTLookSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	// defaults) for the one Initialize wrote into: write the look's parameters again now that the world's are final.
 	bParametersPending = true;
 	bWaiting = true;
+	bBegun = true;
 	Tick(0.f);
 }
 
@@ -321,6 +323,15 @@ bool UFTLookSubsystem::SetWorldLook(const FString& World)
 		Look = *Found;
 		Id = World.ToLower();
 	}
+	// A grey map's night pieces go with the look they came with; the new look's are laid once it is written (Tick).
+	if (UWorld* Here = GetWorld())
+	{
+		if (UFTGreyNightSubsystem* GreyNight = Here->GetSubsystem<UFTGreyNightSubsystem>())
+		{
+			GreyNight->Clear();
+		}
+	}
+	bGreyNightPending = true;
 	WorldId = Id;
 	Row = Look;
 	// The held wind and cover latch now when the clock's day amount is known, else on its first one (SetDayLook).
@@ -406,6 +417,7 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 	if (Wanted == Applied && !bParametersPending)
 	{
 		bWaiting = false;
+		ApplyGreyNight();
 		return;
 	}
 	Waited += DeltaTime;
@@ -423,6 +435,22 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 				FTScene::LookCollection, kLookWaitSeconds);
 		}
 		bParametersPending = false;
+		ApplyGreyNight();
+	}
+}
+
+void UFTLookSubsystem::ApplyGreyNight()
+{
+	// Once the world has begun play (its boxes' components are registered), after the look's own values are written.
+	UWorld* World = GetWorld();
+	if (!bGreyNightPending || !bBegun || !World)
+	{
+		return;
+	}
+	bGreyNightPending = false;
+	if (UFTGreyNightSubsystem* GreyNight = World->GetSubsystem<UFTGreyNightSubsystem>())
+	{
+		GreyNight->Apply(WorldId);
 	}
 }
 

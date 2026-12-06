@@ -1,0 +1,323 @@
+#include "ftcore/GreyNight.h"
+
+#include "ftcore/Json.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace ftcore {
+
+namespace {
+
+constexpr std::string_view kClassNames[kGreyClassCount] = {"ground", "building", "landmark", "enterable",
+                                                           "route",  "skiff",    "water"};
+
+constexpr unsigned bit(GreyClass c) { return 1u << static_cast<unsigned>(c); }
+
+std::string shortNumber(float f) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%g", static_cast<double>(f));
+    return buf;
+}
+
+// splitmix32-style finaliser.
+std::uint32_t mix(std::uint32_t h) {
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
+
+float hash01(std::uint32_t seed, std::uint32_t face, std::uint32_t col, std::uint32_t row) {
+    std::uint32_t h = mix(seed ^ 0x9e3779b9u);
+    h = mix(h ^ (face * 0x85ebca6bu));
+    h = mix(h ^ (col * 0xc2b2ae35u));
+    h = mix(h ^ (row * 0x27d4eb2fu));
+    return static_cast<float>(h >> 8) * (1.f / 16777216.f);
+}
+
+// How many steps of `pitch` fit along `length` (0 when none).
+int fits(float length, float pitch) {
+    if (!(length > 0.f) || !(pitch > 0.f)) return 0;
+    return static_cast<int>(std::floor(length / pitch + 1e-4f));
+}
+
+struct Reader {
+    std::vector<std::string>& errors;
+    std::vector<std::string>* warnings;
+    bool bad = false;
+
+    void error(std::string m) {
+        errors.push_back(std::move(m));
+        bad = true;
+    }
+    void warn(std::string m) {
+        if (warnings) warnings->push_back(std::move(m));
+    }
+    void number(const JsonValue& v, const std::string& at, float lo, float hi, float& value) {
+        const double d = v.number(0.0);
+        const std::string range = shortNumber(lo) + ".." + shortNumber(hi);
+        if (!v.isNumber() || !std::isfinite(d)) {
+            error(at + ": " + std::string(v.raw()) + " is not a number (expected " + range + ")");
+            return;
+        }
+        const float f = static_cast<float>(d);
+        if (!(f >= lo && f <= hi)) {
+            error(at + ": " + std::string(v.raw()) + " is out of range (expected " + range + ")");
+            return;
+        }
+        value = f;
+    }
+    void classes(const JsonValue& v, const std::string& at, unsigned& out) {
+        if (!v.isArray() || v.size() == 0) {
+            error(at + ": expected a non-empty array of grey classes");
+            return;
+        }
+        unsigned mask = 0;
+        for (std::uint32_t i = 0; i < v.size(); ++i) {
+            const JsonValue s = v[i];
+            GreyClass c = GreyClass::Skip;
+            if (!s.isString() || !greyClassFromName(s.string(), c)) {
+                error(at + "[" + std::to_string(i) + "]: expected one of ground, building, landmark, enterable, route, skiff, water");
+                continue;
+            }
+            if (mask & bit(c)) {
+                error(at + "[" + std::to_string(i) + "]: " + std::string(s.string()) + " is named twice");
+                continue;
+            }
+            mask |= bit(c);
+        }
+        out = mask;
+    }
+
+    struct Field {
+        const char* name;
+        float* value;
+        float lo, hi;
+    };
+    // The keys of one sub-block: "classes" (when `mask` is given), "about", and the number fields.
+    template <std::size_t N>
+    void fields(const JsonValue& j, const std::string& path, const Field (&list)[N], unsigned* mask) {
+        if (!j.isObject()) {
+            error(path + ": expected an object");
+            return;
+        }
+        for (std::uint32_t k = 0; k < j.size(); ++k) {
+            const std::string_view key = j.key(k);
+            const JsonValue v = j.value(k);
+            const std::string at = path + "." + std::string(key);
+            if (key == "about") continue;
+            if (mask && key == "classes") {
+                classes(v, at, *mask);
+                continue;
+            }
+            const Field* field = nullptr;
+            for (const Field& f : list)
+                if (key == f.name) field = &f;
+            if (!field) {
+                warn(path + ": unknown key: " + std::string(key));
+                continue;
+            }
+            number(v, at, field->lo, field->hi, *field->value);
+        }
+    }
+};
+
+} // namespace
+
+bool greyClassFromName(std::string_view name, GreyClass& out) {
+    for (int i = 0; i < kGreyClassCount; ++i) {
+        if (kClassNames[i] == name) {
+            out = static_cast<GreyClass>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string_view greyClassName(GreyClass cls) {
+    const int i = static_cast<int>(cls);
+    return i >= 0 && i < kGreyClassCount ? kClassNames[i] : std::string_view("skip");
+}
+
+bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& out, std::vector<std::string>& errors,
+                    std::vector<std::string>* warnings) {
+    out = GreyNight{};
+    Reader r{errors, warnings};
+    if (!block.isObject()) {
+        r.error(path + ": expected an object");
+        return false;
+    }
+    GreyNight g;
+    g.on = true;
+    g.windows.classes = bit(GreyClass::Building) | bit(GreyClass::Landmark);
+    g.lamps.classes = bit(GreyClass::Route);
+    g.edges.classes = bit(GreyClass::Enterable);
+    for (std::uint32_t k = 0; k < block.size(); ++k) {
+        const std::string_view key = block.key(k);
+        const JsonValue v = block.value(k);
+        const std::string at = path + "." + std::string(key);
+        if (key == "about") continue;
+        if (key == "windows") {
+            GreyNight::Windows& w = g.windows;
+            w.on = true;
+            const Reader::Field f[] = {
+                {"cellW", &w.cellW, 0.1f, 20.f},   {"cellH", &w.cellH, 0.1f, 20.f},       {"pitchW", &w.pitchW, 0.2f, 50.f},
+                {"pitchH", &w.pitchH, 0.2f, 50.f}, {"litShare", &w.litShare, 0.f, 1.f},  {"depthM", &w.depthM, 0.005f, 1.f},
+                {"r", &w.rgb.r, 0.f, 4.f},         {"g", &w.rgb.g, 0.f, 4.f},             {"b", &w.rgb.b, 0.f, 4.f},
+                {"nits", &w.nits, 0.f, 100000.f},
+            };
+            r.fields(v, at, f, &w.classes);
+            if (w.cellW > w.pitchW || w.cellH > w.pitchH)
+                r.error(at + ": expected a cell no larger than its pitch (cellW <= pitchW, cellH <= pitchH)");
+        } else if (key == "lamps") {
+            GreyNight::Lamps& l = g.lamps;
+            l.on = true;
+            const Reader::Field f[] = {
+                {"pitchM", &l.pitchM, 1.f, 500.f},  {"dotM", &l.dotM, 0.05f, 5.f},
+                {"heightM", &l.heightM, 0.f, 50.f}, {"insetM", &l.insetM, 0.f, 20.f},
+                {"twoRowsFromM", &l.twoRowsFromM, 0.f, 200.f},
+                {"r", &l.rgb.r, 0.f, 4.f},          {"g", &l.rgb.g, 0.f, 4.f},
+                {"b", &l.rgb.b, 0.f, 4.f},          {"nits", &l.nits, 0.f, 100000.f},
+            };
+            r.fields(v, at, f, &l.classes);
+        } else if (key == "edges") {
+            GreyNight::Edges& e = g.edges;
+            e.on = true;
+            const Reader::Field f[] = {
+                {"widthM", &e.widthM, 0.02f, 5.f}, {"thickM", &e.thickM, 0.005f, 1.f}, {"r", &e.rgb.r, 0.f, 4.f},
+                {"g", &e.rgb.g, 0.f, 4.f},         {"b", &e.rgb.b, 0.f, 4.f},          {"nits", &e.nits, 0.f, 100000.f},
+            };
+            r.fields(v, at, f, &e.classes);
+        } else if (key == "sky") {
+            if (!v.isObject()) {
+                r.error(at + ": expected an object");
+                continue;
+            }
+            for (std::uint32_t s = 0; s < v.size(); ++s) {
+                const std::string_view sk = v.key(s);
+                const std::string sat = at + "." + std::string(sk);
+                if (sk == "about") continue;
+                if (sk == "night") {
+                    GreyNight::SkyNight& n = g.skyNight;
+                    n.on = true;
+                    const Reader::Field f[] = {
+                        {"fogR", &n.fog.r, 0.f, 100.f}, {"fogG", &n.fog.g, 0.f, 100.f}, {"fogB", &n.fog.b, 0.f, 100.f},
+                        {"fogDensity", &n.fogDensity, 0.f, 1.f},
+                    };
+                    r.fields(v.value(s), sat, f, nullptr);
+                } else if (sk == "overcast") {
+                    GreyNight::SkyOvercast& o = g.skyOvercast;
+                    o.on = true;
+                    const Reader::Field f[] = {
+                        {"r", &o.flat.r, 0.f, 4.f}, {"g", &o.flat.g, 0.f, 4.f}, {"b", &o.flat.b, 0.f, 4.f},
+                    };
+                    r.fields(v.value(s), sat, f, nullptr);
+                } else {
+                    r.warn(at + ": unknown key: " + std::string(sk));
+                }
+            }
+        } else if (key == "water") {
+            GreyNight::Water& w = g.water;
+            w.on = true;
+            const Reader::Field f[] = {
+                {"r", &w.rgb.r, 0.f, 1.f}, {"g", &w.rgb.g, 0.f, 1.f}, {"b", &w.rgb.b, 0.f, 1.f},
+                {"roughness", &w.roughness, 0.f, 1.f},
+            };
+            r.fields(v, at, f, nullptr);
+        } else {
+            r.warn(path + ": unknown key: " + std::string(key));
+        }
+    }
+    if (!g.windows.on && !g.lamps.on && !g.edges.on && !g.skyNight.on && !g.skyOvercast.on && !g.water.on)
+        r.error(path + ": expected at least one of windows, lamps, edges, sky (night or overcast), water");
+    if (r.bad) return false;
+    out = g;
+    return true;
+}
+
+std::uint32_t greyNightSeed(double x, double y, double z) {
+    const auto q = [](double v) {
+        const double t = std::floor(v * 10.0 + 0.5);
+        return static_cast<std::uint32_t>(static_cast<std::int64_t>(t));
+    };
+    std::uint32_t h = mix(q(x) ^ 0x68e31da4u);
+    h = mix(h ^ q(y));
+    return mix(h ^ (q(z) * 0x1b56c4e9u));
+}
+
+int greyNightWindowCells(const GreyNight::Windows& w, float hx, float hy, float hz) {
+    const int rows = fits(2.f * hz, w.pitchH);
+    return rows * 2 * (fits(2.f * hy, w.pitchW) + fits(2.f * hx, w.pitchW));
+}
+
+int greyNightWindows(const GreyNight::Windows& w, float hx, float hy, float hz, std::uint32_t seed,
+                     std::vector<GreyNightPiece>& out) {
+    const int rows = fits(2.f * hz, w.pitchH);
+    if (rows == 0) return 0;
+    const float rowStart = -hz + 0.5f * (2.f * hz - static_cast<float>(rows) * w.pitchH) + 0.5f * w.pitchH;
+    const float off = 0.01f + 0.5f * w.depthM; // a cell stands just proud of its face
+    int lit = 0;
+    // Faces 0, 1: +x and -x (they run along y); faces 2, 3: +y and -y (they run along x).
+    for (std::uint32_t face = 0; face < 4; ++face) {
+        const bool alongY = face < 2;
+        const float width = 2.f * (alongY ? hy : hx);
+        const float sign = (face % 2 == 0) ? 1.f : -1.f;
+        const float out1 = sign * ((alongY ? hx : hy) + off);
+        const int cols = fits(width, w.pitchW);
+        if (cols == 0) continue;
+        const float colStart = -0.5f * width + 0.5f * (width - static_cast<float>(cols) * w.pitchW) + 0.5f * w.pitchW;
+        for (int c = 0; c < cols; ++c) {
+            const float u = colStart + static_cast<float>(c) * w.pitchW;
+            for (int r = 0; r < rows; ++r) {
+                if (!(hash01(seed, face, static_cast<std::uint32_t>(c), static_cast<std::uint32_t>(r)) < w.litShare)) continue;
+                const float z = rowStart + static_cast<float>(r) * w.pitchH;
+                out.push_back(alongY ? GreyNightPiece{out1, u, z, w.depthM, w.cellW, w.cellH}
+                                     : GreyNightPiece{u, out1, z, w.cellW, w.depthM, w.cellH});
+                ++lit;
+            }
+        }
+    }
+    return lit;
+}
+
+int greyNightLamps(const GreyNight::Lamps& l, float hx, float hy, float hz, std::vector<GreyNightPiece>& out) {
+    if (!(hx > 0.f) || !(hy > 0.f)) return 0;
+    const bool alongX = hx >= hy;
+    const float length = 2.f * (alongX ? hx : hy);
+    const float width = 2.f * (alongX ? hy : hx);
+    const int n = fits(length, l.pitchM) > 0 ? fits(length, l.pitchM) : 1;
+    const float first = -0.5f * static_cast<float>(n - 1) * l.pitchM;
+    const bool two = width >= l.twoRowsFromM && 0.5f * width - l.insetM > 0.f;
+    const float across[2] = {two ? 0.5f * width - l.insetM : 0.f, -(0.5f * width - l.insetM)};
+    const float z = hz + l.heightM;
+    int placed = 0;
+    for (int row = 0; row < (two ? 2 : 1); ++row) {
+        for (int i = 0; i < n; ++i) {
+            const float u = first + static_cast<float>(i) * l.pitchM;
+            const float v = across[row];
+            out.push_back(alongX ? GreyNightPiece{u, v, z, l.dotM, l.dotM, l.dotM}
+                                 : GreyNightPiece{v, u, z, l.dotM, l.dotM, l.dotM});
+            ++placed;
+        }
+    }
+    return placed;
+}
+
+int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std::vector<GreyNightPiece>& out) {
+    const float w = e.widthM;
+    if (!(hx >= w) || !(hy >= w)) return 0; // narrower than two strips: none
+    const float z = hz + 0.5f * e.thickM;
+    // Two strips along x over the whole length, two along y between them.
+    out.push_back({0.f, hy - 0.5f * w, z, 2.f * hx, w, e.thickM});
+    out.push_back({0.f, -(hy - 0.5f * w), z, 2.f * hx, w, e.thickM});
+    const float inner = 2.f * hy - 2.f * w;
+    if (!(inner > 0.f)) return 2;
+    out.push_back({hx - 0.5f * w, 0.f, z, w, inner, e.thickM});
+    out.push_back({-(hx - 0.5f * w), 0.f, z, w, inner, e.thickM});
+    return 4;
+}
+
+} // namespace ftcore

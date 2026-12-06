@@ -75,6 +75,8 @@ public:
 
 private:
 	void PushGrade();
+	// A grey map's night pieces (UFTGreyNightSubsystem) for the look just written, when a switch left them pending.
+	void ApplyGreyNight();
 	// A day world-eye still (FTDayShade::StillAmount): the day's shadow floor over the look just written.
 	void ApplyStillDayShade();
 
@@ -98,4 +100,7 @@ private:
 	// The look's material parameters still to write (the world's collection instance may not be there yet).
 	bool bParametersPending = false;
 	int32 ParametersWritten = 0;
+	// A look switch whose grey night pieces are still to lay, and whether the world has begun play.
+	bool bGreyNightPending = false;
+	bool bBegun = false;
 };
