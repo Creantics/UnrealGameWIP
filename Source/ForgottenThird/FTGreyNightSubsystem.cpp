@@ -3,6 +3,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/StaticMesh.h"
@@ -13,6 +14,7 @@
 #include "FTText.h"
 #include "ForgottenThird.h"
 #include "GameFramework/Actor.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
@@ -112,6 +114,169 @@ void AddPieces(TArray<FTransform>& Out, const FTransform& Box, const std::vector
 		const FVector Local(P.x * 100.0, P.y * 100.0, P.z * 100.0);
 		Out.Add(FTransform(Turn, At + Turn.RotateVector(Local), FVector(P.sx, P.sy, P.sz) * (100.0 / MeshCm)));
 	}
+}
+
+// The lamps' light (ftcore::greyLampLight) for the kept dots `Lamps` (each turned as its box): a spot under each, a
+// disc on the ground heightM under it, the leak rule against the boxes of the enterable class. Logs the spots, lamps and
+// narrowed-sample lines, counted from what was laid. Returns the discs laid.
+int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNight::Lamps& L, const TArray<FTransform>& Lamps,
+	const TArray<FGreyBox>& Boxes)
+{
+	// The enterable boxes from above (metres): centre, half sizes, heading, and the height the box spans.
+	std::vector<ftcore::GreyFootprint> Enterable;
+	TArray<FVector> EnterableAt;
+	for (const FGreyBox& B : Boxes)
+	{
+		if (B.Class != ftcore::GreyClass::Enterable)
+		{
+			continue;
+		}
+		const FVector Half = B.Transform.GetScale3D().GetAbs() * 0.5;
+		const FBox Span = FBox(FVector(-50.0), FVector(50.0)).TransformBy(B.Transform); // the engine cube, a metre across
+		const FVector At = B.Transform.GetLocation() * 0.01;
+		Enterable.push_back({static_cast<float>(At.X), static_cast<float>(At.Y), static_cast<float>(Half.X), static_cast<float>(Half.Y),
+			static_cast<float>(B.Transform.Rotator().Yaw), static_cast<float>(Span.Min.Z * 0.01), static_cast<float>(Span.Max.Z * 0.01)});
+		EnterableAt.Add(At);
+	}
+
+	const bool bSpots = L.spotCandela > 0.f;
+	const bool bDiscs = L.poolNits > 0.f;
+	UStaticMesh* Disc = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	UMaterialInterface* PoolMaterial = LoadObject<UMaterialInterface>(nullptr, *(FString(FTScene::LookPoolMaterial) + TEXT(".M_Look_Pool")));
+	if (bDiscs && (!Disc || !PoolMaterial))
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("GreyNight: %s lamps: discs NOT LAID: the engine cylinder or %s is missing (FTBuildLookMaterials -Pool)."),
+			*LookId, FTScene::LookPoolMaterial);
+	}
+	// The engine scales a light's draw distance and its fade by r.LightMaxDrawDistanceScale; the discs take the same.
+	float DrawScale = 1.f;
+	if (IConsoleVariable* Cvar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.LightMaxDrawDistanceScale")))
+	{
+		DrawScale = Cvar->GetFloat();
+	}
+	const FLinearColor Color(L.rgb.r, L.rgb.g, L.rgb.b);
+	TArray<FTransform> Fading, Full;
+	TArray<USpotLightComponent*> Spots;
+	Spots.Reserve(bSpots ? Lamps.Num() : 0);
+	int32 Alive = 0, Dead = 0, SampleLamp = -1, SampleBox = -1;
+	float SampleClear = 0.f;
+	ftcore::GreyLampLight Sample;
+	for (int32 I = 0; I < Lamps.Num(); ++I)
+	{
+		const FTransform& Dot = Lamps[I];
+		const FVector At = Dot.GetLocation() * 0.01; // metres
+		int32 Nearest = -1;
+		const float Clear = ftcore::greyLampClearance(static_cast<float>(At.X), static_cast<float>(At.Y), static_cast<float>(At.Z), L.spotRadiusM,
+			Enterable, &Nearest);
+		const bool bDead = ftcore::greyLampDead(L, ftcore::greyNightSeed(At.X, At.Y, At.Z));
+		const ftcore::GreyLampLight Light = ftcore::greyLampLight(L, Clear, bDead);
+		++(bDead ? Dead : Alive);
+		if (bSpots && Light.state == ftcore::GreyLampState::Narrowed && SampleLamp < 0 && Nearest >= 0)
+		{
+			SampleLamp = I;
+			SampleBox = Nearest;
+			SampleClear = Clear;
+			Sample = Light;
+		}
+		const FQuat Turn = Dot.GetRotation();
+		if (bDiscs && Disc && PoolMaterial && Light.poolM > 0.01f)
+		{
+			// The engine cylinder is a metre across and high, about its middle: 2 cm thick, standing 1 cm off the ground.
+			const FVector Foot = Dot.GetLocation() + Turn.GetUpVector() * (-L.heightM * 100.0 + 2.0);
+			const double Across = 2.0 * Light.poolM;
+			(Light.poolFades ? Fading : Full).Add(FTransform(Turn, Foot, FVector(Across, Across, 0.02)));
+		}
+		if (Light.spot)
+		{
+			USpotLightComponent* Spot = NewObject<USpotLightComponent>(&Holder);
+			Spot->CreationMethod = EComponentCreationMethod::Instance;
+			Spot->SetMobility(EComponentMobility::Movable);
+			Spot->SetupAttachment(Holder.GetRootComponent());
+			Spot->SetRelativeLocationAndRotation(Dot.GetLocation(), FRotator(-90.0, 0.0, 0.0)); // the holder stands at the origin
+			Spot->SetCastShadows(false);
+			Spot->SetIntensityUnits(ELightUnits::Candelas);
+			Spot->SetIntensity(Light.candela);
+			Spot->SetLightColor(Color);
+			Spot->SetAttenuationRadius(L.spotRadiusM * 100.f);
+			Spot->SetInnerConeAngle(Light.innerDeg);
+			Spot->SetOuterConeAngle(Light.outerDeg);
+			Spot->SetMaxDrawDistance(L.spotDrawM * 100.f);
+			Spot->SetMaxDistanceFadeRange(L.spotFadeM * 100.f);
+			Spot->SetVolumetricScatteringIntensity(L.spotFogScatter);
+			Spot->SetVisibility(!bDead);
+			Holder.AddInstanceComponent(Spot);
+			Spot->RegisterComponent();
+			Spots.Add(Spot);
+		}
+	}
+
+	const auto LayDiscs = [&](const TArray<FTransform>& Xfs, float DrawM, float FadeM, const TCHAR* Name) {
+		if (Xfs.IsEmpty())
+		{
+			return;
+		}
+		UMaterialInstanceDynamic* Mid = UMaterialInstanceDynamic::Create(PoolMaterial, &Holder);
+		Mid->SetVectorParameterValue(TEXT("SignColor"), Color);
+		Mid->SetScalarParameterValue(TEXT("SignStrength"), L.poolNits);
+		Mid->SetScalarParameterValue(TEXT("PoolDrawM"), DrawM);
+		Mid->SetScalarParameterValue(TEXT("PoolFadeM"), FadeM);
+		PieceComponent(Holder, Disc, Mid, Name, false)->AddInstances(Xfs, false, true);
+	};
+	LayDiscs(Fading, L.spotDrawM * DrawScale, L.spotFadeM * DrawScale, TEXT("GreyNightPoolsFading"));
+	LayDiscs(Full, 0.f, 0.f, TEXT("GreyNightPoolsFull"));
+
+	// Counted back from the spot lights as laid.
+	int32 On = 0, Narrowed = 0, AtZero = 0, NotCandela = 0;
+	for (const USpotLightComponent* Spot : Spots)
+	{
+		NotCandela += Spot->IntensityUnits != ELightUnits::Candelas ? 1 : 0;
+		if (!Spot->IsVisible() || !(Spot->Intensity > 0.f))
+		{
+			++AtZero;
+		}
+		else if (Spot->OuterConeAngle < L.spotOuterDeg - 0.01f)
+		{
+			++Narrowed;
+		}
+		else
+		{
+			++On;
+		}
+	}
+	const USpotLightComponent* First = Spots.IsEmpty() ? nullptr : Spots[0];
+	if (bSpots)
+	{
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("GreyNight: %s spots: %d on, %d narrowed, %d off (of %d kept lamps, %d laid at 0 for dead ones), %.1f cd, cones %.1f / %.1f deg, reach %.1f m, draw distance %.1f m fade %.1f m (r.LightMaxDrawDistanceScale %.2f), fog scatter %.2f"),
+			*LookId, On, Narrowed, Alive - On - Narrowed, Lamps.Num(), AtZero, L.spotCandela, L.spotInnerDeg, L.spotOuterDeg,
+			First ? First->AttenuationRadius * 0.01f : L.spotRadiusM, First ? First->MaxDrawDistance * 0.01f : L.spotDrawM,
+			First ? First->MaxDistanceFadeRange * 0.01f : L.spotFadeM, DrawScale, L.spotFogScatter);
+		if (NotCandela > 0)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("GreyNight: %s spots: %d NOT IN CANDELAS as read back."), *LookId, NotCandela);
+		}
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s spots: none (spotCandela 0)"), *LookId);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s lamps: %d alive, %d dead, draw distance %s; discs: %d fading in, %d at full, %.2f nits"), *LookId,
+		Alive, Dead, First ? *FString::Printf(TEXT("%.1f m"), First->MaxDrawDistance * 0.01f * DrawScale) : TEXT("none (no spots)"), Fading.Num(), Full.Num(),
+		L.poolNits);
+	if (SampleLamp >= 0)
+	{
+		const FVector Lamp = Lamps[SampleLamp].GetLocation() * 0.01;
+		const FVector Box = EnterableAt[SampleBox];
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("GreyNight: %s narrowed sample: the lamp at (%.2f, %.2f, %.2f) m, outer %.1f deg inner %.1f deg, pool %.2f m, beside the enterable box centred (%.2f, %.2f, %.2f) m, %.2f m clear"),
+			*LookId, Lamp.X, Lamp.Y, Lamp.Z, Sample.outerDeg, Sample.innerDeg, ftcore::greyLampGroundRadius(L.heightM, Sample.outerDeg, L.spotRadiusM), Box.X,
+			Box.Y, Box.Z, SampleClear);
+	}
+	else if (bSpots)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s narrowed sample: none (%d enterable boxes)"), *LookId, static_cast<int32>(Enterable.size()));
+	}
+	return Fading.Num() + Full.Num();
 }
 } // namespace
 
@@ -299,7 +464,7 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 			}
 			// A lamp dot within minGapM of one already laid (world space, in box order) is dropped: where two route boxes
 			// meet, their end dots would stand on each other.
-			int32 LampsDropped = 0;
+			int32 LampsDropped = 0, Discs = 0;
 			if (G.lamps.on && G.lamps.minGapM > 0.f && Lamps.Num() > 1)
 			{
 				std::vector<float> Centres;
@@ -351,6 +516,11 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					*LookId, *ClassList(G.lamps.classes), LampBoxes, Lamps.Num(), G.lamps.pitchM, G.lamps.dotM, G.lamps.heightM, G.lamps.insetM,
 					G.lamps.twoRowsFromM, G.lamps.alongX > 0.5f ? TEXT("each box's x") : TEXT("each box's long side"), LampsDropped, G.lamps.minGapM,
 					G.lamps.rgb.r, G.lamps.rgb.g, G.lamps.rgb.b, G.lamps.nits);
+				// The lamps' light, when the block sets it: off by default, so a block without it lays the dots alone.
+				if (G.lamps.spotCandela > 0.f || G.lamps.poolNits > 0.f)
+				{
+					Discs = LayLampLight(*NewHolder, LookId, G.lamps, Lamps, Boxes);
+				}
 			}
 			if (G.edges.on)
 			{
@@ -360,7 +530,7 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					*LookId, *ClassList(G.edges.classes), EdgeBoxes, Edges.Num(), G.edges.widthM, G.edges.thickM, G.edges.rgb.r, G.edges.rgb.g,
 					G.edges.rgb.b, G.edges.nits);
 			}
-			Pieces = Windows.Num() + Lamps.Num() + Edges.Num();
+			Pieces = Windows.Num() + Lamps.Num() + Edges.Num() + Discs;
 		}
 	}
 

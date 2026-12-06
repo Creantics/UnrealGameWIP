@@ -5,6 +5,8 @@
 #include "ftcore/StillCam.h"
 
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -384,6 +386,204 @@ TEST_CASE("grey_night: edges ring the top without overlapping, and a box narrowe
     CHECK(out.empty());
     // Exactly two strips wide: the long ones only.
     CHECK(greyNightEdges(e, 10.f, 0.15f, 0.25f, out) == 2);
+}
+
+TEST_CASE("grey_night: a lamps block that leaves out the light lays the dots alone, as before") {
+    const GreyNight::Lamps l;
+    CHECK(l.spotCandela == 0.f);
+    CHECK(l.poolM == 0.f);
+    CHECK(l.poolNits == 0.f);
+    CHECK(l.deadShare == 0.f);
+    const GreyLampLight o = greyLampLight(l, std::numeric_limits<float>::max(), false);
+    CHECK(o.state == GreyLampState::On);
+    CHECK_FALSE(o.spot);
+    CHECK(o.candela == 0.f);
+    CHECK(o.poolM == 0.f);
+    CHECK_FALSE(greyLampDead(l, 12345u));
+    // The dots themselves are unchanged by the new keys.
+    GreyNight::Lamps lit = l;
+    lit.spotCandela = 40.f;
+    lit.poolNits = 0.4f;
+    std::vector<GreyNightPiece> a, b;
+    CHECK(greyNightLamps(l, 50.f, 5.f, 0.f, a) == greyNightLamps(lit, 50.f, 5.f, 0.f, b));
+    REQUIRE(a.size() == b.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].x == b[i].x);
+        CHECK(a[i].y == b[i].y);
+        CHECK(a[i].z == b[i].z);
+    }
+}
+
+TEST_CASE("grey_night: the lamp light keys parse, and a spot that can't be is refused") {
+    LookTable t;
+    std::string error;
+    REQUIRE_MESSAGE(load(R"({"lamps": {"spotCandela": 40, "spotInnerDeg": 25, "spotOuterDeg": 50, "spotRadiusM": 8,
+        "spotDrawM": 60, "spotFadeM": 8, "spotFogScatter": 0.5, "poolM": 3, "poolNits": 0.4, "clearM": 0.7,
+        "minPoolM": 1.5, "deadShare": 0.1}})", t, &error), error);
+    REQUIRE(t.findGreyNight("town") != nullptr);
+    const GreyNight::Lamps& l = t.findGreyNight("town")->lamps;
+    CHECK(l.spotCandela == doctest::Approx(40.f));
+    CHECK(l.spotInnerDeg == doctest::Approx(25.f));
+    CHECK(l.spotOuterDeg == doctest::Approx(50.f));
+    CHECK(l.spotRadiusM == doctest::Approx(8.f));
+    CHECK(l.spotDrawM == doctest::Approx(60.f));
+    CHECK(l.spotFadeM == doctest::Approx(8.f));
+    CHECK(l.spotFogScatter == doctest::Approx(0.5f));
+    CHECK(l.poolM == doctest::Approx(3.f));
+    CHECK(l.poolNits == doctest::Approx(0.4f));
+    CHECK(l.clearM == doctest::Approx(0.7f));
+    CHECK(l.minPoolM == doctest::Approx(1.5f));
+    CHECK(l.deadShare == doctest::Approx(0.1f));
+    const struct {
+        const char* block;
+        const char* says;
+    } bad[] = {
+        {R"({"lamps": {"spotInnerDeg": 60, "spotOuterDeg": 50}})", "lamps: expected spotInnerDeg <= spotOuterDeg"},
+        {R"({"lamps": {"spotDrawM": 5, "spotFadeM": 10}})", "lamps: expected spotFadeM <= spotDrawM"},
+        {R"({"lamps": {"spotCandela": 40, "heightM": 5, "spotRadiusM": 5}})", "lamps: expected a spot to reach the ground"},
+        {R"({"lamps": {"spotCandela": 40, "heightM": 0}})", "lamps: expected a spot to reach the ground"},
+        {R"({"lamps": {"spotOuterDeg": 90}})", "lamps.spotOuterDeg: 90 is out of range"},
+        {R"({"lamps": {"deadShare": 2}})", "lamps.deadShare: 2 is out of range"},
+        {R"({"lamps": {"spotCandela": -1}})", "lamps.spotCandela: -1 is out of range"},
+    };
+    for (const auto& b : bad) {
+        LookTable u;
+        std::string e;
+        CHECK_FALSE(load(b.block, u, &e));
+        CHECK_MESSAGE(contains(e, b.says), e);
+    }
+    // No spot asked for: a reach under the height is no fault.
+    LookTable v;
+    CHECK(load(R"({"lamps": {"heightM": 5, "spotRadiusM": 2}})", v));
+}
+
+TEST_CASE("grey_night: a spot's pool is where its outer cone meets the ground, cut by its reach") {
+    // 5 m up, 7 m reach: the reach cuts a 55 degree cone (5 tan 55 = 7.14) at sqrt(49 - 25) = 4.90.
+    CHECK(greyLampGroundRadius(5.f, 55.f, 7.f) == doctest::Approx(std::sqrt(24.f)));
+    // A 30 degree cone falls short of the reach: 5 tan 30 = 2.89.
+    CHECK(greyLampGroundRadius(5.f, 30.f, 7.f) == doctest::Approx(5.f * std::tan(30.f * 3.14159265f / 180.f)));
+    // A reach that doesn't get down, or no height, gives none.
+    CHECK(greyLampGroundRadius(5.f, 55.f, 5.f) == 0.f);
+    CHECK(greyLampGroundRadius(0.f, 55.f, 7.f) == 0.f);
+}
+
+TEST_CASE("grey_night: the plan clearance to an enterable box, its turn and height counted") {
+    std::vector<GreyFootprint> boxes{{10.f, 0.f, 2.f, 2.f, 0.f, 0.f, 4.f}};
+    int at = -2;
+    CHECK(greyLampClearance(0.f, 0.f, 5.f, 7.f, boxes, &at) == doctest::Approx(8.f));
+    CHECK(at == 0);
+    // Turned 45 degrees, its corner points at the lamp: 10 - 2 sqrt 2.
+    boxes[0].yawDeg = 45.f;
+    CHECK(greyLampClearance(0.f, 0.f, 5.f, 7.f, boxes) == doctest::Approx(10.f - 2.f * std::sqrt(2.f)).epsilon(1e-4));
+    // Over the box, none.
+    CHECK(greyLampClearance(10.5f, 0.5f, 5.f, 7.f, boxes) == 0.f);
+    // A box wholly above the lamp, or wholly under its reach, is not counted.
+    boxes = {{3.f, 0.f, 1.f, 1.f, 0.f, 6.f, 9.f}, {3.f, 0.f, 1.f, 1.f, 0.f, -10.f, -3.f}, {9.f, 0.f, 1.f, 1.f, 0.f, 0.f, 3.f}};
+    CHECK(greyLampClearance(0.f, 0.f, 5.f, 7.f, boxes, &at) == doctest::Approx(8.f));
+    CHECK(at == 2);
+    // None at all: the largest float and -1.
+    CHECK(greyLampClearance(0.f, 0.f, 5.f, 7.f, std::vector<GreyFootprint>{}, &at) == std::numeric_limits<float>::max());
+    CHECK(at == -1);
+}
+
+TEST_CASE("grey_night: the leak rule narrows a spot, its inner with it below the inner, and lays none under minPoolM") {
+    GreyNight::Lamps l;
+    l.heightM = 5.f;
+    l.spotCandela = 40.f;
+    l.poolNits = 0.4f;
+    const float full = std::sqrt(24.f);
+    // Clear of every box: the spot as set, the disc its full pool, fading in past the draw distance.
+    GreyLampLight o = greyLampLight(l, std::numeric_limits<float>::max(), false);
+    CHECK(o.state == GreyLampState::On);
+    CHECK(o.spot);
+    CHECK(o.candela == doctest::Approx(40.f));
+    CHECK(o.innerDeg == doctest::Approx(30.f));
+    CHECK(o.outerDeg == doctest::Approx(55.f));
+    CHECK(o.poolM == doctest::Approx(full));
+    CHECK(o.poolFades);
+    // Exactly clear (the pool plus clearM): still on.
+    CHECK(greyLampLight(l, full + 0.5f, false).state == GreyLampState::On);
+    // 4 m from a box: a 3.5 m pool, the outer cone atan(3.5 / 5) = 35.0, the inner kept at 30.
+    o = greyLampLight(l, 4.f, false);
+    CHECK(o.state == GreyLampState::Narrowed);
+    CHECK(o.poolM == doctest::Approx(3.5f));
+    CHECK(o.outerDeg == doctest::Approx(std::atan(0.7f) * 57.2957795f));
+    CHECK(o.innerDeg == doctest::Approx(30.f));
+    CHECK(5.f * std::tan(o.outerDeg / 57.2957795f) == doctest::Approx(3.5f));
+    // 3 m: a 2.5 m pool, the outer cone atan(0.5) = 26.6, under 30, so the inner comes down to it.
+    o = greyLampLight(l, 3.f, false);
+    CHECK(o.state == GreyLampState::Narrowed);
+    CHECK(o.outerDeg == doctest::Approx(std::atan(0.5f) * 57.2957795f));
+    CHECK(o.innerDeg == doctest::Approx(o.outerDeg));
+    CHECK(o.spot);
+    // 2 m: a 1.5 m pool, under minPoolM 2: no spot, the disc kept at 1.5 m and at full.
+    o = greyLampLight(l, 2.f, false);
+    CHECK(o.state == GreyLampState::Off);
+    CHECK_FALSE(o.spot);
+    CHECK(o.candela == 0.f);
+    CHECK(o.poolM == doctest::Approx(1.5f));
+    CHECK_FALSE(o.poolFades);
+    // Over a box: no spot and no disc.
+    o = greyLampLight(l, 0.f, false);
+    CHECK(o.state == GreyLampState::Off);
+    CHECK(o.poolM == 0.f);
+    // No poolNits: the spot alone, no disc.
+    GreyNight::Lamps bare = l;
+    bare.poolNits = 0.f;
+    CHECK(greyLampLight(bare, 100.f, false).poolM == 0.f);
+    // A spot drawn at every distance always lights its own pool: no disc.
+    GreyNight::Lamps always = l;
+    always.spotDrawM = 0.f;
+    o = greyLampLight(always, 100.f, false);
+    CHECK(o.spot);
+    CHECK(o.poolM == 0.f);
+    CHECK_FALSE(o.poolFades);
+    // No spots set: a disc of poolM at full, cut by the same rule, never "off".
+    GreyNight::Lamps discs;
+    discs.poolM = 3.f;
+    discs.poolNits = 0.4f;
+    o = greyLampLight(discs, 100.f, false);
+    CHECK(o.state == GreyLampState::On);
+    CHECK_FALSE(o.spot);
+    CHECK(o.poolM == doctest::Approx(3.f));
+    CHECK_FALSE(o.poolFades);
+    o = greyLampLight(discs, 1.5f, false);
+    CHECK(o.state == GreyLampState::Narrowed);
+    CHECK(o.poolM == doctest::Approx(1.f));
+}
+
+TEST_CASE("grey_night: a dead lamp keeps its spot at 0 and its disc off, by a stable hashed share") {
+    GreyNight::Lamps l;
+    l.heightM = 5.f;
+    l.spotCandela = 40.f;
+    l.poolNits = 0.4f;
+    const GreyLampLight o = greyLampLight(l, std::numeric_limits<float>::max(), true);
+    CHECK(o.state == GreyLampState::Dead);
+    CHECK(o.spot);
+    CHECK(o.candela == 0.f);
+    CHECK(o.poolM == 0.f);
+    CHECK_FALSE(o.poolFades);
+    // Dead beside a box too: still dead, never narrowed or off.
+    CHECK(greyLampLight(l, 1.f, true).state == GreyLampState::Dead);
+    // With no spots set, a dead lamp lays no spot at all.
+    GreyNight::Lamps discs;
+    discs.poolM = 3.f;
+    discs.poolNits = 0.4f;
+    CHECK_FALSE(greyLampLight(discs, 100.f, true).spot);
+    // The share: none at 0, all at 1, near it between, the same lamps each time.
+    l.deadShare = 0.3f;
+    int dead = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const std::uint32_t seed = greyNightSeed(1.5 * i, -0.7 * i, 5.0);
+        CHECK(greyLampDead(l, seed) == greyLampDead(l, seed));
+        dead += greyLampDead(l, seed) ? 1 : 0;
+    }
+    CHECK(dead > 500);
+    CHECK(dead < 700);
+    l.deadShare = 1.f;
+    CHECK(greyLampDead(l, greyNightSeed(3.0, 4.0, 5.0)));
+    l.deadShare = 0.f;
+    CHECK_FALSE(greyLampDead(l, greyNightSeed(3.0, 4.0, 5.0)));
 }
 
 TEST_CASE("grey_night: a rain look's dry form leaves the overcast entry as it is") {

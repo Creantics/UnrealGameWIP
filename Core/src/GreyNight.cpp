@@ -4,10 +4,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace ftcore {
 
 namespace {
+
+constexpr float kDegToRad = 0.017453292519943295f;
+constexpr float kRadToDeg = 57.29577951308232f;
 
 constexpr std::string_view kClassNames[kGreyClassCount] = {"ground", "building", "landmark", "enterable",
                                                            "route",  "skiff",    "water"};
@@ -182,9 +186,20 @@ bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& 
                 {"r", &l.rgb.r, 0.f, 4.f},          {"g", &l.rgb.g, 0.f, 4.f},
                 {"b", &l.rgb.b, 0.f, 4.f},          {"nits", &l.nits, 0.f, 100000.f},
                 {"alongX", &l.alongX, 0.f, 1.f},    {"minGapM", &l.minGapM, 0.f, 100.f},
+                {"spotCandela", &l.spotCandela, 0.f, 100000.f},
+                {"spotInnerDeg", &l.spotInnerDeg, 0.f, 89.f}, {"spotOuterDeg", &l.spotOuterDeg, 1.f, 89.f},
+                {"spotRadiusM", &l.spotRadiusM, 0.5f, 100.f}, {"spotDrawM", &l.spotDrawM, 0.f, 10000.f},
+                {"spotFadeM", &l.spotFadeM, 0.f, 1000.f},     {"spotFogScatter", &l.spotFogScatter, 0.f, 10.f},
+                {"poolM", &l.poolM, 0.f, 50.f},               {"poolNits", &l.poolNits, 0.f, 100000.f},
+                {"clearM", &l.clearM, 0.f, 20.f},             {"minPoolM", &l.minPoolM, 0.f, 50.f},
+                {"deadShare", &l.deadShare, 0.f, 1.f},
             };
             r.fields(v, at, f, &l.classes);
             if (l.alongX != 0.f && l.alongX != 1.f) r.error(at + ".alongX: expected 0 or 1");
+            if (l.spotInnerDeg > l.spotOuterDeg) r.error(at + ": expected spotInnerDeg <= spotOuterDeg");
+            if (l.spotDrawM > 0.f && l.spotFadeM > l.spotDrawM) r.error(at + ": expected spotFadeM <= spotDrawM");
+            if (l.spotCandela > 0.f && !(l.heightM > 0.f && l.spotRadiusM > l.heightM))
+                r.error(at + ": expected a spot to reach the ground under it (heightM > 0 and spotRadiusM > heightM)");
         } else if (key == "edges") {
             GreyNight::Edges& e = g.edges;
             e.on = true;
@@ -343,6 +358,75 @@ int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std:
     out.push_back({hx - 0.5f * w, 0.f, z, w, inner, e.thickM});
     out.push_back({-(hx - 0.5f * w), 0.f, z, w, inner, e.thickM});
     return 4;
+}
+
+float greyLampGroundRadius(float heightM, float outerDeg, float radiusM) {
+    if (!(heightM > 0.f) || !(radiusM > heightM) || !(outerDeg > 0.f) || !(outerDeg < 90.f)) return 0.f;
+    const float cone = heightM * std::tan(outerDeg * kDegToRad);
+    const float reach = std::sqrt(radiusM * radiusM - heightM * heightM);
+    return std::fmin(cone, reach);
+}
+
+float greyLampClearance(float x, float y, float zLamp, float reachM, const std::vector<GreyFootprint>& boxes, int* nearest) {
+    float best = std::numeric_limits<float>::max();
+    int at = -1;
+    for (std::size_t i = 0; i < boxes.size(); ++i) {
+        const GreyFootprint& b = boxes[i];
+        if (b.z1 < zLamp - reachM || b.z0 > zLamp) continue; // above the light or below its reach
+        const float c = std::cos(b.yawDeg * kDegToRad), s = std::sin(b.yawDeg * kDegToRad);
+        const float dx = x - b.x, dy = y - b.y;
+        const float u = std::fabs(c * dx + s * dy) - b.hx; // into the box's own frame
+        const float v = std::fabs(-s * dx + c * dy) - b.hy;
+        const float d = std::hypot(std::fmax(u, 0.f), std::fmax(v, 0.f));
+        if (d < best) {
+            best = d;
+            at = static_cast<int>(i);
+        }
+    }
+    if (nearest) *nearest = at;
+    return best;
+}
+
+bool greyLampDead(const GreyNight::Lamps& l, std::uint32_t seed) {
+    return l.deadShare > 0.f && hash01(seed, 4u, 0u, 0u) < l.deadShare;
+}
+
+GreyLampLight greyLampLight(const GreyNight::Lamps& l, float clearanceM, bool dead) {
+    GreyLampLight o;
+    const bool spots = l.spotCandela > 0.f;
+    if (dead) {
+        o.state = GreyLampState::Dead;
+        o.spot = spots;
+        o.innerDeg = spots ? l.spotInnerDeg : 0.f;
+        o.outerDeg = spots ? l.spotOuterDeg : 0.f;
+        return o;
+    }
+    const float full = spots ? greyLampGroundRadius(l.heightM, l.spotOuterDeg, l.spotRadiusM) : l.poolM;
+    const float room = clearanceM - l.clearM;
+    const float pool = std::fmax(0.f, std::fmin(full, room));
+    const bool cut = pool < full;
+    o.poolM = l.poolNits > 0.f ? pool : 0.f;
+    if (!spots) {
+        o.state = cut ? GreyLampState::Narrowed : GreyLampState::On;
+        return o;
+    }
+    if (cut && pool < l.minPoolM) {
+        o.state = GreyLampState::Off; // no spot; the disc stays, at full
+        return o;
+    }
+    o.spot = true;
+    o.candela = l.spotCandela;
+    // Drawn at every distance, the spot always lights its own pool: no disc. Else the disc takes over past spotDrawM.
+    o.poolFades = l.spotDrawM > 0.f;
+    if (!o.poolFades) o.poolM = 0.f;
+    o.outerDeg = l.spotOuterDeg;
+    o.innerDeg = l.spotInnerDeg;
+    if (cut) {
+        o.state = GreyLampState::Narrowed;
+        o.outerDeg = std::atan(pool / l.heightM) * kRadToDeg;
+        o.innerDeg = std::fmin(l.spotInnerDeg, o.outerDeg);
+    }
+    return o;
 }
 
 } // namespace ftcore

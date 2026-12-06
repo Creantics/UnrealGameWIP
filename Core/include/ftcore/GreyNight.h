@@ -6,7 +6,8 @@
 // in the map, so the pieces go by class.
 //
 //   windows: lit cells on the upright faces of boxes of the named classes, on a grid, a hashed share of them lit
-//   lamps:   glowing dots in rows along boxes of the named classes, at a height over their tops
+//   lamps:   glowing dots in rows along boxes of the named classes, at a height over their tops; with spotCandela, an
+//            unshadowed spot under each dot pointing down, and a flat glowing pool on the ground under it (below)
 //   edges:   glowing strips round the tops of boxes of the named classes
 //   sky:     night: the height fogs' volumetric emissive (rgb) and density; overcast: their volumetric albedo (rgb)
 //   water:   the colour and roughness of the boxes wearing the water tint, and with "sea": 1 of the sea plane too (the
@@ -16,13 +17,26 @@
 //   "grey_night": {
 //     "windows": { "classes": ["building", "landmark"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5,
 //                  "litShare": 0.35, "r": 0.85, "g": 0.9, "b": 1.0, "nits": 30 },
-//     "lamps":   { "classes": ["route"], "pitchM": 20, "dotM": 0.6, "heightM": 5, "r": 0.9, "g": 0.93, "b": 1.0, "nits": 200 },
+//     "lamps":   { "classes": ["route"], "pitchM": 20, "dotM": 0.6, "heightM": 5, "r": 0.9, "g": 0.93, "b": 1.0, "nits": 200,
+//                  "spotCandela": 40, "poolNits": 0.4 },
 //     "edges":   { "classes": ["enterable"], "widthM": 0.15, "r": 0.8, "g": 0.86, "b": 1.0, "nits": 15 },
 //     "sky":     { "night": { "fogR": 0.55, "fogG": 0.58, "fogB": 0.64, "fogDensity": 0.03 } },
 //     "water":   { "r": 0.22, "g": 0.24, "b": 0.27, "roughness": 0.05 } }
 // A sub-block that is present is on; one left out is off. A key a sub-block leaves out keeps the default below. Nits are
 // cd/m2 at the scene's exposure. An unknown key is a warning; a value that isn't a number or is out of range, a class
 // name that isn't one, a cell larger than its pitch, or a block with no sub-block is an error, and the table is refused.
+//
+// A lamp's light (all in the lamps sub-block, all off by default, so a block that leaves them out lays only the dots):
+//   spotCandela > 0: a spot under each kept dot, pointing down, cones spotInnerDeg / spotOuterDeg, reach spotRadiusM,
+//     drawn to spotDrawM from the eye and faded over the last spotFadeM (the engine's own light fade), in the lamps'
+//     rgb, unshadowed. Its pool is where the outer cone meets the ground heightM below, cut by the reach:
+//     min(heightM tan(outer), sqrt(spotRadiusM^2 - heightM^2)). A flat disc of that radius glows poolNits on the
+//     ground and fades in over the same spotFadeM as the spot fades out, so the ground past spotDrawM keeps its pool.
+//   spotCandela 0: no spot; a disc of radius poolM (0: none) glows poolNits at every distance.
+//   The leak rule (greyLampLight): a pool keeps clearM from the nearest enterable box whose height reaches the light's
+//     (greyLampClearance). A pool cut short narrows the spot's outer cone to it (the inner narrows with it when the
+//     outer falls below it); a pool cut under minPoolM loses its spot and keeps its disc, at full. A share deadShare of
+//     the kept lamps, hashed from each dot's place, is dead: its disc is off and its spot laid at 0; its dot stays.
 //
 // The layout runs in a box's own frame, in metres, about its centre: x and y across, z up, half sizes hx, hy, hz. A
 // piece is a centre and a size along the box's axes; the caller turns it by the box's pose. Nothing here allocates but
@@ -69,6 +83,18 @@ struct GreyNight {
         float nits = 200.f;
         float alongX = 0.f;        // 1: the rows run along the box's own x (its heading), whichever side is longer; 0: along the long side
         float minGapM = 0.f;       // a dot within this of one already laid (world space, in box order) is dropped; 0 drops none
+        float spotCandela = 0.f;   // a spot's intensity (cd); 0 lays no spot
+        float spotInnerDeg = 30.f; // the spot's inner and outer cone half angles (deg), inner <= outer
+        float spotOuterDeg = 55.f;
+        float spotRadiusM = 7.f;   // the spot's reach (its attenuation radius); more than heightM
+        float spotDrawM = 80.f;    // the spot's draw distance from the eye (m); 0 draws it at every distance, with no disc under it
+        float spotFadeM = 10.f;    // over the last this of spotDrawM the spot fades out and its pool fades in; <= spotDrawM
+        float spotFogScatter = 1.f; // the spot's share of volumetric fog scattering (the engine's default 1)
+        float poolM = 0.f;         // the disc's radius where no spot is laid (spotCandela 0); 0 lays none
+        float poolNits = 0.f;      // the disc's glow (cd/m2); 0 lays no disc
+        float clearM = 0.5f;       // a pool keeps this clear of the nearest enterable box
+        float minPoolM = 2.f;      // a spot whose pool is cut under this radius is not laid; its disc is kept
+        float deadShare = 0.f;     // the share of kept lamps that are dead (disc off, spot at 0, dot kept)
         bool operator==(const Lamps&) const = default;
     };
     struct Edges {
@@ -141,5 +167,36 @@ FTCORE_API int greyNightLamps(const GreyNight::Lamps& l, float hx, float hy, flo
 FTCORE_API int greyNightDropNear(const std::vector<float>& xyz, float minGapM, std::vector<unsigned char>& keep);
 // Appends the strips round the box's top (none when the box is narrower than two strips); returns how many.
 FTCORE_API int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std::vector<GreyNightPiece>& out);
+
+// A kept lamp's light. On: the spot as set. Narrowed: its outer cone (and the inner with it, where the outer falls
+// below it) cut so its pool keeps clear of an enterable box. Off: no spot, its pool cut under minPoolM (or, with no
+// spots set, never). Dead: disc off, spot laid at 0.
+enum class GreyLampState : std::uint8_t { On, Narrowed, Off, Dead };
+struct GreyLampLight {
+    GreyLampState state = GreyLampState::On;
+    bool spot = false;          // a spot is laid (at 0 when dead)
+    float candela = 0.f;        // its intensity
+    float innerDeg = 0.f, outerDeg = 0.f;
+    float poolM = 0.f;          // the disc's radius; 0 lays none
+    bool poolFades = false;     // the disc fades in as a lit spot over it fades out; else it glows at every distance
+};
+// A box seen from above for the leak rule: its centre and half sizes (world metres), its heading (deg, about z) and
+// the height it spans (z0 <= z1). A tilted box is taken by its heading alone, its half sizes unprojected (a little
+// wider than its plan, so a lamp beside it narrows a little sooner).
+struct GreyFootprint {
+    float x, y, hx, hy, yawDeg, z0, z1;
+};
+
+// The radius of a spot's pool on ground heightM below it: min(heightM tan(outer), sqrt(radiusM^2 - heightM^2)); 0
+// where the reach doesn't get down to the ground.
+FTCORE_API float greyLampGroundRadius(float heightM, float outerDeg, float radiusM);
+// The plan distance from a lamp at (x, y), zLamp up, to the nearest of `boxes` spanning any height in
+// [zLamp - reachM, zLamp] (0 when it stands over one); `nearest` gets that box's index, or -1 and FLT_MAX when none.
+FTCORE_API float greyLampClearance(float x, float y, float zLamp, float reachM, const std::vector<GreyFootprint>& boxes,
+                                   int* nearest = nullptr);
+// Whether the lamp with this seed (greyNightSeed of its dot's centre) is dead, by the hashed share deadShare.
+FTCORE_API bool greyLampDead(const GreyNight::Lamps& l, std::uint32_t seed);
+// A kept lamp's light from its clearance (greyLampClearance) and whether it is dead.
+FTCORE_API GreyLampLight greyLampLight(const GreyNight::Lamps& l, float clearanceM, bool dead);
 
 } // namespace ftcore

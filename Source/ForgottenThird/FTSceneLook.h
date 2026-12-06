@@ -99,6 +99,10 @@ inline constexpr const TCHAR* LookGlassMirrorMaterial = TEXT("/Game/Look/M_Look_
 inline constexpr const TCHAR* LookGlassOverMaterial = TEXT("/Game/Look/M_Look_GlassOver");
 inline constexpr const TCHAR* LookSignMaterial = TEXT("/Game/Look/M_Look_Sign");
 inline constexpr const TCHAR* LookGlassHoleMaterial = TEXT("/Game/Look/M_Look_GlassHole");
+// A grey-night lamp's pool on the ground (FTBuildLookMaterials, alone with -Pool; ftcore/GreyNight.h): unlit and
+// additive, SignColor x SignStrength of light, faded in by each pixel's distance from the eye over the last PoolFadeM
+// metres before PoolDrawM, as the spot over it fades out; PoolDrawM 0 keeps it at full at every distance.
+inline constexpr const TCHAR* LookPoolMaterial = TEXT("/Game/Look/M_Look_Pool");
 // The surfaces of a real shop bay behind a true pane: a painted surface with the bay's own light (the window
 // collection's Daylight, Night and ProofShopNight), so the bay's level is the one glass over a picture draws.
 inline constexpr const TCHAR* LookGlassBayMaterial = TEXT("/Game/Look/M_Look_GlassBay");

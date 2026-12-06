@@ -37,7 +37,8 @@
 //   waterline. M_Look_Water, M_Look_CanalWater and M_Look_Underwater read it, so every water plane shows the lead's
 //   rings, wake and waterline with nothing set per plane.
 // -Canal builds the two canal materials alone on the collections as they stand, and saves nothing else; -Underwater
-// likewise the underwater view; -Water the water collection and the three materials that read it.
+// likewise the underwater view; -Water the water collection and the three materials that read it; -Pool the grey-night
+// lamps' pool (M_Look_Pool, FTScene::LookPoolMaterial) alone.
 
 #include "CoreMinimal.h"
 #include "Commandlets/Commandlet.h"

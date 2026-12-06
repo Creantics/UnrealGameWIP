@@ -1496,6 +1496,34 @@ UMaterial* BuildSign()
 	return Material;
 }
 
+// A lamp's pool on the ground (FTScene::LookPoolMaterial): unlit and additive, so a pool faded to 0 draws nothing.
+// Its glow is SignColor x SignStrength, faded in by the pixel's distance from the eye, in metres, over the last
+// PoolFadeM before PoolDrawM: the engine's own light fade turned round, so the disc takes over as the spot over it goes.
+// PoolDrawM 0 keeps it at full; PoolFadeM 0 switches it on at PoolDrawM. The fade goes by the pixel, not the lamp, so a
+// pool's far edge comes on a little before its near edge (by at most its width, within the fade).
+UMaterial* BuildPool()
+{
+	UMaterial* Material = NewMaterial(FTScene::LookPoolMaterial);
+	Material->BlendMode = BLEND_Additive;
+	Material->SetShadingModel(MSM_Unlit);
+	UMaterialExpressionCustom* Glow = AddCustom(Material, TEXT("FTPoolGlow"),
+		TEXT("float Eye = length(WorldPos - CamPos) * 0.01;\n")
+		TEXT("float Fade = DrawM <= 0.0 ? 1.0 : (FadeM > 0.0 ? saturate((Eye - (DrawM - FadeM)) / FadeM) : (Eye >= DrawM ? 1.0 : 0.0));\n")
+		TEXT("return max(SignColor.rgb, 0.0) * max(Strength, 0.0) * Fade;\n"),
+		CMOT_Float3, 0);
+	AddInput(Glow, TEXT("SignColor"), AddVector(Material, TEXT("SignColor"), FLinearColor(1.f, 0.93f, 0.8f), 0));
+	AddInput(Glow, TEXT("Strength"), AddScalar(Material, TEXT("SignStrength"), 0.4f, 100));
+	AddInput(Glow, TEXT("DrawM"), AddScalar(Material, TEXT("PoolDrawM"), 80.f, 200));
+	AddInput(Glow, TEXT("FadeM"), AddScalar(Material, TEXT("PoolFadeM"), 10.f, 300));
+	AddInput(Glow, TEXT("WorldPos"), AddExpression<UMaterialExpressionWorldPosition>(Material, -900, 400));
+	AddInput(Glow, TEXT("CamPos"), AddExpression<UMaterialExpressionCameraPositionWS>(Material, -900, 500));
+	Glow->RebuildOutputs();
+	Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Glow);
+	Material->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);
+	Finish(Material);
+	return Material;
+}
+
 // Nothing: every pixel cut out. A kit piece's glass slot wears it where a true pane stands in the slot's place.
 UMaterial* BuildGlassHole()
 {
@@ -1748,6 +1776,23 @@ int32 UFTBuildLookMaterialsCommandlet::Main(const FString& Params)
 			return 1;
 		}
 		return Save(Print, FTScene::LookWetPrintMaterial) ? 0 : 1;
+	}
+	if (FParse::Param(*Params, TEXT("Pool")))
+	{
+		// The grey-night lamps' pool alone: nothing else is rebuilt or resaved.
+		const FString File = PackageFile(FTScene::LookPoolMaterial);
+		if (IFileManager::Get().FileExists(*File) && !IFileManager::Get().Delete(*File, false, true))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildLookMaterials: couldn't replace %s."), *File);
+			return 1;
+		}
+		UMaterial* Pool = BuildPool();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		if (!Pool || FT::CompileErrors(TEXT("FTBuildLookMaterials"), Pool) > 0)
+		{
+			return 1;
+		}
+		return Save(Pool, FTScene::LookPoolMaterial) ? 0 : 1;
 	}
 	if (FParse::Param(*Params, TEXT("Glass")))
 	{

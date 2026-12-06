@@ -8,7 +8,14 @@
 //     the boxes of the block's classes, as instanced meshes on one transient holder actor (tagged FTGreyNight), casting no
 //     shadow and with no collision; the lamps and edges are emissive light sources in the bounce lighting, the windows
 //     (far more of them) are in ray tracing only, so reflections still show them;
-//   sky: night, the height fogs' volumetric emissive (rgb) and density; overcast, the fogs' volumetric albedo (rgb);
+//   the lamps' light, when the lamps sub-block sets it (spotCandela, poolNits; ftcore::greyLampLight): an unshadowed
+//     spot light under each kept dot pointing down (candela units, the lamps' rgb, drawn to spotDrawM and faded over
+//     spotFadeM), and a flat disc on the ground under it (/Engine/BasicShapes/Cylinder, 2 cm thick, 1 cm up) wearing
+//     /Game/Look/M_Look_Pool, which fades in as the spot fades out (PoolDrawM and PoolFadeM, times the engine's
+//     r.LightMaxDrawDistanceScale as the spot's own fade is) or, with no spot over it, glows at full. The leak rule
+//     narrows or drops a spot near a box of the enterable class (MI_Grey_Enterable); a dead lamp's spot is laid at 0
+//     and hidden, its disc not laid, its dot kept. All on the same holder actor, so Clear takes them with the rest;
+//
 //   water: the boxes wearing MI_Grey_Water take a dynamic instance of it with the block's Color and Roughness; with
 //     "sea": 1, so do the sea plane and its far skirt (MI_Massing_Sea).
 // Clear (called before every look switch) takes all of it away and gives the fogs and the water what they had. A map
@@ -17,6 +24,10 @@
 // Log lines (LogForgottenThird, Display), one per part that is on, then one summary:
 //   GreyNight: <look> windows on <classes>: <n> boxes, <cells> cells, <lit> lit (cell W x H m, pitch W x H m, share S), rgb R G B, N nits
 //   GreyNight: <look> lamps on <classes>: <n> boxes, <dots> dots (pitch P m, dot D m, H m up, inset I m, two rows from T m), rgb R G B, N nits
+//   with the lamps' light set, three more, counted from the spot lights and discs laid (not from the table):
+//   GreyNight: <look> spots: N on, M narrowed, K off (of L kept lamps, D laid at 0 for dead ones), C cd, cones I / O deg, reach R m, draw distance W m fade F m (r.LightMaxDrawDistanceScale S), fog scatter V
+//   GreyNight: <look> lamps: n alive, m dead, draw distance d m; discs: f fading in, u at full, P nits
+//   GreyNight: <look> narrowed sample: the lamp at (x, y, z) m, outer O deg inner I deg, pool P m, beside the enterable box centred (x, y, z) m, C m clear   (or "narrowed sample: none")
 //   GreyNight: <look> edges on <classes>: <n> boxes, <strips> strips (W m wide, T m high), rgb R G B, N nits
 //   GreyNight: <look> sky night: volumetric fog emissive R G B, density D (or "the look's"), on <n> fogs
 //   GreyNight: <look> sky overcast: volumetric fog albedo R G B on <n> fogs
