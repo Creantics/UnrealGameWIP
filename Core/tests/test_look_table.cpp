@@ -3,8 +3,10 @@
 #include "AllocCounter.h"
 #include "TestAssets.h"
 #include "ftcore/LookTable.h"
+#include "ftcore/WaveLook.h"
 #include "ftcore/WorldWave.h"
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -152,6 +154,24 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     CHECK(t.find("lattice_after")->keepBHue == 305.f);
     // A map named for the Lattice still takes the lit city.
     CHECK(lookWorldForMap("World_Grey_Lattice_E") == "lattice");
+    // The lit city runs no clock in play: one fixed night, no sun, at one pinned exposure; its overcast day can open
+    // further for its dim light. Its route lamps run along each box's heading, and a dot on another is dropped.
+    CHECK(t.find("lattice")->sunLux == 0.f);
+    CHECK(t.find("lattice")->exposureMinEV100 == t.find("lattice")->exposureMaxEV100);
+    CHECK(t.find("lattice_overcast")->exposureMinEV100 < t.find("lattice")->exposureMinEV100);
+    CHECK(t.findGreyNight("lattice")->lamps.alongX == 1.f);
+    CHECK(t.findGreyNight("lattice")->lamps.minGapM > 0.f);
+    // A wave between the lit city and the after-fold look stays finite with no sun on the lit side.
+    const SceneLook& litCity = *t.find("lattice");
+    const SceneLook& afterFold = *t.find("lattice_after");
+    const WaveGains toAfter = waveGains(litCity, afterFold);
+    const WaveGains toLit = waveGains(afterFold, litCity);
+    CHECK(std::isfinite(toAfter.outside));
+    CHECK(std::isfinite(toAfter.inside));
+    CHECK(std::isfinite(toLit.outside));
+    CHECK(std::isfinite(toLit.inside));
+    CHECK(std::isfinite(waveCaptureSkyLight(litCity, afterFold)));
+    CHECK(std::isfinite(waveCaptureSkyLight(afterFold, litCity)));
     CHECK(t.find("solhaven")->glowStrength == 0.f);
     CHECK(t.find("unwritten")->waterWaveStrength < 0.5f);
     // The town's street lamps are high-pressure sodium at 2000 K; its other practicals, interior lamps, are 2700 K.
