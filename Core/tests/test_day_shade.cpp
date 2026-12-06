@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include "ftcore/DayShade.h"
 #include "ftcore/NightLook.h"
+#include "ftcore/SceneLook.h"
 #include "ftcore/WorldClock.h"
 #include "AllocCounter.h"
 
@@ -132,4 +133,21 @@ TEST_CASE("day shade: full at 08, 12 and 16 h, none at midnight, and allocation-
     CHECK(a0 == doctest::Approx(0.f));
     CHECK(f.amount == doctest::Approx(1.f));
     CHECK(after.count == before.count);
+}
+
+TEST_CASE("stillDayShadeAmount: a look with no time of day takes no still shade") {
+    SceneLook hour; // skyFlat 0: the look has an hour
+    SceneLook dome;
+    dome.skyFlat = 1.f; // a flat dome: no hour
+    REQUIRE(hour.hasTimeOfDay());
+    REQUIRE_FALSE(dome.hasTimeOfDay());
+    // A no-hour look with a day amount gives none.
+    CHECK(stillDayShadeAmount(dome, 1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, 0.4f) == -1.f);
+    // A look with an hour keeps its amount.
+    CHECK(stillDayShadeAmount(hour, 1.f) == 1.f);
+    CHECK(stillDayShadeAmount(hour, 0.4f) == doctest::Approx(0.4f));
+    // None stays none.
+    CHECK(stillDayShadeAmount(hour, -1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, -1.f) == -1.f);
 }

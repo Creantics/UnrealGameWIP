@@ -1,4 +1,5 @@
 #include "ftcore/DayShade.h"
+#include "ftcore/SceneLook.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -37,6 +38,10 @@ DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeBase& base, 
         f.fogSky[i] = mix(1.f, clamp01(look.fogSky[i]), a);
     }
     return f;
+}
+
+float stillDayShadeAmount(const SceneLook& look, float amount) {
+    return look.hasTimeOfDay() ? amount : -1.f;
 }
 
 } // namespace ftcore

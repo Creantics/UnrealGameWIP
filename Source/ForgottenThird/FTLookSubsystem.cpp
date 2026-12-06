@@ -468,7 +468,13 @@ void UFTLookSubsystem::ApplyStillDayShade()
 {
 	// A running clock writes the day's shadow floor itself; this is for a day world-eye still, which runs none.
 	UWorld* World = GetWorld();
-	const float Amount = WorldId.IsEmpty() ? -1.f : FTDayShade::StillAmount();
+	const float Asked = WorldId.IsEmpty() ? -1.f : FTDayShade::StillAmount();
+	// A look with no hour (a flat dome) takes none: play runs no clock under it, so the still shows what play draws.
+	const float Amount = ftcore::stillDayShadeAmount(Wanted, Asked);
+	if (Asked >= 0.f && Amount < 0.f)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Look: no day shade for the still (the %s look has no time of day)."), *WorldId);
+	}
 	if (!World || Amount < 0.f)
 	{
 		return;

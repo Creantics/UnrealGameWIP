@@ -78,4 +78,11 @@ FTCORE_API float dayShadeAmount(const DayShadeFade& fade, float night, float sun
 // base's, minEV100 -15..25 and never under the base's, fogMaxOpacity and fogSky 0..1).
 FTCORE_API DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeBase& base, float amount);
 
+struct SceneLook;
+
+// The day shade a world-eye still asks for (amount, or -1 for none) as look takes it: -1 when look has no time of
+// day (a flat dome, SceneLook::hasTimeOfDay), since play runs no world clock under such a look and the still must
+// show what play draws; amount otherwise.
+FTCORE_API float stillDayShadeAmount(const SceneLook& look, float amount);
+
 } // namespace ftcore
