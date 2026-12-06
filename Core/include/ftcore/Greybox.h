@@ -97,6 +97,13 @@ inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
     return GreyClass::Building;
 }
 
+// Whether an enterable row is a room (entered, with an inside), not a climbed piece: a grey room's floor, or a listed
+// enterable of any kind but the climbed ones (ramp, landing, stand, deck). A room wears its own tint name,
+// MI_Grey_EnterableRoom, in the enterable colour, so a lamp's leak rule (GreyNight.h) can key on rooms alone.
+inline bool greyIsRoom(const MassingBox& box, const GreyMarks& marks) {
+    return greyClassOf(box, marks) == GreyClass::Enterable && !grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck"});
+}
+
 // Whether a row's centre lies in `slice` (always when null); the edge counts as inside.
 inline bool greyInSlice(const MassingBox& b, const GreyBounds* slice) {
     return slice == nullptr || (b.cx >= slice->x0 && b.cx <= slice->x1 && b.cy >= slice->y0 && b.cy <= slice->y1);

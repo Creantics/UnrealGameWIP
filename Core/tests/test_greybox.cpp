@@ -63,6 +63,18 @@ TEST_CASE("greybox: kinds laid on the ground are ground, kinds the player climbs
     for (const char* k : {"kit", "wall", "cliff", "pier", "unknown-kind", ""}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);
 }
 
+TEST_CASE("greybox: a room is a grey room's floor or a listed enterable, never a climbed piece") {
+    CHECK(greyIsRoom(row("X", "grey_room_floor"), marks()));
+    CHECK(greyIsRoom(row("EN-A", "kit"), marks()));
+    for (const char* k : {"ramp", "landing", "stand", "deck"}) {
+        CHECK_FALSE(greyIsRoom(row("X", k), marks()));
+        CHECK_FALSE(greyIsRoom(row("EN-A", k), marks())); // listed, but climbed
+    }
+    CHECK_FALSE(greyIsRoom(row("LM-B", "kit"), marks()));  // a landmark first
+    CHECK_FALSE(greyIsRoom(row("EN-B", "kit"), marks()));  // a building
+    CHECK_FALSE(greyIsRoom(row("X", "grey_room"), marks())); // a room's walls and slabs are building
+}
+
 TEST_CASE("greybox: the slice keeps a centre inside or on its edge and drops one outside") {
     const std::vector<MassingBox> boxes{row("IN", "kit", 5, 5), row("EDGE", "kit", 10, 0), row("OUT", "kit", 10.01, 5)};
     const GreyBounds slice{0.0, 0.0, 10.0, 10.0};

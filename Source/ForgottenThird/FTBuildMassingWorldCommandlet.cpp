@@ -3440,6 +3440,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	UMaterialInterface* SeaTint = Tint(Package, Base, TEXT("MI_Massing_Sea"), FLinearColor(0.05f, 0.11f, 0.14f), 0.05f);
 	// -Grey: one flat colour a role (ftcore::greyTint), by GreyClass.
 	UMaterialInterface* GreyMat[ftcore::kGreyClassCount] = {};
+	UMaterialInterface* GreyRoomMat = nullptr;
 	if (bGrey)
 	{
 		const TCHAR* const Names[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"),
@@ -3449,6 +3450,10 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
 			GreyMat[C] = Tint(Package, Base, Names[C], FLinearColor(T.r, T.g, T.b));
 		}
+		// A room (ftcore::greyIsRoom) wears the enterable colour under its own name, so the grey night's lamp leak rule
+		// keys on rooms and not on climbed pieces.
+		const ftcore::GreyTint RoomTint = ftcore::greyTint(ftcore::GreyClass::Enterable);
+		GreyRoomMat = Tint(Package, Base, TEXT("MI_Grey_EnterableRoom"), FLinearColor(RoomTint.r, RoomTint.g, RoomTint.b));
 	}
 
 	// The ground: the height field as a Landscape, padded east and north to whole components, its rows north first.
@@ -3718,7 +3723,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		{
 			continue;
 		}
-		UMaterialInterface* Material = bGrey ? GreyMat[static_cast<int32>(Grey)]
+		UMaterialInterface* Material = bGrey ? (ftcore::greyIsRoom(Box, GreyMarksIn) ? GreyRoomMat : GreyMat[static_cast<int32>(Grey)])
 			: bSurfaces						 ? WearLook(LookSet, Box)
 											 : Finish[static_cast<int32>(ftcore::massingFinish(Box))];
 		UMaterialInterface* const Rock = bSurfaces ? FTBackdrop::RockFace(Package, Material, Box, LandMaterial) : nullptr;

@@ -29,6 +29,8 @@ namespace
 // The grey build's tints, by class (FTBuildMassingWorldCommandlet.cpp, the -Grey block's Names, in ftcore::GreyClass order).
 constexpr const TCHAR* kGreyMaterialNames[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"),
 	TEXT("MI_Grey_Landmark"), TEXT("MI_Grey_Enterable"), TEXT("MI_Grey_Route"), TEXT("MI_Grey_Skiff"), TEXT("MI_Grey_Water")};
+// A room's tint: the enterable colour under its own name (FTBuildMassingWorldCommandlet.cpp, GreyRoomMat).
+constexpr const TCHAR* kGreyRoomMaterialName = TEXT("MI_Grey_EnterableRoom");
 
 ftcore::GreyClass ClassOfMaterial(const UMaterialInterface* Material)
 {
@@ -44,7 +46,17 @@ ftcore::GreyClass ClassOfMaterial(const UMaterialInterface* Material)
 			return static_cast<ftcore::GreyClass>(C);
 		}
 	}
+	// A room (ftcore::greyIsRoom) wears the enterable colour under its own name.
+	if (Name.Equals(kGreyRoomMaterialName, ESearchCase::CaseSensitive))
+	{
+		return ftcore::GreyClass::Enterable;
+	}
 	return ftcore::GreyClass::Skip;
+}
+
+bool IsRoomTint(const UMaterialInterface* Material)
+{
+	return Material && Material->GetName().Equals(kGreyRoomMaterialName, ESearchCase::CaseSensitive);
 }
 
 // The grey build's sea plane and its far skirt (FTBuildMassingWorldCommandlet.cpp, SeaTint): planes, not cubes.
@@ -71,6 +83,7 @@ struct FGreyBox
 {
 	ftcore::GreyClass Class;
 	FTransform Transform;
+	bool bRoom = false; // wears the room tint: an enterable box with an inside, not a climbed piece
 };
 
 UMaterialInstanceDynamic* Glow(UMaterialInterface* Sign, UObject* Outer, const ftcore::GreyNightRgb& Rgb, float Nits)
@@ -117,17 +130,18 @@ void AddPieces(TArray<FTransform>& Out, const FTransform& Box, const std::vector
 }
 
 // The lamps' light (ftcore::greyLampLight) for the kept dots `Lamps` (each turned as its box): a spot under each, a
-// disc on the ground heightM under it, the leak rule against the boxes of the enterable class. Logs the spots, lamps and
-// narrowed-sample lines, counted from what was laid. Returns the discs laid.
-int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNight::Lamps& L, const TArray<FTransform>& Lamps,
-	const TArray<FGreyBox>& Boxes)
+// disc on the ground heightM under it, the leak rule against the rooms (boxes wearing the room tint; climbed pieces
+// are left out, OR:47818 B). Logs the spots, lamps and narrowed-sample lines, counted from what was laid. Moves the dead
+// lamps' dots out of `Lamps` into `DeadDots`, to be laid dark. Returns the discs laid.
+int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNight::Lamps& L, TArray<FTransform>& Lamps,
+	TArray<FTransform>& DeadDots, const TArray<FGreyBox>& Boxes)
 {
-	// The enterable boxes from above (metres): centre, half sizes, heading, and the height the box spans.
+	// The rooms from above (metres): centre, half sizes, heading, and the height the box spans.
 	std::vector<ftcore::GreyFootprint> Enterable;
 	TArray<FVector> EnterableAt;
 	for (const FGreyBox& B : Boxes)
 	{
-		if (B.Class != ftcore::GreyClass::Enterable)
+		if (!B.bRoom)
 		{
 			continue;
 		}
@@ -159,6 +173,8 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 	TArray<USpotLightComponent*> Spots;
 	Spots.Reserve(bSpots ? Lamps.Num() : 0);
 	int32 Alive = 0, Dead = 0, SampleLamp = -1, SampleBox = -1;
+	TArray<bool> DeadMask;
+	DeadMask.Init(false, Lamps.Num());
 	float SampleClear = 0.f;
 	ftcore::GreyLampLight Sample;
 	for (int32 I = 0; I < Lamps.Num(); ++I)
@@ -171,6 +187,7 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 		const bool bDead = ftcore::greyLampDead(L, ftcore::greyNightSeed(At.X, At.Y, At.Z));
 		const ftcore::GreyLampLight Light = ftcore::greyLampLight(L, Clear, bDead);
 		++(bDead ? Dead : Alive);
+		DeadMask[I] = bDead;
 		if (bSpots && Light.state == ftcore::GreyLampState::Narrowed && SampleLamp < 0 && Nearest >= 0)
 		{
 			SampleLamp = I;
@@ -268,13 +285,25 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 		const FVector Lamp = Lamps[SampleLamp].GetLocation() * 0.01;
 		const FVector Box = EnterableAt[SampleBox];
 		UE_LOG(LogForgottenThird, Display,
-			TEXT("GreyNight: %s narrowed sample: the lamp at (%.2f, %.2f, %.2f) m, outer %.1f deg inner %.1f deg, pool %.2f m, beside the enterable box centred (%.2f, %.2f, %.2f) m, %.2f m clear"),
+			TEXT("GreyNight: %s narrowed sample: the lamp at (%.2f, %.2f, %.2f) m, outer %.1f deg inner %.1f deg, pool %.2f m, beside the room box centred (%.2f, %.2f, %.2f) m, %.2f m clear"),
 			*LookId, Lamp.X, Lamp.Y, Lamp.Z, Sample.outerDeg, Sample.innerDeg, ftcore::greyLampGroundRadius(L.heightM, Sample.outerDeg, L.spotRadiusM), Box.X,
 			Box.Y, Box.Z, SampleClear);
 	}
 	else if (bSpots)
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s narrowed sample: none (%d enterable boxes)"), *LookId, static_cast<int32>(Enterable.size()));
+		UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s narrowed sample: none (%d room boxes)"), *LookId, static_cast<int32>(Enterable.size()));
+	}
+	// The dead lamps' dots go dark (laid apart by the caller at 0 nits).
+	if (Dead > 0)
+	{
+		TArray<FTransform> Live;
+		Live.Reserve(Alive);
+		DeadDots.Reserve(Dead);
+		for (int32 I = 0; I < Lamps.Num(); ++I)
+		{
+			(DeadMask[I] ? DeadDots : Live).Add(Lamps[I]);
+		}
+		Lamps = MoveTemp(Live);
 	}
 	return Fading.Num() + Full.Num();
 }
@@ -375,6 +404,7 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 			{
 				continue;
 			}
+			const bool bRoom = IsRoomTint(Mesh->GetMaterial(0));
 			if (Class == ftcore::GreyClass::Water)
 			{
 				WaterSlots.Add({Mesh, 0});
@@ -387,14 +417,14 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					FTransform T;
 					if (Ism->GetInstanceTransform(I, T, true))
 					{
-						Boxes.Add({Class, T});
+						Boxes.Add({Class, T, bRoom});
 					}
 				}
 				Seen[static_cast<int32>(Class)] += Count;
 			}
 			else
 			{
-				Boxes.Add({Class, Mesh->GetComponentTransform()});
+				Boxes.Add({Class, Mesh->GetComponentTransform(), bRoom});
 				++Seen[static_cast<int32>(Class)];
 			}
 		}
@@ -508,19 +538,22 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					*LookId, *ClassList(G.windows.classes), WindowBoxes, Cells, Windows.Num(), G.windows.cellW, G.windows.cellH, G.windows.pitchW,
 					G.windows.pitchH, G.windows.litShare, G.windows.rgb.r, G.windows.rgb.g, G.windows.rgb.b, G.windows.nits);
 			}
+			TArray<FTransform> DeadDots;
 			if (G.lamps.on)
 			{
-				Lay(Lamps, Sphere, G.lamps.rgb, G.lamps.nits, TEXT("GreyNightLamps"), true);
-				UE_LOG(LogForgottenThird, Display,
-					TEXT("GreyNight: %s lamps on %s: %d boxes, %d dots (pitch %.1f m, dot %.2f m, %.1f m up, inset %.2f m, two rows from %.1f m, rows along %s, dropped %d within %.1f m), rgb %.2f %.2f %.2f, %.1f nits"),
-					*LookId, *ClassList(G.lamps.classes), LampBoxes, Lamps.Num(), G.lamps.pitchM, G.lamps.dotM, G.lamps.heightM, G.lamps.insetM,
-					G.lamps.twoRowsFromM, G.lamps.alongX > 0.5f ? TEXT("each box's x") : TEXT("each box's long side"), LampsDropped, G.lamps.minGapM,
-					G.lamps.rgb.r, G.lamps.rgb.g, G.lamps.rgb.b, G.lamps.nits);
 				// The lamps' light, when the block sets it: off by default, so a block without it lays the dots alone.
+				// A dead lamp's dot is laid dark, apart.
 				if (G.lamps.spotCandela > 0.f || G.lamps.poolNits > 0.f)
 				{
-					Discs = LayLampLight(*NewHolder, LookId, G.lamps, Lamps, Boxes);
+					Discs = LayLampLight(*NewHolder, LookId, G.lamps, Lamps, DeadDots, Boxes);
 				}
+				Lay(Lamps, Sphere, G.lamps.rgb, G.lamps.nits, TEXT("GreyNightLamps"), true);
+				Lay(DeadDots, Sphere, G.lamps.rgb, 0.f, TEXT("GreyNightLampsDead"), false);
+				UE_LOG(LogForgottenThird, Display,
+					TEXT("GreyNight: %s lamps on %s: %d boxes, %d dots (pitch %.1f m, dot %.2f m, %.1f m up, inset %.2f m, two rows from %.1f m, rows along %s, dropped %d within %.1f m), rgb %.2f %.2f %.2f, %.1f nits"),
+					*LookId, *ClassList(G.lamps.classes), LampBoxes, Lamps.Num() + DeadDots.Num(), G.lamps.pitchM, G.lamps.dotM, G.lamps.heightM, G.lamps.insetM,
+					G.lamps.twoRowsFromM, G.lamps.alongX > 0.5f ? TEXT("each box's x") : TEXT("each box's long side"), LampsDropped, G.lamps.minGapM,
+					G.lamps.rgb.r, G.lamps.rgb.g, G.lamps.rgb.b, G.lamps.nits);
 			}
 			if (G.edges.on)
 			{
@@ -530,7 +563,7 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 					*LookId, *ClassList(G.edges.classes), EdgeBoxes, Edges.Num(), G.edges.widthM, G.edges.thickM, G.edges.rgb.r, G.edges.rgb.g,
 					G.edges.rgb.b, G.edges.nits);
 			}
-			Pieces = Windows.Num() + Lamps.Num() + Edges.Num() + Discs;
+			Pieces = Windows.Num() + Lamps.Num() + DeadDots.Num() + Edges.Num() + Discs;
 		}
 	}
 

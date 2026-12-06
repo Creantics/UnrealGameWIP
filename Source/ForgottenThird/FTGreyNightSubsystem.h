@@ -13,8 +13,8 @@
 //     spotFadeM), and a flat disc on the ground under it (/Engine/BasicShapes/Cylinder, 2 cm thick, 1 cm up) wearing
 //     /Game/Look/M_Look_Pool, which fades in as the spot fades out (PoolDrawM and PoolFadeM, times the engine's
 //     r.LightMaxDrawDistanceScale as the spot's own fade is) or, with no spot over it, glows at full. The leak rule
-//     narrows or drops a spot near a box of the enterable class (MI_Grey_Enterable); a dead lamp's spot is laid at 0
-//     and hidden, its disc not laid, its dot kept. All on the same holder actor, so Clear takes them with the rest;
+//     narrows or drops a spot near a room (a box wearing MI_Grey_EnterableRoom, ftcore::greyIsRoom; climbed pieces are left out); a dead lamp's spot is laid at 0
+//     and hidden, its disc not laid, its dot laid dark (GreyNightLampsDead, 0 nits). All on the same holder actor, so Clear takes them with the rest;
 //
 //   water: the boxes wearing MI_Grey_Water take a dynamic instance of it with the block's Color and Roughness; with
 //     "sea": 1, so do the sea plane and its far skirt (MI_Massing_Sea).
@@ -27,7 +27,7 @@
 //   with the lamps' light set, three more, counted from the spot lights and discs laid (not from the table):
 //   GreyNight: <look> spots: N on, M narrowed, K off (of L kept lamps, D laid at 0 for dead ones), C cd, cones I / O deg, reach R m, draw distance W m fade F m (r.LightMaxDrawDistanceScale S), fog scatter V
 //   GreyNight: <look> lamps: n alive, m dead, draw distance d m; discs: f fading in, u at full, P nits
-//   GreyNight: <look> narrowed sample: the lamp at (x, y, z) m, outer O deg inner I deg, pool P m, beside the enterable box centred (x, y, z) m, C m clear   (or "narrowed sample: none")
+//   GreyNight: <look> narrowed sample: the lamp at (x, y, z) m, outer O deg inner I deg, pool P m, beside the room box centred (x, y, z) m, C m clear   (or "narrowed sample: none (<n> room boxes)")
 //   GreyNight: <look> edges on <classes>: <n> boxes, <strips> strips (W m wide, T m high), rgb R G B, N nits
 //   GreyNight: <look> sky night: volumetric fog emissive R G B, density D (or "the look's"), on <n> fogs
 //   GreyNight: <look> sky overcast: volumetric fog albedo R G B on <n> fogs

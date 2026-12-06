@@ -33,10 +33,10 @@
 //     min(heightM tan(outer), sqrt(spotRadiusM^2 - heightM^2)). A flat disc of that radius glows poolNits on the
 //     ground and fades in over the same spotFadeM as the spot fades out, so the ground past spotDrawM keeps its pool.
 //   spotCandela 0: no spot; a disc of radius poolM (0: none) glows poolNits at every distance.
-//   The leak rule (greyLampLight): a pool keeps clearM from the nearest enterable box whose height reaches the light's
+//   The leak rule (greyLampLight): a pool keeps clearM from the nearest room (greyIsRoom, Greybox.h; not a climbed piece) whose height reaches the light's
 //     (greyLampClearance). A pool cut short narrows the spot's outer cone to it (the inner narrows with it when the
 //     outer falls below it); a pool cut under minPoolM loses its spot and keeps its disc, at full. A share deadShare of
-//     the kept lamps, hashed from each dot's place, is dead: its disc is off and its spot laid at 0; its dot stays.
+//     the kept lamps, hashed from each dot's place, is dead: its disc is off and its spot laid at 0; its dot dark.
 //
 // The layout runs in a box's own frame, in metres, about its centre: x and y across, z up, half sizes hx, hy, hz. A
 // piece is a centre and a size along the box's axes; the caller turns it by the box's pose. Nothing here allocates but
@@ -92,9 +92,9 @@ struct GreyNight {
         float spotFogScatter = 1.f; // the spot's share of volumetric fog scattering (the engine's default 1)
         float poolM = 0.f;         // the disc's radius where no spot is laid (spotCandela 0); 0 lays none
         float poolNits = 0.f;      // the disc's glow (cd/m2); 0 lays no disc
-        float clearM = 0.5f;       // a pool keeps this clear of the nearest enterable box
+        float clearM = 0.5f;       // a pool keeps this clear of the nearest room
         float minPoolM = 2.f;      // a spot whose pool is cut under this radius is not laid; its disc is kept
-        float deadShare = 0.f;     // the share of kept lamps that are dead (disc off, spot at 0, dot kept)
+        float deadShare = 0.f;     // the share of kept lamps that are dead (disc off, spot at 0, dot dark)
         bool operator==(const Lamps&) const = default;
     };
     struct Edges {
@@ -169,7 +169,7 @@ FTCORE_API int greyNightDropNear(const std::vector<float>& xyz, float minGapM, s
 FTCORE_API int greyNightEdges(const GreyNight::Edges& e, float hx, float hy, float hz, std::vector<GreyNightPiece>& out);
 
 // A kept lamp's light. On: the spot as set. Narrowed: its outer cone (and the inner with it, where the outer falls
-// below it) cut so its pool keeps clear of an enterable box. Off: no spot, its pool cut under minPoolM (or, with no
+// below it) cut so its pool keeps clear of a room. Off: no spot, its pool cut under minPoolM (or, with no
 // spots set, never). Dead: disc off, spot laid at 0.
 enum class GreyLampState : std::uint8_t { On, Narrowed, Off, Dead };
 struct GreyLampLight {
