@@ -47,6 +47,17 @@ TEST_CASE("A default look adds no wetness or glow and leaves the fog white") {
     CHECK(look.waterWaveStrength == 1.f);
 }
 
+TEST_CASE("A default look keeps the engine's height fog colour, opacity cap and volumetric reach") {
+    const SceneLook look;
+    // The engine's own defaults (UExponentialHeightFogComponent): no inscattering colour of its own (the sky
+    // atmosphere lights the fog), no cap on its opacity, and the volumetric fog out to 6000 cm.
+    CHECK(look.fogInscatterR == 0.f);
+    CHECK(look.fogInscatterG == 0.f);
+    CHECK(look.fogInscatterB == 0.f);
+    CHECK(look.fogMaxOpacity == 1.f);
+    CHECK(look.fogViewDistanceM == 60.f);
+}
+
 TEST_CASE("A default look draws the atmosphere's own sky and keeps the engine's cloud layer") {
     const SceneLook look;
     CHECK(look.skyStars == 0.f);
@@ -76,8 +87,8 @@ TEST_CASE("Every field takes part in ==") {
     }
     FTCORE_LOOK_FIELDS(FTCORE_LOOK_ONE)
 #undef FTCORE_LOOK_ONE
-    CHECK(fields == 93);
-    CHECK(ftcore::kSceneLookFieldCount == 93u);
+    CHECK(fields == 98);
+    CHECK(ftcore::kSceneLookFieldCount == 98u);
     CHECK(base == SceneLook{});
 }
 

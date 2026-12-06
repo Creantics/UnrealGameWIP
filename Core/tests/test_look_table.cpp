@@ -347,6 +347,32 @@ TEST_CASE("looks: a value out of range refuses the whole table, naming the world
     CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"shadowTintChroma":0.2}}})", t, &error));
 }
 
+TEST_CASE("looks: a look that omits the height fog colour, opacity and reach takes the engine's defaults") {
+    LookTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importLookTable(R"({"version":1,"worlds":{"w":{"fogDensity":0.05}}})", t, &error), error);
+    const SceneLook* w = t.find("w");
+    REQUIRE(w != nullptr);
+    CHECK(w->fogInscatterR == 0.f);
+    CHECK(w->fogInscatterG == 0.f);
+    CHECK(w->fogInscatterB == 0.f);
+    CHECK(w->fogMaxOpacity == 1.f);
+    CHECK(w->fogViewDistanceM == 60.f);
+    // Given, each is read; out of its range, the table is refused.
+    REQUIRE_MESSAGE(importLookTable(R"({"version":1,"worlds":{"w":{"fogInscatterR":0.2,"fogInscatterG":0.3,"fogInscatterB":0.4,"fogMaxOpacity":0.6,"fogViewDistanceM":400}}})", t, &error), error);
+    w = t.find("w");
+    REQUIRE(w != nullptr);
+    CHECK(w->fogInscatterR == doctest::Approx(0.2f));
+    CHECK(w->fogInscatterB == doctest::Approx(0.4f));
+    CHECK(w->fogMaxOpacity == doctest::Approx(0.6f));
+    CHECK(w->fogViewDistanceM == 400.f);
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"fogMaxOpacity":1.5}}})", t, &error));
+    CHECK(contains(error, "fogMaxOpacity"));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"fogInscatterG":-0.1}}})", t, &error));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"fogViewDistanceM":5}}})", t, &error));
+    CHECK(contains(error, "10..10000"));
+}
+
 TEST_CASE("looks: a value that is not a number refuses the table") {
     LookTable t;
     std::string error;

@@ -80,6 +80,9 @@ void FTScene::SpawnLook(UWorld* World, const FActorSpawnParameters& Spawn, const
 	FogComponent->SetVolumetricFog(Look.hasVolumetricFog());
 	FogComponent->SetVolumetricFogExtinctionScale(Look.volumetricFog);
 	FogComponent->SetVolumetricFogScatteringDistribution(Look.fogForward);
+	FogComponent->SetFogInscatteringColor(FLinearColor(Look.fogInscatterR, Look.fogInscatterG, Look.fogInscatterB));
+	FogComponent->SetFogMaxOpacity(Look.fogMaxOpacity);
+	FogComponent->SetVolumetricFogDistance(Look.fogViewDistanceM * 100.f);
 	Label(Fog, TEXT("HeightFog"));
 
 	if (Look.hasClouds())
@@ -204,6 +207,15 @@ int32 FTScene::ApplyLook(UWorld* World, const ftcore::SceneLook& Look, const ftc
 				FogComponent->SetVolumetricFogAlbedo(FLinearColor(Look.fogAlbedoR, Look.fogAlbedoG, Look.fogAlbedoB).ToFColor(true));
 				++Written;
 			}
+			// The height fog's own inscattering colour, its opacity cap and the volumetric fog's reach: written only when the
+			// look changes them, so a look that leaves them at the engine's defaults keeps what the map's fog carries.
+			if (Look.fogInscatterR != Current.fogInscatterR || Look.fogInscatterG != Current.fogInscatterG || Look.fogInscatterB != Current.fogInscatterB)
+			{
+				FogComponent->SetFogInscatteringColor(FLinearColor(Look.fogInscatterR, Look.fogInscatterG, Look.fogInscatterB));
+				++Written;
+			}
+			FT_LOOK_SET(fogMaxOpacity, FogComponent->SetFogMaxOpacity(Look.fogMaxOpacity))
+			FT_LOOK_SET(fogViewDistanceM, FogComponent->SetVolumetricFogDistance(Look.fogViewDistanceM * 100.f))
 			break;
 		}
 	}

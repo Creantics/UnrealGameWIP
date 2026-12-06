@@ -44,6 +44,9 @@ Substrate, and the extended auto-exposure range.
 | `waterPhaseG`, `waterRoughness` | 0, 0.04 | The water's scattering phase (-0.9 to 0.9) and surface roughness. |
 | `waterWaveCm`, `waterWaveSpeed`, `waterWaveStrength` | 150, 1, 1 | The first normal layer's cell size in cm (the second is finer), the scale on the layers' pan speed (0 = frozen) and the normal strength (0 = a still mirror). |
 | `fogAlbedoR/G/B` | 1, 1, 1 | Volumetric fog albedo. |
+| `fogInscatterR/G/B` | 0, 0, 0 | The height fog's own inscattering colour, added to what the sky atmosphere gives it (the engine's default is none). 0 to 10. Where a world clock runs, its night frame writes this colour. |
+| `fogMaxOpacity` | 1 | The height fog's opacity cap: below 1, far geometry and the sky always show through. 0 to 1. A still's day shade writes its own cap. |
+| `fogViewDistanceM` | 60 | How far the volumetric fog reaches, in metres (the engine's 6000 cm); past it only the plain height fog. 10 to 10000. |
 | `practicalKelvin`, `practicalCandela`, `practicalScatter` | 3200, 40, 1 | Lights tagged FTPractical in a map: colour temperature, intensity and volumetric scattering intensity (the engine's default 1). |
 | `sodiumKelvin` | 2000 | The colour of practical lights also tagged FTSodium, the sodium street lamps, in place of `practicalKelvin`. Solhaven's street lamps are high-pressure sodium at 2000 K, and its other practicals, interior lamps, 2700 K. |
 | `glowR/G/B`, `glowStrength` | 0.3, 0.55, 1, 0 | Emissive light sources: colour, and the emissive multiplier at the scenes' exposure scale (the sun is a few lux). 0 = dark. |

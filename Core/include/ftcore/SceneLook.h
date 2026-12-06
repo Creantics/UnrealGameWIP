@@ -96,6 +96,11 @@ namespace ftcore {
     X(fogAlbedoR, 1.f, 0.f, 1.f) /* volumetric fog albedo (1 = white, the engine's default) */                 \
     X(fogAlbedoG, 1.f, 0.f, 1.f)                                                                               \
     X(fogAlbedoB, 1.f, 0.f, 1.f)                                                                               \
+    X(fogInscatterR, 0.f, 0.f, 10.f) /* the height fog's own inscattering colour (the engine's none) */        \
+    X(fogInscatterG, 0.f, 0.f, 10.f)                                                                           \
+    X(fogInscatterB, 0.f, 0.f, 10.f)                                                                           \
+    X(fogMaxOpacity, 1.f, 0.f, 1.f) /* the height fog's opacity cap (the engine's 1) */                        \
+    X(fogViewDistanceM, 60.f, 10.f, 10000.f) /* volumetric fog reach, m (the engine's 6000 cm) */              \
     /* Practical lights (lights tagged FTPractical in a map): interior lamps, signs, fires. */                 \
     X(practicalKelvin, 3200.f, 1500.f, 15000.f)                                                                \
     X(sodiumKelvin, 2000.f, 1500.f, 15000.f) /* the colour of those also tagged FTSodium, the */               \
