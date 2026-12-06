@@ -373,6 +373,42 @@ TEST_CASE("looks: a look that omits the height fog colour, opacity and reach tak
     CHECK(contains(error, "10..10000"));
 }
 
+TEST_CASE("looks: a look that omits the night fill takes none; out of range it is refused") {
+    LookTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importLookTable(R"({"version":1,"worlds":{"w":{"fogDensity":0.05}}})", t, &error), error);
+    const SceneLook* w = t.find("w");
+    REQUIRE(w != nullptr);
+    CHECK(w->moonLux == 0.f);
+    CHECK(w->moonKelvin == 8000.f);
+    CHECK(w->moonPitchDeg == -50.f);
+    CHECK(w->moonYawDeg == 0.f);
+    CHECK(w->skyFloorR == 0.f);
+    CHECK(w->skyFloorG == 0.f);
+    CHECK(w->skyFloorB == 0.f);
+    // Given, each is read.
+    REQUIRE_MESSAGE(importLookTable(R"({"version":1,"worlds":{"w":{"moonLux":0.15,"moonKelvin":7000,"moonPitchDeg":-35,"moonYawDeg":30,"skyFloorR":0.1,"skyFloorG":0.11,"skyFloorB":0.14}}})", t, &error), error);
+    w = t.find("w");
+    REQUIRE(w != nullptr);
+    CHECK(w->moonLux == doctest::Approx(0.15f));
+    CHECK(w->moonKelvin == 7000.f);
+    CHECK(w->moonPitchDeg == -35.f);
+    CHECK(w->moonYawDeg == 30.f);
+    CHECK(w->skyFloorR == doctest::Approx(0.1f));
+    CHECK(w->skyFloorG == doctest::Approx(0.11f));
+    CHECK(w->skyFloorB == doctest::Approx(0.14f));
+    // Out of its range, the table is refused, not clamped; the error names the field and its range.
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"moonLux":11}}})", t, &error));
+    CHECK(contains(error, "moonLux"));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"moonPitchDeg":5}}})", t, &error));
+    CHECK(contains(error, "-90..0"));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"moonKelvin":500}}})", t, &error));
+    CHECK(contains(error, "1000..20000"));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"moonYawDeg":361}}})", t, &error));
+    CHECK_FALSE(importLookTable(R"({"version":1,"worlds":{"w":{"skyFloorG":-0.1}}})", t, &error));
+    CHECK(contains(error, "skyFloorG"));
+}
+
 TEST_CASE("looks: a value that is not a number refuses the table") {
     LookTable t;
     std::string error;

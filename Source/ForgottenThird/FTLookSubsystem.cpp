@@ -1,5 +1,6 @@
 #include "FTLookSubsystem.h"
 
+#include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/ExponentialHeightFog.h"
@@ -21,6 +22,7 @@
 #include "Misc/Paths.h"
 #include "SceneViewExtension.h"
 
+#include "ftcore/DayShade.h"
 #include "ftcore/LookTable.h"
 #include "ftcore/StillCam.h"
 
@@ -408,6 +410,25 @@ FString LookExposureReadBack(UWorld* World)
 	}
 	return TEXT("exposure: no look volume to read back");
 }
+
+// The height fog's own inscattering colour, opacity cap and volumetric reach as play sees them (the first height fog, the
+// one ApplyLook writes), after any still shade.
+FString LookFogReadBack(UWorld* World)
+{
+	if (World)
+	{
+		for (TActorIterator<AExponentialHeightFog> It(World); It; ++It)
+		{
+			if (const UExponentialHeightFogComponent* Fog = It->GetComponent())
+			{
+				const FLinearColor& In = Fog->FogInscatteringLuminance;
+				return FString::Printf(TEXT("height fog inscatter %.3f %.3f %.3f, max opacity %.2f, volumetric reach %.0f m, read back from the fog"),
+					In.R, In.G, In.B, Fog->FogMaxOpacity, Fog->VolumetricFogDistance / 100.f);
+			}
+		}
+	}
+	return TEXT("height fog: none to read back");
+}
 } // namespace
 
 void UFTLookSubsystem::Tick(float DeltaTime)
@@ -440,6 +461,9 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 				UE_LOG(LogForgottenThird, Display, TEXT("Look: %s %s."), WorldId.IsEmpty() ? TEXT("shared look") : *WorldId,
 					*LookExposureReadBack(GetWorld()));
 			}
+			// Every look reads its height fog back, so a fog value a look swaps in counts only when its own start logs it.
+			UE_LOG(LogForgottenThird, Display, TEXT("Look: %s %s."), WorldId.IsEmpty() ? TEXT("shared look") : *WorldId,
+				*LookFogReadBack(GetWorld()));
 		}
 	}
 	if (Wanted == Applied && !bParametersPending)
@@ -447,6 +471,7 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 		bWaiting = false;
 		ApplyGreyNight();
 		ApplySkyDome();
+		ApplyNightFill();
 		return;
 	}
 	Waited += DeltaTime;
@@ -466,6 +491,7 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 		bParametersPending = false;
 		ApplyGreyNight();
 		ApplySkyDome();
+		ApplyNightFill();
 	}
 }
 
@@ -489,6 +515,129 @@ void UFTLookSubsystem::ApplySkyDome()
 	if (UWorld* World = GetWorld(); World && bBegun)
 	{
 		FTScene::SetSkyDome(World, Wanted, WorldId);
+	}
+}
+
+void UFTLookSubsystem::ApplyNightFill()
+{
+	UWorld* World = GetWorld();
+	if (!World || !bBegun)
+	{
+		return;
+	}
+	const FTCHARToUTF8 Map(*World->GetMapName());
+	const std::string_view MapWorld = ftcore::lookWorldForMap(std::string_view(Map.Get(), static_cast<size_t>(Map.Length())));
+	float Hour = -1.f;
+	const bool bFixedHour = FParse::Value(FTLookSwitches(), TEXT("TimeOfDay="), Hour);
+	const bool bApplies = ftcore::nightFillApplies(Wanted, MapWorld, bFixedHour);
+	const float MoonLux = bApplies ? Wanted.moonLux : 0.f;
+	const bool bFloor = bApplies && ftcore::nightFillFloor(Wanted);
+	const bool bWantsFill = bApplies && ftcore::nightFillSet(Wanted);
+	const FString Id = WorldId.IsEmpty() ? FString(TEXT("shared look")) : WorldId;
+
+	// The moon: a directional light on a plain actor, not an ADirectionalLight, so no lookup of the sun that walks those
+	// actors (the water's, the clock's, a still's day sun) takes it for one, and the wave's sun read-back wants the
+	// atmosphere's sun. (-ExploreNight's review check walks every directional component and would dim it.) Out of the sky
+	// (no disc, no part in the atmosphere), with its own shadows and colour. Put in the first time a look wants one; at 0
+	// and hidden, never removed, once a later look drops it.
+	UDirectionalLightComponent* MoonLight = Moon.Get();
+	if (!MoonLight && MoonLux > 0.f)
+	{
+		FActorSpawnParameters Spawn;
+		Spawn.ObjectFlags |= RF_Transient;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AActor* Actor = World->SpawnActor<AActor>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn))
+		{
+			MoonLight = NewObject<UDirectionalLightComponent>(Actor, TEXT("Moon"), RF_Transient);
+			MoonLight->SetMobility(EComponentMobility::Movable);
+			MoonLight->SetAtmosphereSunLight(false);
+			MoonLight->SetCastShadows(true);
+			MoonLight->SetUseTemperature(true);
+			Actor->SetRootComponent(MoonLight);
+			Actor->AddInstanceComponent(MoonLight);
+			MoonLight->RegisterComponent();
+			Actor->Tags.Add(MoonTag);
+#if WITH_EDITOR
+			Actor->SetActorLabel(MoonTag);
+#endif
+			Moon = MoonLight;
+		}
+	}
+	if (MoonLight)
+	{
+		MoonLight->SetIntensity(MoonLux);
+		MoonLight->SetTemperature(Wanted.moonKelvin);
+		MoonLight->SetWorldRotation(FRotator(Wanted.moonPitchDeg, Wanted.moonYawDeg, 0.f));
+		MoonLight->SetVisibility(MoonLux > 0.f);
+	}
+
+	// The sky floor: the engine draws the sky light's lower half in LowerHemisphereColor while bLowerHemisphereIsBlack is
+	// set (its default). Written only when the look sets a floor, with what the sky light carried kept and given back once a
+	// later look sets none; a look that never sets one leaves the sky light as it is.
+	USkyLightComponent* Sky = nullptr;
+	for (TActorIterator<ASkyLight> It(World); It && !Sky; ++It)
+	{
+		Sky = It->GetLightComponent();
+	}
+	if (Sky && bFloor)
+	{
+		if (FloorSky.Get() != Sky)
+		{
+			FloorSky = Sky;
+			bFloorWasSolid = Sky->bLowerHemisphereIsBlack;
+			FloorWas = Sky->LowerHemisphereColor;
+		}
+		if (!Sky->bLowerHemisphereIsBlack)
+		{
+			Sky->bLowerHemisphereIsBlack = true;
+			Sky->MarkRenderStateDirty();
+		}
+		Sky->SetLowerHemisphereColor(FLinearColor(Wanted.skyFloorR, Wanted.skyFloorG, Wanted.skyFloorB));
+	}
+	else if (Sky && FloorSky.Get() == Sky)
+	{
+		Sky->SetLowerHemisphereColor(FloorWas);
+		if (Sky->bLowerHemisphereIsBlack != bFloorWasSolid)
+		{
+			Sky->bLowerHemisphereIsBlack = bFloorWasSolid;
+			Sky->MarkRenderStateDirty();
+		}
+		FloorSky.Reset();
+	}
+
+	// Read back from the scene, not from the look.
+	const bool bMoonOn = MoonLight && MoonLight->IsVisible() && MoonLight->Intensity > 0.f;
+	const bool bFloorOn = Sky && FloorSky.Get() == Sky && Sky->bLowerHemisphereIsBlack;
+	if (bWantsFill)
+	{
+		const FRotator At = MoonLight ? MoonLight->GetComponentRotation() : FRotator::ZeroRotator;
+		const FString MoonRead = bMoonOn
+			? FString::Printf(TEXT("moon %.3f lux %.0f K at pitch %.1f yaw %.1f"), MoonLight->Intensity, MoonLight->Temperature, At.Pitch,
+				FRotator::ClampAxis(At.Yaw))
+			: FString(MoonLux > 0.f ? TEXT("moon NOT SPAWNED") : TEXT("moon none"));
+		const FString FloorRead = bFloorOn
+			? FString::Printf(TEXT("sky floor %.3f %.3f %.3f"), Sky->LowerHemisphereColor.R, Sky->LowerHemisphereColor.G,
+				Sky->LowerHemisphereColor.B)
+			: FString(bFloor ? TEXT("sky floor NOT SET (no sky light)") : TEXT("sky floor none"));
+		if ((MoonLux > 0.f && !bMoonOn) || (bFloor && !bFloorOn))
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Look: %s night fill: %s, %s (no clock in play)."), *Id, *MoonRead, *FloorRead);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Look: %s night fill: %s, %s (no clock in play)."), *Id, *MoonRead, *FloorRead);
+		}
+		return;
+	}
+	const TCHAR* Reason = bApplies ? TEXT("the look sets none")
+		: ftcore::worldClockRunsInPlay(Wanted, MapWorld) ? TEXT("the clock runs in play") : TEXT("-TimeOfDay");
+	if (MoonLight && (MoonLight->IsVisible() || MoonLight->Intensity > 0.f))
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Look: %s night fill: none (%s), but the moon is STILL LIT."), *Id, Reason);
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Look: %s night fill: none (%s)."), *Id, Reason);
 	}
 }
 

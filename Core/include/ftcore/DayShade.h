@@ -91,4 +91,14 @@ FTCORE_API bool worldClockRunsInPlay(const SceneLook& look, std::string_view map
 // no day shade and the still must show what play draws; amount otherwise.
 FTCORE_API float stillDayShadeAmount(const SceneLook& look, std::string_view mapWorld, float amount);
 
+// Whether a look's night fill (its moon and sky floor) goes on: only where no world clock runs. Not where play runs one
+// (worldClockRunsInPlay), so a still shows what play draws; and not under -TimeOfDay (fixedHour) with a look that has an
+// hour, which starts the clock on any map. A flat dome ignores -TimeOfDay and runs no clock, so its fill stays.
+FTCORE_API bool nightFillApplies(const SceneLook& look, std::string_view mapWorld, bool fixedHour);
+
+// Whether the look sets a night fill at all (a moon above 0 lux, or a sky floor), and whether it sets a sky floor (any of
+// skyFloorR/G/B above 0).
+FTCORE_API bool nightFillSet(const SceneLook& look);
+FTCORE_API bool nightFillFloor(const SceneLook& look);
+
 } // namespace ftcore

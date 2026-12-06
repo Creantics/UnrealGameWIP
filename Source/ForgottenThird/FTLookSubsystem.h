@@ -21,6 +21,8 @@
 #include "FTLookSubsystem.generated.h"
 
 class FFTLookGradeExtension;
+class UDirectionalLightComponent;
+class USkyLightComponent;
 namespace ftcore
 {
 struct LookTable;
@@ -67,6 +69,8 @@ public:
 	void SetDayLook(float Amount);
 	// Whether the day look holds the day's wind and cover this session (latched; see bDayHeld).
 	bool IsDayHeld() const { return bDayHeld; }
+	// The tag of the night fill's moon (ApplyNightFill): a plain actor carrying a directional light.
+	static constexpr const TCHAR* MoonTag = TEXT("FTLookMoon");
 
 	// The fight's accent: the grade keeps the chroma of hues within WidthDegrees of HueDegrees (OKLab hue) at Chroma
 	// times their own. ClearFightAccent turns it off.
@@ -82,6 +86,13 @@ private:
 	void ApplySkyDome();
 	// A day world-eye still (FTDayShade::StillAmount): the day's shadow floor over the look just written.
 	void ApplyStillDayShade();
+	// The look's night fill, once the world has begun play, only where no world clock runs (ftcore::nightFillApplies):
+	// its moon (a directional light of its own, tagged MoonTag, out of the sky, casting shadows) and its sky floor (the sky
+	// light's lower half). Then one line reads both back from the scene:
+	//   Look: <id> night fill: moon L lux K K at pitch P yaw Y, sky floor R G B (no clock in play).
+	//   Look: <id> night fill: none (the clock runs in play | -TimeOfDay | the look sets none).
+	// A part the look wants but the scene could not take reads "NOT SPAWNED" or "NOT SET" (a warning).
+	void ApplyNightFill();
 
 	TSharedPtr<FFTLookGradeExtension, ESPMode::ThreadSafe> Grade;
 	FString WorldId;
@@ -106,4 +117,10 @@ private:
 	// A look switch whose grey night pieces are still to lay, and whether the world has begun play.
 	bool bGreyNightPending = false;
 	bool bBegun = false;
+	// The night fill's moon once a look wanted one (kept at 0 and hidden after a later look drops it), and the sky light
+	// whose lower half the fill took, with what that carried before, given back when a later look sets no floor.
+	TWeakObjectPtr<UDirectionalLightComponent> Moon;
+	TWeakObjectPtr<USkyLightComponent> FloorSky;
+	FLinearColor FloorWas = FLinearColor::Black;
+	bool bFloorWasSolid = true;
 };
