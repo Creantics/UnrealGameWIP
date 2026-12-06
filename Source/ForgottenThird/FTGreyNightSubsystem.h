@@ -9,7 +9,8 @@
 //     shadow and with no collision; the lamps and edges are emissive light sources in the bounce lighting, the windows
 //     (far more of them) are in ray tracing only, so reflections still show them;
 //   sky: night, the height fogs' volumetric emissive (rgb) and density; overcast, the fogs' volumetric albedo (rgb);
-//   water: the boxes wearing MI_Grey_Water take a dynamic instance of it with the block's Color and Roughness.
+//   water: the boxes wearing MI_Grey_Water take a dynamic instance of it with the block's Color and Roughness; with
+//     "sea": 1, so do the sea plane and its far skirt (MI_Massing_Sea).
 // Clear (called before every look switch) takes all of it away and gives the fogs and the water what they had. A map
 // with no MI_Grey_* box, or a look with no block, gets nothing. Nothing per tick; the pieces are built once per apply.
 //
@@ -20,6 +21,7 @@
 //   GreyNight: <look> sky night: volumetric fog emissive R G B, density D (or "the look's"), on <n> fogs
 //   GreyNight: <look> sky overcast: volumetric fog albedo R G B on <n> fogs
 //   GreyNight: <look> water: <n> boxes on <c> components, rgb R G B, roughness X
+//   GreyNight: <look> sea: <n> planes wearing MI_Massing_Sea, rgb R G B, roughness X   (with "sea": 1 only)
 //   GreyNight: <look> laid: grey boxes ground <n>, building <n>, landmark <n>, enterable <n>, route <n>, skiff <n>, water <n>; <pieces> pieces
 // or, when nothing is laid: "GreyNight: <look> has no grey_night block; nothing laid." / "GreyNight: <look>: no grey
 // boxes in this map; nothing laid."

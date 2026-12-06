@@ -77,6 +77,9 @@ private:
 	void PushGrade();
 	// A grey map's night pieces (UFTGreyNightSubsystem) for the look just written, when a switch left them pending.
 	void ApplyGreyNight();
+	// The flat dome (FTScene::SetSkyDome) for the look just written, once the world has begun play: put in when the look's
+	// skyFlat is above 0, taken away when it is 0.
+	void ApplySkyDome();
 	// A day world-eye still (FTDayShade::StillAmount): the day's shadow floor over the look just written.
 	void ApplyStillDayShade();
 

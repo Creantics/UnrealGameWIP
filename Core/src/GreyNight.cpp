@@ -224,9 +224,10 @@ bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& 
             w.on = true;
             const Reader::Field f[] = {
                 {"r", &w.rgb.r, 0.f, 1.f}, {"g", &w.rgb.g, 0.f, 1.f}, {"b", &w.rgb.b, 0.f, 1.f},
-                {"roughness", &w.roughness, 0.f, 1.f},
+                {"roughness", &w.roughness, 0.f, 1.f}, {"sea", &w.sea, 0.f, 1.f},
             };
             r.fields(v, at, f, nullptr);
+            if (w.sea != 0.f && w.sea != 1.f) r.error(at + ".sea: expected 0 or 1");
         } else {
             r.warn(path + ": unknown key: " + std::string(key));
         }

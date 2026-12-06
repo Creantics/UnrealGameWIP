@@ -45,6 +45,12 @@ ftcore::GreyClass ClassOfMaterial(const UMaterialInterface* Material)
 	return ftcore::GreyClass::Skip;
 }
 
+// The grey build's sea plane and its far skirt (FTBuildMassingWorldCommandlet.cpp, SeaTint): planes, not cubes.
+bool IsSeaTint(const UMaterialInterface* Material)
+{
+	return Material && Material->GetName().Equals(TEXT("MI_Massing_Sea"), ESearchCase::CaseSensitive);
+}
+
 FString ClassList(unsigned Classes)
 {
 	FString Out;
@@ -175,6 +181,8 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 	TArray<FGreyBox> Boxes;
 	int32 Seen[ftcore::kGreyClassCount] = {};
 	TArray<TPair<UStaticMeshComponent*, int32>> WaterSlots;
+	TArray<TPair<UStaticMeshComponent*, int32>> SeaSlots;
+	const bool bSea = Block->water.on && Block->water.sea > 0.5f;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		if (It->ActorHasTag(HolderTag))
@@ -184,7 +192,16 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 		for (UActorComponent* Comp : It->GetComponents())
 		{
 			UStaticMeshComponent* Mesh = Cast<UStaticMeshComponent>(Comp);
-			if (!Mesh || !Mesh->IsRegistered() || Mesh->bHiddenInGame || !Mesh->IsVisible() || Mesh->GetStaticMesh() != Cube)
+			if (!Mesh || !Mesh->IsRegistered() || Mesh->bHiddenInGame || !Mesh->IsVisible())
+			{
+				continue;
+			}
+			if (bSea && IsSeaTint(Mesh->GetMaterial(0)))
+			{
+				SeaSlots.Add({Mesh, 0});
+				continue;
+			}
+			if (Mesh->GetStaticMesh() != Cube)
 			{
 				continue;
 			}
@@ -355,7 +372,9 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 	if (G.water.on)
 	{
 		TMap<UMaterialInterface*, UMaterialInstanceDynamic*> Made;
-		for (const TPair<UStaticMeshComponent*, int32>& W : WaterSlots)
+		TArray<TPair<UStaticMeshComponent*, int32>> Slots = WaterSlots;
+		Slots.Append(SeaSlots);
+		for (const TPair<UStaticMeshComponent*, int32>& W : Slots)
 		{
 			UMaterialInterface* Was = W.Key->GetMaterial(W.Value);
 			UMaterialInstanceDynamic*& Mid = Made.FindOrAdd(Was);
@@ -370,6 +389,11 @@ int32 UFTGreyNightSubsystem::Apply(const FString& LookId)
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s water: %d boxes on %d components, rgb %.2f %.2f %.2f, roughness %.2f"), *LookId,
 			Seen[static_cast<int32>(ftcore::GreyClass::Water)], WaterSlots.Num(), G.water.rgb.r, G.water.rgb.g, G.water.rgb.b, G.water.roughness);
+		if (bSea)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("GreyNight: %s sea: %d planes wearing MI_Massing_Sea, rgb %.3f %.3f %.3f, roughness %.2f"), *LookId,
+				SeaSlots.Num(), G.water.rgb.r, G.water.rgb.g, G.water.rgb.b, G.water.roughness);
+		}
 	}
 
 	UE_LOG(LogForgottenThird, Display,

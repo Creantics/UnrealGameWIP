@@ -284,6 +284,19 @@ void UFTWorldClockSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	const bool bSolhaven = ftcore::lookWorldForMap(std::string_view(Map.Get(), static_cast<size_t>(Map.Length()))) == "solhaven";
 	FString Shot;
 	const bool bEyeShot = FParse::Value(Cmd, TEXT("WorldEyeShot="), Shot) && !Shot.IsEmpty();
+	// A look with no hour (a flat dome, ftcore::SceneLook::hasTimeOfDay) runs no clock, even under -TimeOfDay: the clock
+	// would light the sun and scale the sky light by the hour over the look's own. The look subsystem has set its look
+	// in its Initialize, before any begin play.
+	const UFTLookSubsystem* BootLook = InWorld.GetSubsystem<UFTLookSubsystem>();
+	if (BootLook && !BootLook->GetLook().hasTimeOfDay())
+	{
+		if (bFixed)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("WorldClock: the %s look has no time of day (a flat dome); -TimeOfDay=%.2f ignored, no clock."),
+				*BootLook->GetWorldLook(), Fixed);
+		}
+		return;
+	}
 	if (!bFixed && (!bSolhaven || bEyeShot))
 	{
 		return;

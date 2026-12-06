@@ -5,11 +5,14 @@
 #include "Components/LocalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -367,6 +370,115 @@ int32 FTScene::ApplyLookParameters(UWorld* World, const ftcore::SceneLook& Look)
 			TEXT("FTBuildEnvMaterials"));
 	}
 	return Written;
+}
+
+int32 FTScene::SetSkyDome(UWorld* World, const ftcore::SceneLook& Look, const FString& LookId)
+{
+	if (!World)
+	{
+		return -1;
+	}
+	AActor* Dome = nullptr;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (It->ActorHasTag(SkyDomeTag))
+		{
+			Dome = *It;
+			break;
+		}
+	}
+	const FString Id = LookId.IsEmpty() ? FString(TEXT("shared look")) : LookId;
+	if (!(Look.skyFlat > 0.f))
+	{
+		if (Dome)
+		{
+			Dome->Destroy();
+			UE_LOG(LogForgottenThird, Display, TEXT("Look: %s flat dome: taken away (skyFlat 0)."), *Id);
+		}
+		return 0;
+	}
+
+	int32 Result = 1;
+	const TCHAR* State = TEXT("kept");
+	if (!Dome)
+	{
+		const FString MeshPath = FString(SkyDomeMesh) + TEXT(".") + FPackageName::GetShortName(SkyDomeMesh);
+		const FString SkyPath = FString(EnvSkyMaterial) + TEXT(".") + FPackageName::GetShortName(EnvSkyMaterial);
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *MeshPath, nullptr, LOAD_Quiet | LOAD_NoWarn);
+		UMaterialInterface* Sky = LoadObject<UMaterialInterface>(nullptr, *SkyPath, nullptr, LOAD_Quiet | LOAD_NoWarn);
+		const double MeshRadius = Mesh ? Mesh->GetBounds().SphereRadius : 0.0;
+		FActorSpawnParameters Spawn;
+		Spawn.ObjectFlags |= RF_Transient;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AStaticMeshActor* New = (Mesh && Sky && MeshRadius > 0.0)
+			? World->SpawnActor<AStaticMeshActor>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn) : nullptr;
+		UStaticMeshComponent* Comp = New ? New->GetStaticMeshComponent() : nullptr;
+		if (!Comp)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Look: %s flat dome: not drawn (%s %s, %s %s); the sky stays the atmosphere's. FTBuildEnvMaterials builds %s."),
+				*Id, SkyDomeMesh, Mesh && MeshRadius > 0.0 ? TEXT("found") : TEXT("MISSING"), EnvSkyMaterial, Sky ? TEXT("found") : TEXT("MISSING"),
+				EnvSkyMaterial);
+			Result = -1;
+			State = TEXT("NOT DRAWN");
+		}
+		else
+		{
+			New->Tags.Add(SkyDomeTag);
+#if WITH_EDITOR
+			New->SetActorLabel(TEXT("FTSkyDome"));
+#endif
+			Comp->SetMobility(EComponentMobility::Movable);
+			Comp->SetStaticMesh(Mesh);
+			Comp->SetMaterial(0, Sky);
+			Comp->SetWorldScale3D(FVector(SkyDomeRadiusCm / MeshRadius));
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Comp->SetCanEverAffectNavigation(false);
+			Comp->SetCastShadow(false);
+			Comp->bAffectDistanceFieldLighting = false;
+			Comp->bAffectDynamicIndirectLighting = false;
+			Comp->SetVisibleInRayTracing(false);
+			Comp->bVisibleInRealTimeSkyCaptures = true;
+			Comp->MarkRenderStateDirty();
+			State = TEXT("drawn");
+		}
+	}
+
+	bool bEnvBuilt = false;
+	UMaterialParameterCollectionInstance* Env = CollectionInstance(World, EnvCollection, bEnvBuilt);
+	float Flat = -1.f, Luminance = -1.f;
+	const bool bFlat = Env && Env->GetScalarParameterValue(TEXT("SkyFlat"), Flat);
+	const bool bLuminance = Env && Env->GetScalarParameterValue(TEXT("SkyFlatLuminance"), Luminance);
+	FString Exposure = TEXT("no look volume");
+	for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+	{
+		if (It->bUnbound && It->Priority == 0.f)
+		{
+			const FPostProcessSettings& S = It->Settings;
+			Exposure = FString::Printf(TEXT("exposure EV100 min %.2f, max %.2f (%s), bias %.2f"), S.AutoExposureMinBrightness,
+				S.AutoExposureMaxBrightness, S.AutoExposureMinBrightness == S.AutoExposureMaxBrightness ? TEXT("pinned") : TEXT("NOT pinned"),
+				S.AutoExposureBias);
+			break;
+		}
+	}
+	FString SunRead = TEXT("no atmosphere sun");
+	for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+	{
+#if WITH_EDITORONLY_DATA
+		UDirectionalLightComponent* SunLight = It->GetComponent();
+#else
+		UDirectionalLightComponent* SunLight = Cast<UDirectionalLightComponent>(It->GetLightComponent());
+#endif
+		if (SunLight && SunLight->IsUsedAsAtmosphereSunLight())
+		{
+			SunRead = FString::Printf(TEXT("sun %.2f lux"), SunLight->Intensity);
+			break;
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Look: %s flat dome: %s (radius %.0f km); read back: SkyFlat %s, SkyFlatLuminance %s (%s), %s (the look volume), %s."),
+		*Id, State, SkyDomeRadiusCm / 1.0e5, bFlat ? *FString::Printf(TEXT("%.2f"), Flat) : TEXT("unread"),
+		bLuminance ? *FString::Printf(TEXT("%.2f"), Luminance) : TEXT("unread"), bEnvBuilt ? TEXT("MPC_Env") : TEXT("MPC_Env NOT BUILT"), *Exposure,
+		*SunRead);
+	return Result;
 }
 
 UMaterialInterface* FTScene::LoadSurface()

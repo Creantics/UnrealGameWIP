@@ -173,6 +173,11 @@ const char* worldWaveWorldId(std::string_view id) {
     return nullptr;
 }
 
+const char* worldWaveLookId(std::string_view world) {
+    const char* id = worldWaveWorldId(world);
+    return id == kWaveDefaultToWorld ? kWaveUnwrittenLook : id;
+}
+
 bool worldWaveParamsForCue(const CutsceneWaveCue& cue, WorldWaveParams& out) {
     if (cue.preset() != "street") return false;
     const char* world = worldWaveWorldId(cue.world());

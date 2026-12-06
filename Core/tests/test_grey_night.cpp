@@ -121,6 +121,14 @@ TEST_CASE("grey_night: a sub-block left out is off; classes left out take the de
     CHECK(g->water.on);
     CHECK_FALSE(g->windows.on);
     CHECK(g->water.rgb.r == doctest::Approx(0.1f));
+    CHECK(g->water.sea == 0.f); // the water class only, unless it says so
+
+    REQUIRE_MESSAGE(load(R"({"water": {"r": 0.01, "g": 0.01, "b": 0.012, "sea": 1}})", t, &error), error);
+    g = t.findGreyNight("town");
+    REQUIRE(g != nullptr);
+    CHECK(g->water.sea == 1.f);
+    CHECK(g->water.rgb.b == doctest::Approx(0.012f));
+    CHECK(g->water.roughness == doctest::Approx(0.05f));
 }
 
 TEST_CASE("grey_night: unknown keys warn and load") {
@@ -157,6 +165,8 @@ TEST_CASE("grey_night: a bad block refuses the whole table, naming each fault") 
         {R"({"sky": {"overcast": []}})", "sky.overcast: expected an object"},
         {R"({"water": {"roughness": -0.1}})", "water.roughness: -0.1 is out of range"},
         {R"({"water": {"r": 2}})", "water.r: 2 is out of range"},
+        {R"({"water": {"sea": 0.5}})", "water.sea: expected 0 or 1"},
+        {R"({"water": {"sea": 2}})", "water.sea: 2 is out of range"},
         {R"({"windows": 1})", "grey_night.windows: expected an object"},
     };
     for (const auto& b : bad) {

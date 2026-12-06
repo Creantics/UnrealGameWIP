@@ -579,7 +579,8 @@ void UFTWorldWaveSubsystem::StartWave(const FVector& Origin, double StartTime, c
 	if (const UFTLookSubsystem* Looks = World->GetSubsystem<UFTLookSubsystem>())
 	{
 		FromWorld = Looks->GetWorldLook();
-		if (const ftcore::SceneLook* Second = FTLook::Table().find(SecondId))
+		// The world's look, or the one a wave wears in its place (the Unwritten's dome is not drawn by a wave).
+		if (const ftcore::SceneLook* Second = FTLook::Table().find(ftcore::worldWaveLookId(SecondId)))
 		{
 			LookFrom = Looks->GetLook();
 			LookTo = *Second;

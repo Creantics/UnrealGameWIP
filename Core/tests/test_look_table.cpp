@@ -3,6 +3,7 @@
 #include "AllocCounter.h"
 #include "TestAssets.h"
 #include "ftcore/LookTable.h"
+#include "ftcore/WorldWave.h"
 
 #include <string>
 #include <vector>
@@ -23,8 +24,10 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     std::vector<std::string> warnings;
     REQUIRE_MESSAGE(importLookTable(text, t, &error, &warnings), error);
     CHECK(warnings.empty());
-    CHECK(t.worlds.size() == 6);
-    const char* ids[] = {"solhaven", "solhaven_rain", "lattice", "lattice_overcast", "lattice_after", "unwritten"};
+    CHECK(t.worlds.size() == 9);
+    const char* ids[] = {"solhaven",           "solhaven_rain",     "lattice",           "lattice_overcast",
+                         "lattice_after",      "unwritten",         "unwritten_overcast", "unwritten_proof_l",
+                         "unwritten_proof_2l"};
     for (const char* id : ids) {
         CAPTURE(id);
         const SceneLook* look = t.find(id);
@@ -90,7 +93,53 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     CHECK(t.findGreyNight("lattice_overcast") != nullptr);
     CHECK(t.findGreyNight("lattice_after") == nullptr);
     CHECK(t.findGreyNight("solhaven") == nullptr);
-    CHECK(t.findGreyNight("unwritten") == nullptr);
+    // The Unwritten lays no light of its own; its water class and sea plane go near black.
+    REQUIRE(t.findGreyNight("unwritten") != nullptr);
+    CHECK(t.findGreyNight("unwritten")->water.on);
+    CHECK(t.findGreyNight("unwritten")->water.sea == 1.f);
+    CHECK(t.findGreyNight("unwritten")->water.rgb.r < 0.05f);
+    CHECK_FALSE(t.findGreyNight("unwritten")->windows.on);
+    CHECK_FALSE(t.findGreyNight("unwritten")->lamps.on);
+    CHECK_FALSE(t.findGreyNight("unwritten")->edges.on);
+    CHECK(t.findGreyNight("unwritten_overcast") == nullptr);
+    // The Unwritten is a flat dome with no sun, at one pinned exposure; its overcast day boots by name only.
+    CHECK(t.find("unwritten")->skyFlat == 1.f);
+    CHECK(t.find("unwritten")->sunLux == 0.f);
+    CHECK(t.find("unwritten")->exposureMinEV100 == t.find("unwritten")->exposureMaxEV100);
+    CHECK(t.find("unwritten")->exposureBias == 0.f);
+    // The light test: two proof looks, the same look at one other pinned exposure, the dome at one and two times its
+    // luminance; nothing else changed.
+    const char* proofIds[] = {"unwritten_proof_l", "unwritten_proof_2l"};
+    for (const char* proofId : proofIds) {
+        CAPTURE(proofId);
+        SceneLook proof = *t.find(proofId);
+        CHECK(proof.exposureMinEV100 == proof.exposureMaxEV100);
+        CHECK(proof.exposureMinEV100 != t.find("unwritten")->exposureMinEV100);
+        proof.skyFlatLuminance = t.find("unwritten")->skyFlatLuminance;
+        proof.exposureMinEV100 = t.find("unwritten")->exposureMinEV100;
+        proof.exposureMaxEV100 = t.find("unwritten")->exposureMaxEV100;
+        CHECK(proof == *t.find("unwritten"));
+        REQUIRE(t.findGreyNight(proofId) != nullptr);
+        CHECK(*t.findGreyNight(proofId) == *t.findGreyNight("unwritten"));
+        CHECK_FALSE(t.find(proofId)->hasTimeOfDay());
+    }
+    CHECK(t.find("unwritten_proof_l")->skyFlatLuminance == t.find("unwritten")->skyFlatLuminance);
+    CHECK(t.find("unwritten_proof_2l")->skyFlatLuminance == 2.f * t.find("unwritten_proof_l")->skyFlatLuminance);
+    CHECK(t.find("unwritten_proof_2l")->exposureMinEV100 == t.find("unwritten_proof_l")->exposureMinEV100);
+    CHECK_FALSE(t.find("unwritten")->hasClouds());
+    CHECK(t.find("unwritten_overcast")->skyFlat == 0.f);
+    CHECK(t.find("unwritten_overcast")->cloudCover == 1.f);
+    CHECK(t.find("unwritten_overcast")->sunLux > 0.f);
+    CHECK(lookWorldForMap("World_Grey_Unwritten_X") == "unwritten");
+    // The dome has no hour (no world clock runs under it); every other look keeps one.
+    CHECK_FALSE(t.find("unwritten")->hasTimeOfDay());
+    CHECK(t.find("unwritten_overcast")->hasTimeOfDay());
+    CHECK(t.find("solhaven")->hasTimeOfDay());
+    CHECK(t.find("lattice")->hasTimeOfDay());
+    // A wave into the Unwritten wears a look the table has, with no dome to draw.
+    const SceneLook* waveLook = t.find(worldWaveLookId(kWaveDefaultToWorld));
+    REQUIRE(waveLook != nullptr);
+    CHECK(waveLook->skyFlat == 0.f);
     // The night look glows in its haze; the overcast day tints it flat. Each is its own entry, full cover by day only.
     CHECK(t.findGreyNight("lattice")->skyNight.on);
     CHECK_FALSE(t.findGreyNight("lattice")->skyOvercast.on);

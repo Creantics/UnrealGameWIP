@@ -250,6 +250,22 @@ FORGOTTENTHIRD_API int32 SetSunCloudShadows(UWorld* World, bool bCast);
 // one that has.
 FORGOTTENTHIRD_API int32 ApplyLookParameters(UWorld* World, const ftcore::SceneLook& Look);
 
+// The flat dome, for a look with skyFlat above 0: the sky drawn as the engine's sky sphere wearing M_Env_Sky (unlit, opaque,
+// a sky material), SkyDomeRadiusCm round the world's origin so it stands behind everything, and taken in by the sky light's
+// real-time capture, so the dome is the light. Its luminance is MPC_Env's SkyFlat and SkyFlatLuminance (ApplyLookParameters
+// writes them). One transient actor tagged SkyDomeTag, with no collision, shadow or navigation: put in when Look wants a
+// dome and World has none, kept when it has one, taken away when Look wants none. 1 when a dome is drawn, 0 when none is
+// wanted, -1 (a warning logged) when one is wanted and the mesh or M_Env_Sky (FTBuildEnvMaterials) is missing. Whenever a
+// dome is wanted or taken away it logs one line (LogForgottenThird, Display), reading back what the scene carries:
+//   Look: <id> flat dome: <drawn|kept|NOT DRAWN> (radius R km); read back: SkyFlat F, SkyFlatLuminance L (MPC_Env),
+//     exposure EV100 min A, max B (pinned|NOT pinned), bias C (the look volume), sun S lux (the atmosphere sun's
+//     intensity, or "no atmosphere sun")
+//   Look: <id> flat dome: taken away (skyFlat 0).
+inline constexpr const TCHAR* SkyDomeMesh = TEXT("/Engine/EngineSky/SM_SkySphere");
+inline constexpr const TCHAR* SkyDomeTag = TEXT("FTSkyDome");
+inline constexpr double SkyDomeRadiusCm = 1.0e7; // 100 km, past every world's far edge
+FORGOTTENTHIRD_API int32 SetSkyDome(UWorld* World, const ftcore::SceneLook& Look, const FString& LookId);
+
 // Loads the world surface master: a "Color" vector held to a plausible albedo, "Roughness", "Metallic" and
 // a low-frequency mottle on the world position ("Variation", "VariationScale"). Null, with an error logged,
 // when it hasn't been built.

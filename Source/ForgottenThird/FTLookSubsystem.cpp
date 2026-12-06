@@ -418,6 +418,7 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 	{
 		bWaiting = false;
 		ApplyGreyNight();
+		ApplySkyDome();
 		return;
 	}
 	Waited += DeltaTime;
@@ -436,6 +437,7 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 		}
 		bParametersPending = false;
 		ApplyGreyNight();
+		ApplySkyDome();
 	}
 }
 
@@ -451,6 +453,14 @@ void UFTLookSubsystem::ApplyGreyNight()
 	if (UFTGreyNightSubsystem* GreyNight = World->GetSubsystem<UFTGreyNightSubsystem>())
 	{
 		GreyNight->Apply(WorldId);
+	}
+}
+
+void UFTLookSubsystem::ApplySkyDome()
+{
+	if (UWorld* World = GetWorld(); World && bBegun)
+	{
+		FTScene::SetSkyDome(World, Wanted, WorldId);
 	}
 }
 

@@ -8,9 +8,9 @@
 //   windows: lit cells on the upright faces of boxes of the named classes, on a grid, a hashed share of them lit
 //   lamps:   glowing dots in rows along boxes of the named classes, at a height over their tops
 //   edges:   glowing strips round the tops of boxes of the named classes
-//   sky:     night: the height fog's own glow (inscattering luminance, cd/m2) and density; overcast: a flat tint on the
-//            sky's light in the fog
-//   water:   the colour and roughness of the boxes wearing the water tint
+//   sky:     night: the height fogs' volumetric emissive (rgb) and density; overcast: their volumetric albedo (rgb)
+//   water:   the colour and roughness of the boxes wearing the water tint, and with "sea": 1 of the sea plane too (the
+//            plane and its far skirt wearing MI_Massing_Sea); "sea" is 0 or 1, 0 when left out
 //
 // looks.json, in a world's entry (every key but the sub-blocks' "classes" is a number; "about" is a note anywhere):
 //   "grey_night": {
@@ -93,6 +93,7 @@ struct GreyNight {
         bool on = false;
         GreyNightRgb rgb{0.22f, 0.24f, 0.27f};
         float roughness = 0.05f;
+        float sea = 0.f; // 1: the sea plane takes the same colour and roughness; 0: the water class only
         bool operator==(const Water&) const = default;
     };
     bool on = false; // the block is present (then at least one sub-block is on)

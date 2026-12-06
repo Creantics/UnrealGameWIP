@@ -159,6 +159,8 @@ struct SceneLook {
     // The two switches the engine has no in-between for.
     bool hasVolumetricFog() const { return volumetricFog > 0.f; }
     bool hasClouds() const { return clouds >= 0.5f; }
+    // A flat dome (skyFlat above 0) is sourceless light with no hour: a look with one runs no world clock.
+    bool hasTimeOfDay() const { return !(skyFlat > 0.f); }
 };
 
 // Field-wise linear blend; t is clamped to [0, 1]. lerp(a, b, 0) == a and lerp(a, b, 1) == b exactly, and
