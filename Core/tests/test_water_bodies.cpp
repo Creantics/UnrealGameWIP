@@ -49,12 +49,11 @@ RoadWater pool() {
     return w;
 }
 
-WaterBodies town() {
-    WaterBodies water;
+void town(WaterBodies& water) {
+    water.reset();
     REQUIRE(water.add(waterBodyFromCanal(northCanal())));
     REQUIRE(water.add(waterBodyFromCanal(pool())));
     REQUIRE(water.add(waterSea(940.f, 0.f, -33.f)));
-    return water;
 }
 
 WaterCapsule standing(Vec2 p, float groundZ) {
@@ -86,7 +85,8 @@ TEST_CASE("water bodies: a canal row becomes a box with its level, bed and flow"
 }
 
 TEST_CASE("water bodies: surface and depth inside, on the bank and outside every body") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     float z = -1.f;
     CHECK(water.surfaceHeight({896.5f, 700.f}, 0.f, z));
     CHECK(z == doctest::Approx(2.5f));
@@ -107,7 +107,8 @@ TEST_CASE("water bodies: surface and depth inside, on the bank and outside every
 }
 
 TEST_CASE("water bodies: where two overlap, the higher surface, then the deeper, then the first") {
-    WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     // The canal and the pool meet: same level and bed, so the first added.
     const Vec2 meet{894.f, 805.f};
     REQUIRE(water.body(0).covers(meet));
@@ -141,7 +142,8 @@ TEST_CASE("water bodies: where two overlap, the higher surface, then the deeper,
 }
 
 TEST_CASE("water bodies: a turned box, a polygon, and bodies that are refused") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterBody box;
     box.centre = {10.f, 10.f};
     box.half = {5.f, 1.f};
@@ -184,7 +186,8 @@ TEST_CASE("water bodies: a turned box, a polygon, and bodies that are refused") 
 }
 
 TEST_CASE("water bodies: wade, deep wade and swim by the column, exactly at the thresholds") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     REQUIRE(water.add(waterSea(0.f, 0.f, -33.f)));
     auto at = [&](float groundZ, bool swimming = false) {
         WaterCapsule c = standing({10.f, 0.f}, groundZ);
@@ -226,7 +229,8 @@ TEST_CASE("water bodies: wade, deep wade and swim by the column, exactly at the 
 }
 
 TEST_CASE("water bodies: a body held at the surface over deep water swims; over the water it is dry") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     WaterCapsule c;
     c.p = {970.f, 300.f};
     c.height = 1.8f;
@@ -272,7 +276,8 @@ TEST_CASE("water bodies: a body held at the surface over deep water swims; over 
 }
 
 TEST_CASE("water bodies: the camera is under inside a footprint and below the surface only") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     WaterCamera cam = water.camera({896.5f, 700.f}, 2.2f, 0.f);
     CHECK(cam.under);
     CHECK(cam.body == 0);
@@ -293,7 +298,8 @@ TEST_CASE("water bodies: the camera is under inside a footprint and below the su
 }
 
 TEST_CASE("water bodies: the flow pushes mid-channel, slackens at the walls, and is nothing outside") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     const Vec2 mid = water.flowAt({896.5f, 700.f});
     CHECK(mid.x == doctest::Approx(0.f));
     CHECK(mid.y == doctest::Approx(0.25f));
@@ -313,7 +319,8 @@ TEST_CASE("water bodies: the flow pushes mid-channel, slackens at the walls, and
 }
 
 TEST_CASE("water bodies: past the buoy line the sea's current turns a swimmer back") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     // Inside the line: no current.
     CHECK(water.flowAt({940.f + kWaterBuoyLine - 0.5f, 300.f}).x == 0.f);
     CHECK(water.flowAt({940.f + kWaterBuoyLine, 300.f}).x == 0.f);
@@ -339,13 +346,15 @@ TEST_CASE("water bodies: past the buoy line the sea's current turns a swimmer ba
     CHECK(furthest < kWaterBuoyLine + 3.f);
     CHECK(p.x - 940.f == doctest::Approx(kWaterBuoyLine + kWaterSwimSpeed / kWaterBuoyPull).epsilon(0.01));
     // A sea with no line has no current.
-    WaterBodies open;
+    static WaterBodies open;
+    open.reset();
     REQUIRE(open.add(waterSea(0.f, 0.f, -10.f, 0.f)));
     CHECK(open.flowAt({5000.f, 0.f}).x == 0.f);
 }
 
 TEST_CASE("water bodies: ground under a body's surface is the water's, for a follower's footing") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     CHECK(water.overWater({896.5f, 700.f}, 1.5f));        // the canal's floor
     CHECK_FALSE(water.overWater({896.5f, 700.f}, 6.f));   // a bridge deck over it
     CHECK_FALSE(water.overWater({892.5f, 700.f}, 1.5f));  // the bank (whatever its height)
@@ -357,7 +366,8 @@ TEST_CASE("water bodies: ground under a body's surface is the water's, for a fol
 TEST_CASE("water bodies: a sea on waves reads the waves' height; flat without them") {
     SceneLook look;
     const SeaWaves sea = seaWaves(look);
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterBody body = waterSea(0.f, 0.f, -33.f);
     body.waves = true;
     REQUIRE(water.add(body));
@@ -392,7 +402,9 @@ TEST_CASE("water bodies: a sea's swim edge moved out to the quay face keeps its 
     CHECK(quay.buoyLine == doctest::Approx(plain.buoyLine - 15.f));
     WaterBody plainDeep = plain, quayDeep = quay;
     plainDeep.swimDeep = quayDeep.swimDeep = true;
-    WaterBodies a, b;
+    static WaterBodies a, b;
+    a.reset();
+    b.reset();
     REQUIRE(a.add(plainDeep));
     REQUIRE(b.add(quayDeep));
     for (const float x : {15.f, 30.f, 59.f, 60.f, 75.f}) {
@@ -432,7 +444,8 @@ TEST_CASE("water bodies: the plan frame to the engine's turns y, the flow and th
 }
 
 TEST_CASE("water bodies: no query allocates") {
-    const WaterBodies water = town();
+    static WaterBodies water;
+    town(water);
     const WaterCapsule c = standing({896.5f, 700.f}, 1.5f);
     const auto before = ftcore_test::allocStats();
     float z = 0.f;

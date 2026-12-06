@@ -127,49 +127,75 @@ ftcore::WaterExit FFTWaterExitRow::ToExit() const
 	return Exit;
 }
 
+// Every UPROPERTY offset is stored in 16 bits by the generated code: the whole object stays under that.
+static_assert(sizeof(UFTWaterSubsystem) < 65536, "UFTWaterSubsystem must stay under 64 KiB: hold large members on the heap");
+
 bool UFTWaterSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
 	return World && (World->WorldType == EWorldType::Game || World->WorldType == EWorldType::PIE);
 }
 
+void UFTWaterSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	if (!Water)
+	{
+		Water = MakeUnique<ftcore::WaterBodies>(); // once, for the subsystem's life
+	}
+}
+
+const ftcore::WaterBodies& UFTWaterSubsystem::Bodies() const
+{
+	static const ftcore::WaterBodies Empty;
+	return Water ? *Water : Empty;
+}
+
 void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
-	Water = ftcore::WaterBodies{};
+	if (!Water)
+	{
+		Water = MakeUnique<ftcore::WaterBodies>();
+	}
+	Water->reset(); // in place: a set is about 143 KB, too big for a temporary on the stack
 	for (TActorIterator<AFTExploreDirector> It(&InWorld); It; ++It)
 	{
 		for (const FFTWaterExitRow& Row : It->WaterExits)
 		{
-			Water.addExit(Row.ToExit());
+			if (!Water->addExit(Row.ToExit()))
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a way out of %s was refused (no direction, or more than %d)."), *It->GetName(),
+					static_cast<int32>(ftcore::kWaterMaxExits));
+			}
 		}
 		for (const FFTWaterBodyRow& Row : It->WaterBodies)
 		{
-			if (!Water.add(Row.ToBody()))
+			if (!Water->add(Row.ToBody()))
 			{
 				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a body of %s was refused (no footprint, or more than %d)."), *It->GetName(),
 					static_cast<int32>(ftcore::kWaterMaxBodies));
 			}
 		}
 	}
-	bHasBodies = Water.count() > 0;
+	bHasBodies = Water->count() > 0;
 	if (bHasBodies)
 	{
 		int32 Seas = 0;
-		for (std::size_t I = 0; I < Water.count(); ++I)
+		for (std::size_t I = 0; I < Water->count(); ++I)
 		{
-			Seas += Water.body(I).kind == ftcore::WaterKind::Sea ? 1 : 0;
+			Seas += Water->body(I).kind == ftcore::WaterKind::Sea ? 1 : 0;
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("Water: %d bodies (%d sea): wade to %.1f m, deep wade to %.1f m, swim over it."),
-			static_cast<int32>(Water.count()), Seas, ftcore::kWaterWadeDepth, ftcore::kWaterSwimDepth);
+			static_cast<int32>(Water->count()), Seas, ftcore::kWaterWadeDepth, ftcore::kWaterSwimDepth);
 		int32 Ladders = 0;
-		for (std::size_t I = 0; I < Water.exitCount(); ++I)
+		for (std::size_t I = 0; I < Water->exitCount(); ++I)
 		{
-			Ladders += Water.exit(I).kind == ftcore::WaterExitKind::Ladder ? 1 : 0;
+			Ladders += Water->exit(I).kind == ftcore::WaterExitKind::Ladder ? 1 : 0;
 		}
-		for (std::size_t I = 0; I < Water.count(); ++I)
+		for (std::size_t I = 0; I < Water->count(); ++I)
 		{
-			const ftcore::WaterBody& Body = Water.body(I);
+			const ftcore::WaterBody& Body = Water->body(I);
 			if (Body.batter > 0.f)
 			{
 				UE_LOG(LogForgottenThird, Display, TEXT("Water: body %d (%s): %.2f m at its walls on a %.1f m shelf, %.2f m past its lip, %.2f m in the middle."),
@@ -178,7 +204,7 @@ void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 			}
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("Water: %d ways out (%d ladders, %d flights of steps); a jump at any other wall is the fallback."),
-			static_cast<int32>(Water.exitCount()), Ladders, static_cast<int32>(Water.exitCount()) - Ladders);
+			static_cast<int32>(Water->exitCount()), Ladders, static_cast<int32>(Water->exitCount()) - Ladders);
 		// What the surfaces read (rings, the lead, the sun under water) and the splash; each is done without if missing.
 		const FString Path = FTScene::LookWaterCollection;
 		SurfaceParams = LoadObject<UMaterialParameterCollection>(nullptr, *(Path + TEXT(".") + FPackageName::GetShortName(Path)), nullptr, LOAD_NoWarn | LOAD_Quiet);
@@ -254,14 +280,14 @@ void UFTWaterSubsystem::Tick(float DeltaTime)
 	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
 	const ftcore::Vec2 At{static_cast<float>(Eye.X * 0.01), static_cast<float>(Eye.Y * 0.01)};
 	const float EyeZ = static_cast<float>(Eye.Z * 0.01);
-	const ftcore::WaterCamera Cam = Water.camera(At, EyeZ, WaterTime(), kWaterViewMargin);
+	const ftcore::WaterCamera Cam = Water->camera(At, EyeZ, WaterTime(), kWaterViewMargin);
 	SetView(Cam.under, Cam.surface * 100.f, Cam.body);
 	const bool bNowUnder = Cam.under && Cam.depth > 0.f;
 	Depth = bNowUnder ? Cam.depth : 0.f;
 	if (bNowUnder != bUnder)
 	{
 		bUnder = bNowUnder;
-		const FName Kind(Cam.body >= 0 ? ANSI_TO_TCHAR(ftcore::waterKindName(Water.body(static_cast<std::size_t>(Cam.body)).kind)) : TEXT("none"));
+		const FName Kind(Cam.body >= 0 ? ANSI_TO_TCHAR(ftcore::waterKindName(Water->body(static_cast<std::size_t>(Cam.body)).kind)) : TEXT("none"));
 		UE_LOG(LogForgottenThird, Display, TEXT("Water: the view %s (%s, %.2f m under)."), bUnder ? TEXT("went under the surface") : TEXT("came out of the water"),
 			*Kind.ToString(), Depth);
 		OnCameraWater.Broadcast(bUnder, Depth, Kind);
@@ -300,10 +326,10 @@ void UFTWaterSubsystem::SetView(bool bWet, float SurfaceCm, int32 Body)
 	if (bWet && Underwater)
 	{
 		// The water's own colour by its kind: a canal is green and soon closes in; open water is blue and seen far through.
-		const ftcore::WaterKind Kind = Body >= 0 ? Water.body(static_cast<std::size_t>(Body)).kind : ftcore::WaterKind::Canal;
+		const ftcore::WaterKind Kind = Body >= 0 ? Water->body(static_cast<std::size_t>(Body)).kind : ftcore::WaterKind::Canal;
 		const FWaterView& View = Kind == ftcore::WaterKind::Sea ? kSeaView : Kind == ftcore::WaterKind::Canal ? kCanalView : kLakeView;
 		Underwater->SetScalarParameterValue(TEXT("WaterZ"), SurfaceCm);
-		Underwater->SetScalarParameterValue(TEXT("BedZ"), Body >= 0 ? Water.body(static_cast<std::size_t>(Body)).bed * 100.f : SurfaceCm - 300.f);
+		Underwater->SetScalarParameterValue(TEXT("BedZ"), Body >= 0 ? Water->body(static_cast<std::size_t>(Body)).bed * 100.f : SurfaceCm - 300.f);
 		Underwater->SetVectorParameterValue(TEXT("Tint"), View.Tint);
 		Underwater->SetVectorParameterValue(TEXT("DeepTint"), View.Deep);
 		Underwater->SetVectorParameterValue(TEXT("Extinct"), View.Extinct);
@@ -384,7 +410,7 @@ void UFTWaterSubsystem::LeadWater(AActor& Lead, const ftcore::WaterState& State,
 	const float Fall = FMath::Max(LeadFall, FallNow);
 	const ftcore::WaterStirEvents Event = Stir.step(Rings, State, P, V, Fall, DeltaSeconds);
 	LeadFall = bIn ? 0.f : FallNow;
-	const ftcore::WaterKind BodyKind = State.body >= 0 ? Water.body(static_cast<std::size_t>(State.body)).kind : ftcore::WaterKind::Pool;
+	const ftcore::WaterKind BodyKind = State.body >= 0 ? Water->body(static_cast<std::size_t>(State.body)).kind : ftcore::WaterKind::Pool;
 	Wet.step(bIn ? State.immersion : 0.f, Height * 0.01f, DeltaSeconds, 1.f, ftcore::waterSilt(BodyKind));
 	const FName Kind(State.body >= 0 ? ANSI_TO_TCHAR(ftcore::waterKindName(BodyKind)) : TEXT("none"));
 	UWorld* World = GetWorld();

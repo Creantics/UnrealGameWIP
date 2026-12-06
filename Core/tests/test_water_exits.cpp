@@ -102,7 +102,8 @@ TEST_CASE("canal section: the built floor and the body's depth agree across the 
         const RoadWater& w = build.waters[0];
         CHECK(w.depth == doctest::Approx(1.0));
         CHECK(w.deep == doctest::Approx(2.0));
-        WaterBodies water;
+        static WaterBodies water;
+        water.reset();
         REQUIRE(water.add(waterBodyFromCanal(w)));
         CHECK(water.body(0).bed == doctest::Approx(0.5f));
         CHECK(water.body(0).shelfBed == doctest::Approx(1.5f));
@@ -149,7 +150,8 @@ TEST_CASE("canal section: the built floor and the body's depth agree across the 
     CHECK(roadCanalSection(flat).deep == doctest::Approx(1.0));
     RoadBuild b;
     REQUIRE(roadCanalBuild(flat, MassingGround{}, b) > 0);
-    WaterBodies w2;
+    static WaterBodies w2;
+    w2.reset();
     REQUIRE(w2.add(waterBodyFromCanal(b.waters[0])));
     CHECK(w2.depth({4.5f, 30.f}) == doctest::Approx(1.f));
     CHECK(w2.depth({1.2f, 30.f}) == doctest::Approx(1.f));
@@ -164,7 +166,8 @@ TEST_CASE("canal exits: ladders and steps in turn on both walls, never more than
         RoadBuild build;
         REQUIRE(roadCanalBuild(canal, banks.ground(), build) > 0);
         REQUIRE(build.exits.size() >= 8);
-        WaterBodies water;
+        static WaterBodies water;
+        water.reset();
         REQUIRE(water.add(waterBodyFromCanal(build.waters[0])));
         std::size_t ladders = 0, steps = 0;
         for (const RoadWaterExit& e : build.exits) {
@@ -263,7 +266,8 @@ TEST_CASE("canal exits: under a road's deck a flight gives way to a ladder, and 
 }
 
 TEST_CASE("water exits: the nearest within reach, the frame turned over, a full set and bad exits refused") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterExit a;
     a.foot = {10.f, 5.f};
     a.top = {8.5f, 5.f};
@@ -301,7 +305,8 @@ TEST_CASE("water exits: the nearest within reach, the frame turned over, a full 
 }
 
 TEST_CASE("on steps: a flight's treads are, wet or dry; its head, the bank, a ladder and the open water are not") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     // A flight down a west wall whose face is at x 893.0: its head at y 718.7, its foot at y 723.1, the water east of it.
     WaterExit steps;
     steps.kind = WaterExitKind::Steps;
@@ -326,7 +331,8 @@ TEST_CASE("on steps: a flight's treads are, wet or dry; its head, the bank, a la
     CHECK_FALSE(water.onSteps({893.45f, 717.f}, 3.6f));   // before the head
     CHECK_FALSE(water.onSteps({893.35f, 757.5f}, 1.6f));  // a ladder's foot
     // The same flight on the far wall, its head to the north: the run is taken the other way.
-    WaterBodies east;
+    static WaterBodies east;
+    east.reset();
     WaterExit far = steps;
     far.foot = {899.7f, 760.f};
     far.top = {901.f, 764.2f};
@@ -455,7 +461,8 @@ TEST_CASE("canal lip: no bed past the shelf between the swim's exit and the lip'
         REQUIRE(build.waters.size() == 1);
         const RoadWater& w = build.waters[0];
         CHECK(w.lip == doctest::Approx(section.lip));
-        WaterBodies water;
+        static WaterBodies water;
+        water.reset();
         REQUIRE(water.add(waterBodyFromCanal(w)));
         CHECK(water.body(0).lip == doctest::Approx(static_cast<float>(section.lip)));
         for (std::size_t i = 0; i < build.exits.size(); ++i) REQUIRE(water.addExit(waterExitFromRoad(build.exits[i])));
@@ -475,7 +482,8 @@ TEST_CASE("canal lip: no bed past the shelf between the swim's exit and the lip'
         CHECK(checked > 600);
         CHECK(band == 0);
         // Without the lip the slope crosses the band (the 1.16 m column a partner rested in).
-        WaterBodies old;
+        static WaterBodies old;
+        old.reset();
         REQUIRE(old.add(waterBodyFromCanal(before.waters[0])));
         const double at = 0.6 + (1.16 - 1.0) * 1.5;
         const Vec2 q{static_cast<float>(alongY ? w.cx - 0.5 * w.sx + at : w.cx + 3.0), static_cast<float>(alongY ? w.cy + 3.0 : w.cy - 0.5 * w.sy + at)};

@@ -1,0 +1,85 @@
+#pragma once
+
+// -NavDump: a read-only print of the built navmesh's polygons inside one box, for reading a break in a walk. The box is
+// given in plan metres (the boxes table's frame) as "x0,y0,x1,y1" or "x0,y0,x1,y1,z0,z1"; the build reads the navmesh
+// in the engine's frame, so the box is turned into engine bounds here, and every vertex printed is turned back into plan
+// metres here (massingEnginePoint and its inverse). At most kNavDumpMaxPolys polygons are printed, then "and N more".
+// Header-only; no engine types; no allocation.
+
+#include "ftcore/MassingPlan.h"
+
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <string>
+#include <string_view>
+
+namespace ftcore {
+
+inline constexpr std::size_t kNavDumpMaxPolys = 200;
+
+// Engine frame to plan frame, metres: massingEnginePoint's inverse for the same `side`.
+inline MassingVec massingPlanPoint(double side, double ex, double ey, double ez) { return {ex + side * 0.5, side * 0.5 - ey, ez}; }
+
+struct NavDumpBox {
+    double x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0; // plan metres, x0 < x1 and y0 < y1
+    double z0 = -std::numeric_limits<double>::infinity(), z1 = std::numeric_limits<double>::infinity(); // any height when not given
+    bool hasZ = false;
+};
+
+// The box's engine bounds, metres: the plan's y runs the other way, so the plan's y1 is the engine's low y.
+struct NavDumpEngineBounds {
+    MassingVec lo, hi;
+};
+inline NavDumpEngineBounds navDumpEngineBounds(double side, const NavDumpBox& b) {
+    const MassingVec a = massingEnginePoint(side, b.x0, b.y1, b.z0), c = massingEnginePoint(side, b.x1, b.y0, b.z1);
+    return {a, c};
+}
+
+// Whether a plan point lies in the box (its edge included), its height too when the box has one.
+inline bool navDumpHolds(const NavDumpBox& b, double x, double y, double z) {
+    return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 && (!b.hasZ || (z >= b.z0 && z <= b.z1));
+}
+
+// Reads "x0,y0,x1,y1" or "x0,y0,x1,y1,z0,z1" (plan metres, finite, each pair low then high). False, with the reason,
+// on anything else; `out` is left as it was.
+inline bool parseNavDumpBox(std::string_view text, NavDumpBox& out, std::string* error = nullptr) {
+    auto fail = [&](const char* why) {
+        if (error) *error = std::string("-NavDump: ") + why + " (want x0,y0,x1,y1 or x0,y0,x1,y1,z0,z1 in plan metres)";
+        return false;
+    };
+    double v[6] = {};
+    std::size_t n = 0;
+    std::size_t at = 0;
+    while (true) {
+        if (n == 6) return fail("more than six numbers");
+        const std::size_t comma = text.find(',', at);
+        const std::string_view part = text.substr(at, comma == std::string_view::npos ? std::string_view::npos : comma - at);
+        if (part.empty()) return fail("an empty number");
+        const char* first = part.data();
+        const char* last = part.data() + part.size();
+        const auto r = std::from_chars(first, last, v[n]);
+        if (r.ec != std::errc() || r.ptr != last || !std::isfinite(v[n])) return fail("not a number");
+        ++n;
+        if (comma == std::string_view::npos) break;
+        at = comma + 1;
+    }
+    if (n != 4 && n != 6) return fail("four or six numbers");
+    NavDumpBox b;
+    b.x0 = v[0];
+    b.y0 = v[1];
+    b.x1 = v[2];
+    b.y1 = v[3];
+    if (!(b.x0 < b.x1) || !(b.y0 < b.y1)) return fail("each pair low then high");
+    if (n == 6) {
+        b.z0 = v[4];
+        b.z1 = v[5];
+        b.hasZ = true;
+        if (!(b.z0 < b.z1)) return fail("z0 under z1");
+    }
+    out = b;
+    return true;
+}
+
+} // namespace ftcore

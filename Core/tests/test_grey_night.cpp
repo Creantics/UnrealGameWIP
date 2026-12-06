@@ -609,3 +609,74 @@ TEST_CASE("grey_night: a rain look's dry form leaves the overcast entry as it is
     CHECK(dryLookFor("lattice") == "lattice");
     CHECK(dryLookFor("solhaven_rain") == "solhaven");
 }
+
+TEST_CASE("grey_night: every disc falls off from 1 at its centre to 0 at its own radius") {
+    GreyNight::Lamps spots;
+    spots.heightM = 5.f;
+    spots.spotCandela = 2000.f;
+    spots.spotInnerDeg = 30.f;
+    spots.spotOuterDeg = 55.f;
+    spots.spotRadiusM = 7.f;
+    spots.poolNits = 6.f;
+    spots.minPoolM = 2.f;
+    spots.clearM = 0.5f;
+    GreyNight::Lamps flat = spots;
+    flat.spotCandela = 0.f;
+    flat.poolM = 6.f;
+    GreyNight::Lamps wide = spots;
+    wide.spotRadiusM = 12.f;
+    constexpr float kEdgeZero = 1e-4f; // printed threshold: "0" at a disc's own radius
+    struct Case {
+        const char* name;
+        const GreyNight::Lamps* l;
+        float clearanceM;
+        GreyLampState state;
+    };
+    const Case cases[] = {
+        {"full spot pool, cut by its reach", &spots, 100.f, GreyLampState::On},
+        {"full spot pool, cut by its cone", &wide, 100.f, GreyLampState::On},
+        {"narrowed spot, inner kept", &spots, 4.f, GreyLampState::Narrowed},
+        {"narrowed spot, inner past the cut outer", &spots, 3.f, GreyLampState::Narrowed},
+        {"spot-less lamp", &flat, 100.f, GreyLampState::On},
+        {"spot-less lamp, narrowed", &flat, 4.f, GreyLampState::Narrowed},
+        {"Off lamp: its disc kept, no spot", &spots, 2.f, GreyLampState::Off},
+    };
+    for (const Case& k : cases) {
+        CAPTURE(k.name);
+        const GreyLampLight light = greyLampLight(*k.l, k.clearanceM, false);
+        REQUIRE(light.state == k.state);
+        REQUIRE(light.poolM > 0.f);
+        const GreyPoolCone cone = greyPoolCone(*k.l, light);
+        auto f = [&](float r) { return greyPoolFallOff(k.l->heightM, r, cone.reachM, cone.cosInner, cone.cosOuter); };
+        CHECK(f(0.f) == doctest::Approx(1.f));
+        float last = f(0.f);
+        for (int i = 1; i <= 200; ++i) {
+            const float v = f(light.poolM * static_cast<float>(i) / 200.f);
+            CHECK(v <= last + 1e-6f); // monotone down
+            last = v;
+        }
+        const float edge = f(light.poolM);
+        MESSAGE(std::string(k.name) << ": radius " << light.poolM << " m, fall-off at the radius " << edge << " (threshold " << kEdgeZero << ")");
+        CHECK(edge <= kEdgeZero);
+        CHECK(f(light.poolM * 1.05f) <= kEdgeZero);
+        CHECK(f(light.poolM * 0.5f) > 0.f);
+    }
+    // The spot's own profile, as the engine's terms give it, for a full cone-cut pool at 3 m.
+    const GreyLampLight full = greyLampLight(wide, 100.f, false);
+    const GreyPoolCone fc = greyPoolCone(wide, full);
+    const float d2 = 25.f + 9.f, cosT = 5.f / std::sqrt(d2);
+    const float w = [](float q) { const float s = std::fmax(0.f, 1.f - q * q); return s * s; }(d2 / 144.f) /
+                    [](float q) { const float s = std::fmax(0.f, 1.f - q * q); return s * s; }(25.f / 144.f);
+    const float cs = std::fmin(1.f, std::fmax(0.f, (cosT - std::cos(55.f * 3.14159265f / 180.f)) /
+                                                       (std::cos(30.f * 3.14159265f / 180.f) - std::cos(55.f * 3.14159265f / 180.f))));
+    CHECK(greyPoolFallOff(5.f, 3.f, fc.reachM, fc.cosInner, fc.cosOuter) == doctest::Approx(cosT * cosT * cosT * w * cs * cs).epsilon(1e-4));
+    // A reach that doesn't get down to the ground: nothing, and no disc is laid (greyLampGroundRadius 0).
+    CHECK(greyPoolFallOff(5.f, 0.f, 4.f, 1.f, 0.5f) == 0.f);
+    CHECK(greyLampGroundRadius(5.f, 55.f, 4.f) == 0.f);
+    // A dead lamp lays no disc: its cone is 0 everywhere.
+    const GreyLampLight dead = greyLampLight(spots, 100.f, true);
+    const GreyPoolCone dc = greyPoolCone(spots, dead);
+    CHECK(greyPoolFallOff(5.f, 0.f, dc.reachM, dc.cosInner, dc.cosOuter) == 0.f);
+    // The HLSL mirror declares FallOff (no test reads its maths; the still is its check).
+    CHECK(contains(greyPoolFallOffHlsl(), "float FallOff ="));
+}

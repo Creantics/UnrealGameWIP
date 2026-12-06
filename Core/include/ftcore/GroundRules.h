@@ -29,7 +29,7 @@
 //
 // The weights: each rule that holds weighs in by the product of its height ramp and its slope ramp; weights on
 // one layer add. Where the rules' total is under 1, the fallback layer takes the rest (1 - total): a sample no rule
-// reaches wears the fallback whole, a band's open edge fades into it, and ground the rules cover whole (total 1 or
+// reaches wears the fallback whole, a band's ramp fades out into it, and ground the rules cover whole (total 1 or
 // more) takes none of it. Then the four heaviest layers are kept and scaled to sum to 1. No rule is special: a
 // catch-all rule, if a world wants one, weighs in like any other.
 

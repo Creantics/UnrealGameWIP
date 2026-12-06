@@ -170,6 +170,8 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 	}
 	const FLinearColor Color(L.rgb.r, L.rgb.g, L.rgb.b);
 	TArray<FTransform> Fading, Full;
+	// Each disc's fall-off (ftcore::greyPoolCone): reach, cos inner, cos outer, laid as its custom data 0..2.
+	TArray<FVector3f> FadingCone, FullCone;
 	TArray<USpotLightComponent*> Spots;
 	Spots.Reserve(bSpots ? Lamps.Num() : 0);
 	int32 Alive = 0, Dead = 0, SampleLamp = -1, SampleBox = -1;
@@ -202,6 +204,8 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 			const FVector Foot = Dot.GetLocation() + Turn.GetUpVector() * (-L.heightM * 100.0 + 2.0);
 			const double Across = 2.0 * Light.poolM;
 			(Light.poolFades ? Fading : Full).Add(FTransform(Turn, Foot, FVector(Across, Across, 0.02)));
+			const ftcore::GreyPoolCone Cone = ftcore::greyPoolCone(L, Light);
+			(Light.poolFades ? FadingCone : FullCone).Add(FVector3f(Cone.reachM, Cone.cosInner, Cone.cosOuter));
 		}
 		if (Light.spot)
 		{
@@ -227,7 +231,7 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 		}
 	}
 
-	const auto LayDiscs = [&](const TArray<FTransform>& Xfs, float DrawM, float FadeM, const TCHAR* Name) {
+	const auto LayDiscs = [&](const TArray<FTransform>& Xfs, const TArray<FVector3f>& Cones, float DrawM, float FadeM, const TCHAR* Name) {
 		if (Xfs.IsEmpty())
 		{
 			return;
@@ -237,10 +241,19 @@ int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNigh
 		Mid->SetScalarParameterValue(TEXT("SignStrength"), L.poolNits);
 		Mid->SetScalarParameterValue(TEXT("PoolDrawM"), DrawM);
 		Mid->SetScalarParameterValue(TEXT("PoolFadeM"), FadeM);
-		PieceComponent(Holder, Disc, Mid, Name, false)->AddInstances(Xfs, false, true);
+		Mid->SetScalarParameterValue(TEXT("PoolHeightM"), L.heightM);
+		UInstancedStaticMeshComponent* Comp = PieceComponent(Holder, Disc, Mid, Name, false);
+		Comp->SetNumCustomDataFloats(3);
+		const TArray<int32> Ids = Comp->AddInstances(Xfs, true, true);
+		for (int32 K = 0; K < Ids.Num() && K < Cones.Num(); ++K)
+		{
+			const float Data[3] = {Cones[K].X, Cones[K].Y, Cones[K].Z};
+			Comp->SetCustomData(Ids[K], MakeArrayView(Data, 3), false);
+		}
+		Comp->MarkRenderStateDirty();
 	};
-	LayDiscs(Fading, L.spotDrawM * DrawScale, L.spotFadeM * DrawScale, TEXT("GreyNightPoolsFading"));
-	LayDiscs(Full, 0.f, 0.f, TEXT("GreyNightPoolsFull"));
+	LayDiscs(Fading, FadingCone, L.spotDrawM * DrawScale, L.spotFadeM * DrawScale, TEXT("GreyNightPoolsFading"));
+	LayDiscs(Full, FullCone, 0.f, 0.f, TEXT("GreyNightPoolsFull"));
 
 	// Counted back from the spot lights as laid.
 	int32 On = 0, Narrowed = 0, AtZero = 0, NotCandela = 0;

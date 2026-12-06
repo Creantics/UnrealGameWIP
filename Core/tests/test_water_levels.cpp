@@ -5,6 +5,7 @@
 #include "ftcore/WaterLevels.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -175,13 +176,18 @@ TEST_CASE("water: the 25 m way out, on a made-up canal with high and low walls")
                                      R"("startPost": [2, 45, 0.5])", R"("startPost": [2, 45, 0.5])");
     std::vector<std::string> faults;
     checkWaterFile(load(big), wide, faults);
+    // The dive reads its whole pond: the pond's high walls have their ladders, but the dive's square in the middle is
+    // more than 25 m of swim from every one, and it has no own exit.
+    CHECK(has(faults, "volumes.dive1: in calm a swimmer at"));
     CHECK(has(faults, "m from a way out"));
+    CHECK_FALSE(has(faults, "reach no way out"));
     const std::string withExit = replaced(big, R"("circle": [0, 42, 6])", R"("circle": [0, 42, 6], "exits": [[0, 40], [-30, 40], [30, 40], [0, 10], [0, 70], [-30, 10], [30, 10], [-30, 70], [30, 70]])");
     faults.clear();
     checkWaterFile(load(withExit), wide, faults);
     CHECK_FALSE(has(faults, "m from a way out"));
-    // A dive's check reads only its circle's square: a circle in the wide pond's middle is far from every wall (the
-    // square's own sides in open water are no walls), and one against the low-walled side is near a way out.
+    CHECK_FALSE(has(faults, "reach no way out"));
+    // A dive's check judges only its circle's square, read on the whole pond: a circle in the wide pond's middle is far
+    // from every wall, and one against the low-walled side is near a way out.
     const std::string lowBig = replaced(replaced(big, R"("wallTopZ": 3)", R"("wallTopZ": 0.3)"), R"("rows": ["W1", "W2"] })",
                                         R"("rows": ["W1", "W2"] })");
     const WaterFile mid = load(lowBig);
@@ -193,13 +199,17 @@ TEST_CASE("water: the 25 m way out, on a made-up canal with high and low walls")
     REQUIRE(waterWayOut(edge, 1, wide, 0, 1.0, d, &error));
     CHECK(d.worst <= 12.0 + 1e-6);
     CHECK(d.ladders == 0);
-    // The small pond's dive reads its circle's square (36..48 in y, inside the pond's walls): its one own exit at the
-    // pond's edge is the way out, about 15 m from the square's far corners.
+    // The small pond's dive judges its circle's square (x -6..6, y 36..48) on the whole pond (x -10..10, y 30..50),
+    // whose low walls are ways out all round: the square's worst cells, (0.5, 40.5) and its mirror (-0.5, 39.5), are
+    // 9 cells from the nearest wall's cell, plus the snap from a wall point on a cell corner (half a diagonal).
     WaterWayOut pond;
     REQUIRE(waterWayOut(f, 1, t, 0, 1.0, pond, &error));
+    CHECK(pond.bodyWide);
     CHECK(pond.ladders == 0);
-    CHECK(pond.exits == 1);
-    CHECK(pond.worst == doctest::Approx(std::hypot(5.5, 13.5)).epsilon(0.02));
+    CHECK(pond.exits > 1);
+    CHECK(pond.cells == 144);
+    CHECK(pond.worst == doctest::Approx(9.0 + std::sqrt(0.5)));
+    CHECK(pond.cutOff == 0);
     // A turned row is refused here.
     std::vector<MassingBox> turned = t;
     turned[0].rot = 30.0;
@@ -209,7 +219,8 @@ TEST_CASE("water: the 25 m way out, on a made-up canal with high and low walls")
 
 TEST_CASE("water: the director's rows by state, dry reaches left out, dives from deepAllowed volumes") {
     const WaterFile f = load();
-    WaterBodies set;
+    static WaterBodies set;
+    set.reset();
     std::string error;
     REQUIRE_MESSAGE(waterFileBodies(f, table(), f.stateIndex("calm"), set, &error), error);
     CHECK(set.count() == 4);
@@ -223,12 +234,14 @@ TEST_CASE("water: the director's rows by state, dry reaches left out, dives from
     CHECK_FALSE(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).divesAt({9.f, 49.f}));
     const WaterState st = waterState(set, {{40.f, 0.f}, -2.0f, 1.8f, -3.5f, true, false}, 0.f);
     CHECK(st.mode == WaterMode::Swim);
-    WaterBodies drained;
+    static WaterBodies drained;
+    drained.reset();
     REQUIRE(waterFileBodies(f, table(), f.stateIndex("drained"), drained, &error));
     CHECK(drained.count() == 3); // r3 is dry
     CHECK(drained.bodyAt({80.f, 0.f}) == -1);
     // More rows than the set holds: refused, nothing added.
-    WaterBodies full;
+    static WaterBodies full;
+    full.reset();
     for (std::size_t i = 0; i < kWaterMaxBodies - 2; ++i) full.add(waterSea(1000.f + static_cast<float>(i), 0.f, -5.f));
     CHECK_FALSE(waterFileBodies(f, table(), 0, full, &error));
     CHECK(full.count() == kWaterMaxBodies - 2);
@@ -355,4 +368,646 @@ TEST_CASE("water: a way out seeds the swim from open water within 5 m, and a div
     checkWaterFile(f, roofed, faults);
     CHECK(has(faults, "volumes.deep: in s"));
     CHECK(has(faults, "reach no open air"));
+}
+TEST_CASE("water: the way out is measured along open water, round solids, not straight through them") {
+    // An excepted pond 22 x 10 m from (0, 0), its one own exit at (0, 5): the exception fixes the exits exactly.
+    const std::string kPond = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "pond", "kind": "still", "rows": ["P"] } ],
+      "reaches": [ { "id": "r", "body": "pond", "rows": ["P"], "bedZ": -3, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "v", "kind": "swim", "rows": ["P"], "exits": [[0, 5]], "wayOutException": "test" } ]})";
+    const WaterFile f = load(kPond);
+    std::vector<MassingBox> boxes = {row("P", 11, 5, 22, 10)};
+    WaterWayOut w;
+    std::string error;
+    // Without the solid: the exit (0, 5) seeds the cell (0.5, 4.5), the first of the two nearest. The far corner cell
+    // (21.5, 9.5) swims to it by 5 diagonal steps and 16 straight, plus the snap from the exit to that cell. Under 25 m.
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    const double snap = std::hypot(0.5, 0.5);
+    CHECK(w.worst == doctest::Approx(5.0 * std::sqrt(2.0) + 16.0 + snap));
+    CHECK(w.worst <= kWaterWayOutM);
+    // A solid from x 10 to 11, y 0 to 9, standing out of the water, leaves a 1 m gap at y 9 to 10. The far corner now
+    // swims to (11.5, 9.5) (9 diagonal, 1 straight), through the gap (2 straight, no corner cut), and on to the exit's
+    // cell (5 diagonal, 4 straight): about 27.5 m. Over 25 m, though the straight line is 21.4 m.
+    boxes.push_back(row("PIER", 10.5, 4.5, 1, 9, "pier"));
+    boxes.back().z1 = 1.0;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    CHECK(w.worst == doctest::Approx(14.0 * std::sqrt(2.0) + 7.0 + snap));
+    CHECK(w.worst > kWaterWayOutM);
+    CHECK(w.worstX == doctest::Approx(21.5));
+    CHECK(w.cutOff == 0);
+    // A solid under the water (its top below the level) is swum over.
+    boxes.back().z1 = -0.5;
+    REQUIRE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error));
+    CHECK(w.worst <= kWaterWayOutM);
+    // The gap shut: the east part is cut off, worst is infinite and names a cell cut off.
+    boxes.back().z1 = 1.0;
+    boxes.back().cy = 5.0;
+    boxes.back().sy = 10.0;
+    REQUIRE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error));
+    CHECK(std::isinf(w.worst));
+    CHECK(w.cutOff == 11 * 10);
+    CHECK(w.worstX > 11.0);
+}
+
+TEST_CASE("water: checkWaterFile faults a swim whose way out lies round a ring of solids") {
+    // A 40 x 40 m pond with high walls (one ladder at each side's middle), and a ring of solids from -8 to 8 with a 2 m
+    // gap at its north-east corner. From (-6.5, -6.5) inside the ring, the straight line to the west ladder is under 15
+    // m; the swim out through the gap is over 30 m.
+    const std::string kRing = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "pond", "kind": "still", "rows": ["P"] } ],
+      "reaches": [ { "id": "r", "body": "pond", "rows": ["P"], "bedZ": -3, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "ring", "kind": "swim", "rows": ["P"] } ]})";
+    const WaterFile f = load(kRing);
+    std::vector<MassingBox> boxes = {row("P", 0, 0, 40, 40), row("RS", 0, -7.5, 16, 1, "pier"), row("RN", -1, 7.5, 14, 1, "pier"),
+                                     row("RW", -7.5, 0, 1, 16, "pier"), row("RE", 7.5, -1, 1, 14, "pier")};
+    for (std::size_t i = 1; i < boxes.size(); ++i) boxes[i].z1 = 1.0;
+    WaterWayOut w;
+    std::string error;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    CHECK(w.ladders == 4);
+    CHECK(w.cutOff == 0);
+    CHECK(w.worst > 30.0);
+    CHECK(w.worstX < 0.0);
+    CHECK(w.worstY < 0.0);
+    // checkWaterFile raises the fault from that figure (its "m from a way out" line).
+    std::vector<std::string> faults;
+    CHECK_FALSE(checkWaterFile(f, boxes, faults));
+    CHECK(has(faults, "volumes.ring: in s a swimmer at ("));
+    CHECK(has(faults, "m from a way out"));
+    // The ring shut: its inside is cut off, and the fault names it.
+    boxes[2].sx = 16.0;
+    boxes[2].cx = 0.0;
+    boxes[4].sy = 16.0;
+    boxes[4].cy = 0.0;
+    faults.clear();
+    CHECK_FALSE(checkWaterFile(f, boxes, faults));
+    CHECK(has(faults, "volumes.ring: in s 196 of"));
+    CHECK(has(faults, "cells reach no way out by open water, the first at ("));
+    // No ring: no fault.
+    faults.clear();
+    CHECK(checkWaterFile(f, {boxes[0]}, faults));
+}
+
+TEST_CASE("water: no ladder where the body's own water lies past the edge") {
+    // One body of three rows: BIG (-20..20), and A and B side by side south of it. High walls.
+    const std::vector<MassingBox> boxes = {row("BIG", 0, 0, 40, 40), row("A", 10, -30, 20, 10), row("B", 30, -30, 20, 10),
+                                           row("D1", 0, 0, 10, 10), row("D2", 15, 15, 10, 10)};
+    const std::string kBody = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "b", "kind": "still", "rows": ["BIG", "A", "B", "D1", "D2"] } ],
+      "reaches": [ { "id": "r", "body": "b", "rows": ["BIG", "A", "B", "D1", "D2"], "bedZ": -6, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "inside", "kind": "swim", "rows": ["D1"] },
+                   { "id": "corner", "kind": "swim", "rows": ["D2"] },
+                   { "id": "side", "kind": "swim", "rows": ["A"] } ]})";
+    const WaterFile f = load(kBody);
+    WaterWayOut w;
+    std::string error;
+    // A swim row inside a larger row of its body: water past every side, so no ladder.
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    CHECK(w.ladders == 0);
+    CHECK(w.exits == 0);
+    CHECK(std::isinf(w.worst));
+    // A swim row in the larger row's corner: its two sides on the real walls get their ladders, the two in open water none.
+    REQUIRE(waterWayOut(f, 1, boxes, 0, 1.0, w, &error));
+    CHECK(w.ladders == 2);
+    // A swim beside a second row of its body: no ladder on the shared side (east), one on each of the other three.
+    REQUIRE(waterWayOut(f, 2, boxes, 0, 1.0, w, &error));
+    CHECK(w.ladders == 3);
+    // A row of another body past the edge is a wall: with B its own body, A's east side gets its ladder.
+    const WaterFile two = load(R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "b", "kind": "still", "rows": ["BIG", "A", "D1", "D2"] }, { "id": "c", "kind": "still", "rows": ["B"] } ],
+      "reaches": [ { "id": "r", "body": "b", "rows": ["BIG", "A", "D1", "D2"], "bedZ": -6, "wallTopZ": 3, "levels": { "s": 0 } },
+                   { "id": "rc", "body": "c", "rows": ["B"], "bedZ": -6, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "side", "kind": "swim", "rows": ["A"] } ]})");
+    REQUIRE(waterWayOut(two, 0, boxes, 0, 1.0, w, &error));
+    CHECK(w.ladders == 4);
+}
+
+TEST_CASE("water: a dive reads its whole body's open water and ways out, and fails when sealed from them") {
+    // One body: BIG (-20..20), high walls, one ladder at each side's middle. D1 (-5..5) is a dive in its middle with
+    // no own exit; a swimmer who comes up there swims to BIG's ladders.
+    std::vector<MassingBox> boxes = {row("BIG", 0, 0, 40, 40), row("D1", 0, 0, 10, 10)};
+    const std::string kDive = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "b", "kind": "still", "rows": ["BIG", "D1"] } ],
+      "reaches": [ { "id": "r", "body": "b", "rows": ["BIG", "D1"], "bedZ": -6, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "dive", "kind": "dive", "rows": ["D1"], "startPost": [0, 0, 1] } ]})";
+    const WaterFile f = load(kDive);
+    WaterWayOut w;
+    std::string error;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    CHECK(w.bodyWide);
+    CHECK(w.ladders == 4);
+    CHECK(w.cells == 100);
+    CHECK(w.cutOff == 0);
+    CHECK(w.worst <= kWaterWayOutM);
+    std::vector<std::string> faults;
+    checkWaterFile(f, boxes, faults);
+    CHECK_FALSE(has(faults, "reach no way out"));
+    CHECK_FALSE(has(faults, "m from a way out"));
+    // A ring of walls standing out of the water round D1 seals it from BIG's open water: every one of its cells is cut off.
+    for (MassingBox ring : {row("RN", 0, 6.5, 14, 1, "wall"), row("RS", 0, -6.5, 14, 1, "wall"), row("RE", 6.5, 0, 1, 14, "wall"),
+                            row("RW", -6.5, 0, 1, 14, "wall")}) {
+        ring.z1 = 1.0;
+        boxes.push_back(ring);
+    }
+    REQUIRE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error));
+    CHECK(w.cells == 100);
+    CHECK(w.cutOff == 100);
+    CHECK(std::isinf(w.worst));
+    faults.clear();
+    checkWaterFile(f, boxes, faults);
+    CHECK(has(faults, "volumes.dive: in s 100 of 100 cells reach no way out by open water"));
+}
+
+TEST_CASE("water: a volume's states are the states it is live in") {
+    // The pond rises to 0.2 in "drained", over the dive's start post at 0.1: a fault in drained, unless the dive is live
+    // in calm only.
+    const std::string under = replaced(replaced(kFile, R"("calm": 0, "drained": 0 })", R"("calm": 0, "drained": 0.2 })"),
+                                       R"("startPost": [2, 45, 0.5])", R"("startPost": [2, 45, 0.1])");
+    CHECK(has(faultsOf(under), "volumes.dive1: the startPost is under the water in drained"));
+    const std::string calmOnly = replaced(under, R"("exits": [[0, 50]])", R"("exits": [[0, 50]], "states": ["calm"])");
+    const WaterFile f = load(calmOnly);
+    CHECK(f.volumes[1].liveIn(0));
+    CHECK_FALSE(f.volumes[1].liveIn(1));
+    CHECK(f.volumes[0].liveIn(0));
+    CHECK(f.volumes[0].liveIn(1));
+    CHECK_FALSE(f.volumes[0].liveIn(8));
+    CHECK_FALSE(f.volumes[0].liveIn(-1));
+    std::vector<std::string> faults;
+    CHECK(checkWaterFile(f, table(), faults));
+    for (const std::string& s : faults) MESSAGE(s);
+    // Not live in drained: it reads as dry there.
+    WaterWayOut w;
+    std::string error;
+    REQUIRE(waterWayOut(f, 1, table(), 1, 1.0, w, &error));
+    CHECK(w.cells == 0);
+    CHECK(w.exits == 0);
+    REQUIRE(waterWayOut(f, 1, table(), 0, 1.0, w, &error));
+    CHECK(w.cells > 0);
+    WaterSwimReach sr;
+    REQUIRE(waterSwimReach(f, 1, table(), 1, 1.0, sr, &error));
+    CHECK(sr.cells == 0);
+    WaterDiveAir da;
+    REQUIRE(waterDiveAir(f, 1, table(), 1, 1.0, da, &error));
+    CHECK(da.cells == 0);
+    // The director's rows: the pond dives in calm, not in drained.
+    static WaterBodies set;
+    set.reset();
+    REQUIRE(waterFileBodies(f, table(), 0, set, &error));
+    CHECK(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).swimDeep);
+    set.clear();
+    REQUIRE(waterFileBodies(f, table(), 1, set, &error));
+    CHECK_FALSE(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).swimDeep);
+    // The reader: an unknown state, a state named twice and an empty list are refused.
+    CHECK(refusal(replaced(calmOnly, R"("states": ["calm"])", R"("states": ["flood"])")).find("volumes[1].states") != std::string::npos);
+    CHECK(refusal(replaced(calmOnly, R"("states": ["calm"])", R"("states": ["flood"])")).find("is not a state") != std::string::npos);
+    CHECK(refusal(replaced(calmOnly, R"("states": ["calm"])", R"("states": ["calm", "calm"])")).find("named twice") != std::string::npos);
+    CHECK(refusal(replaced(calmOnly, R"("states": ["calm"])", R"("states": [])")).find("volumes[1].states") != std::string::npos);
+    CHECK(refusal(replaced(calmOnly, R"("states": ["calm"])", R"("states": "calm")")).find("volumes[1].states") != std::string::npos);
+}
+
+TEST_CASE("water: the set's caps, and clearExits") {
+    static WaterBodies set; // 143 KB: held as a static, as the owners hold it, not on the test's stack
+    set.reset();
+    for (std::size_t i = 0; i < kWaterMaxBodies; ++i) REQUIRE(set.add(waterSea(static_cast<float>(i) * 10.f, 0.f, -5.f)));
+    CHECK_FALSE(set.add(waterSea(-10.f, 0.f, -5.f)));
+    CHECK(set.count() == 512);
+    set.clear();
+    CHECK(set.count() == 0);
+    CHECK(kWaterMaxExits == 2048);
+}
+
+namespace {
+
+// A made-up solid: an unturned box over x0..x1, y0..y1, from bottom to top.
+WaterSolid solidBox(double x0, double x1, double y0, double y1, double bottom, double top) {
+    WaterSolid s;
+    s.cx = (x0 + x1) / 2;
+    s.cy = (y0 + y1) / 2;
+    s.halfU = (x1 - x0) / 2;
+    s.halfW = (y1 - y0) / 2;
+    s.bottom = {bottom, bottom, bottom, bottom};
+    s.top = {top, top, top, top};
+    return s;
+}
+
+double groundOutsideCanal(const void*, double x, double y) {
+    // The made-up canal (W1 to W3) is water; the bank round it stands at +1.0.
+    if (x >= -20.0 && x <= 100.0 && std::abs(y) <= 4.0) return std::nan("");
+    return 1.0;
+}
+
+double groundEast(const void*, double x, double) { return x > 2.0 ? 0.5 : std::nan(""); }
+
+// The canal's bank, less a 12 m gap north of W1's middle (x -6 to 6): no ground there.
+double groundNorthGap(const void*, double x, double y) {
+    if (y > 4.0 && std::abs(x) < 6.0) return std::nan("");
+    return groundOutsideCanal(nullptr, x, y);
+}
+
+} // namespace
+
+TEST_CASE("water: the ladder rule takes the wall's top, pushed on from the foot") {
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0)};
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    REQUIRE(waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.0));
+    CHECK(top.x == doctest::Approx(kWaterLadderPushM));
+    CHECK(top.y == doctest::Approx(0.0));
+}
+
+TEST_CASE("water: the ladder rule caps the climb, and a top past the cap is no top") {
+    const std::vector<WaterSolid> low = {solidBox(0, 2, -5, 5, -3, 9.4)};
+    const std::vector<WaterSolid> high = {solidBox(0, 2, -5, 5, -3, 9.6)};
+    WaterLadderTop top;
+    CHECK(waterLadderTop(WaterLadderWorld{&low, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&high, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(kWaterLadderCapM == doctest::Approx(9.5));
+    // The world sets the cap: none.
+    WaterLadderWorld uncapped{&high, nullptr, nullptr};
+    uncapped.cap = std::numeric_limits<double>::infinity();
+    REQUIRE(waterLadderTop(uncapped, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.z == doctest::Approx(9.6));
+}
+
+TEST_CASE("water: the ladder rule's solids come from the boxes table as the build stands it") {
+    std::vector<MassingBox> boxes = {row("S1", 10, 0, 4, 2, "deck", 90.0), row("S2", 0, 0, 4, 4), row("S3", 20, 0, 6, 2, "skiff")};
+    boxes[0].z1 = 1.0;
+    std::vector<WaterSolid> solids;
+    waterSolidsFromBoxes(boxes, {0.25, 0.0, 0.0}, solids);
+    REQUIRE(solids.size() == 2); // the water row is left out
+    CHECK(solids[0].solid);
+    CHECK(solids[0].halfU == doctest::Approx(2.0));
+    CHECK(solids[0].halfW == doctest::Approx(1.0));
+    CHECK(solids[0].cosR == doctest::Approx(0.0).epsilon(1e-9));
+    CHECK(solids[0].sinR == doctest::Approx(1.0));
+    CHECK(solids[0].top[2] == doctest::Approx(1.25)); // its top nudge
+    CHECK(solids[0].bottom[0] == doctest::Approx(-3.0));
+    CHECK_FALSE(solids[1].solid); // the skiff only covers
+    // Turned 90 degrees, the deck's 4 m side runs north (y -2 to 2): a foot on its south end, the water to the south,
+    // facing north out of the water, climbs onto its nudged top.
+    WaterLadderTop top;
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    REQUIRE(waterLadderTop(world, 0.0, 10.0, -2.0, 0.0, 1.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.25));
+    CHECK(top.y == doctest::Approx(-2.0 + kWaterLadderPushM));
+}
+
+TEST_CASE("water: a solid that holds no top is still a wall, and never a top") {
+    std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0)};
+    solids[0].holdsTop = false;
+    WaterLadderTop top;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    // A row behind it that may hold one serves, read from the wall's push.
+    solids.push_back(solidBox(0.4, 3, -5, 5, -3, 1.2));
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 1);
+}
+
+TEST_CASE("water: the ladder rule refuses a climb under an overhang, and reads the next row") {
+    // A deck over the water 0.2 m back from the wall's face, its bottom over the level and under the wall's top.
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(-1.0, -0.2, -5, 5, 0.5, 0.8)};
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    REQUIRE(waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 1); // the wall's climb is not clear; the deck, the next row out, serves
+    CHECK(top.z == doctest::Approx(0.8));
+    // A deck standing from the bed is a face, not an overhang: the wall serves.
+    const std::vector<WaterSolid> face = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(-1.0, -0.2, -5, 5, -3.0, 0.8)};
+    REQUIRE(waterLadderTop(WaterLadderWorld{&face, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+}
+
+TEST_CASE("water: the ladder rule's wall counts over the foot: no ladder rises through its own underside") {
+    // A deck hung over the water: its bottom 0.5 m over the level, its top 0.8. No other row, no ground.
+    const std::vector<WaterSolid> solids = {solidBox(0, 4, -2, 2, 0.5, 0.8)};
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    // An own exit inside its plan stands under it: the climb would rise through the deck. Refused.
+    CHECK_FALSE(waterLadderTop(world, 0.0, 1.0, 0.0, 0.0, 0.0, top));
+    // Just off its edge the ladder hangs from the deck's edge into the water: kept.
+    REQUIRE(waterLadderTop(world, 0.0, -0.02, 0.0, 0.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(0.8));
+    // A wall standing in the water (its bottom under the level) is a face: a foot on its edge climbs it.
+    const std::vector<WaterSolid> wall = {solidBox(0, 4, -2, 2, -3.0, 0.8)};
+    REQUIRE(waterLadderTop(WaterLadderWorld{&wall, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+}
+
+TEST_CASE("water: the ladder rule moves a foot under a deck out to the deck's edge, and keeps it there") {
+    // A wall through the surface (x 0 to 2) and a deck over the water past its face (x -1 to 2, bottom +0.5, top +1.1).
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(-1.0, 2, -5, 5, 0.5, 1.1)};
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    // Core's foot under the deck, facing out of the water (+x): it moves to the deck's edge and hangs from it.
+    REQUIRE(waterLadderTop(world, 0.0, -0.5, 0.0, 1.0, 0.0, top));
+    CHECK(top.footX == doctest::Approx(-1.0 - kWaterLadderOutM));
+    CHECK(top.footY == doctest::Approx(0.0));
+    CHECK(top.moves == 1);
+    CHECK_FALSE(top.atMoveLimit);
+    CHECK(top.row == 1);
+    CHECK(top.z == doctest::Approx(1.1));
+    CHECK(top.x == doctest::Approx(-1.0 + kWaterLadderPushM));
+    // An own exit there is not moved: it stands under the deck, and the climb would rise through it.
+    CHECK_FALSE(waterLadderTop(world, 0.0, -0.5, 0.0, 0.0, 0.0, top));
+    CHECK(top.footX == doctest::Approx(-0.5));
+    CHECK(top.moves == 0);
+}
+
+TEST_CASE("water: a deck past a wall's face moves a foot inside the wall to the deck's edge, never up through the deck") {
+    // The wall stands through the surface (x 0 to 2); the deck lies on its face and over the water (x -1 to 0.3).
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(-1.0, 0.3, -5, 5, 0.5, 1.1)};
+    const WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    // Core's foot 1 m inside the wall, under no deck: it steps out of the wall, finds the deck over the water past the
+    // face, and moves on to the deck's edge.
+    REQUIRE(waterLadderTop(world, 0.0, 1.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.footX == doctest::Approx(-1.0 - kWaterLadderOutM));
+    CHECK(top.moves == 2);
+    CHECK(top.row == 1);
+    CHECK(top.z == doctest::Approx(1.1));
+    // Without the deck the face step leads to no overhang and is not kept: the foot stays in the wall, whose reads
+    // stand inside a face, and it climbs the wall.
+    const std::vector<WaterSolid> wall = {solidBox(0, 2, -5, 5, -3, 1.0)};
+    REQUIRE(waterLadderTop(WaterLadderWorld{&wall, nullptr, nullptr}, 0.0, 1.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.footX == doctest::Approx(1.0));
+    CHECK(top.moves == 0);
+    CHECK(top.row == 0);
+}
+
+TEST_CASE("water: a read inside a wall refuses nothing, so a kerb stacked on the wall is a top") {
+    // A wall through the surface and a kerb stacked on it from +0.5: an own exit inside both (not moved). Both reads
+    // stand inside the wall, so the kerb's underside refuses nothing there, and the kerb's top serves.
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(0, 2, -5, 5, 0.5, 1.2)};
+    WaterLadderTop top;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 1.0, 0.0, 0.0, 0.0, top));
+    CHECK(top.row == 1);
+    CHECK(top.z == doctest::Approx(1.2));
+}
+
+TEST_CASE("water: a foot still under a deck after the last move is at the move limit") {
+    // Five decks end to end along the way out (each 2 m, x -10 to 0), their bottoms over the level.
+    std::vector<WaterSolid> solids;
+    for (int k = 0; k < 5; ++k) solids.push_back(solidBox(-2.0 * (k + 1), -2.0 * k, -1, 1, 0.5, 1.1));
+    WaterLadderTop top;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, -1.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.moves == kWaterLadderMovesMax);
+    CHECK(top.atMoveLimit);
+    CHECK(top.footX == doctest::Approx(-8.0 - kWaterLadderOutM));
+    // Four decks: the fourth move ends in open water, short of the limit.
+    solids.pop_back();
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, -1.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.moves == 4);
+    CHECK_FALSE(top.atMoveLimit);
+    CHECK(top.footX == doctest::Approx(-8.0 - kWaterLadderOutM));
+}
+
+TEST_CASE("water: the ladder rule wants headroom over the top") {
+    // A block whose underside stands 1.0 m over the wall's top at the top point leaves no room to stand, and its own
+    // top is past the cap.
+    const std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(0.3, 2, -5, 5, 2.0, 12.0)};
+    WaterLadderTop top;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+}
+
+TEST_CASE("water: a ladder wants the standing height clear over the climb at its foot") {
+    // A roof over the foot, the ground east of x 2.0 at +0.5. The foot's water ends at x 1.0, so the foot may not move
+    // out from under the roof (guarded). Its underside at the ground's top, or 1.7 m over it: no room to stand at the
+    // top of the climb. 1.8 m over it: room.
+    const auto waterEastOf1 = +[](const void*, double x, double) { return x > 1.0; };
+    WaterLadderTop top;
+    const std::vector<WaterSolid> flush = {solidBox(0, 2, -5, 5, 0.5, 1.0)};
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&flush, groundEast, nullptr, kWaterLadderCapM, waterEastOf1, nullptr}, 0.0, 1.5,
+                               0.0, 1.0, 0.0, top));
+    const std::vector<WaterSolid> low = {solidBox(0, 2, -5, 5, 2.2, 2.7)};
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&low, groundEast, nullptr, kWaterLadderCapM, waterEastOf1, nullptr}, 0.0, 1.5,
+                               0.0, 1.0, 0.0, top));
+    const std::vector<WaterSolid> high = {solidBox(0, 2, -5, 5, 2.3, 2.8)};
+    REQUIRE(waterLadderTop(WaterLadderWorld{&high, groundEast, nullptr, kWaterLadderCapM, waterEastOf1, nullptr}, 0.0, 1.5, 0.0,
+                           1.0, 0.0, top));
+    CHECK(top.row == -1);
+    CHECK(top.z == doctest::Approx(0.5));
+    CHECK(top.guarded);
+    CHECK(top.moves == 0);
+}
+
+TEST_CASE("water: a ladder wants the standing height clear over its top point") {
+    // A wall to x 2, top +1.0, and a beam that holds no top from x 0.5, its underside 1.6 m over the top: over the top
+    // point T (0.53 m past the face) but clear of the first landing point (0.46). A laid ladder stands the player at T,
+    // so refused (the beam's own nearest point gives a top point under it too).
+    std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(0.5, 2.5, -5, 5, 2.6, 3.0)};
+    solids[1].holdsTop = false;
+    WaterLadderTop top;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    // Its underside 1.8 m over the top: room to stand at T.
+    solids[1] = solidBox(0.5, 2.5, -5, 5, 2.8, 3.0);
+    solids[1].holdsTop = false;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.0));
+}
+
+TEST_CASE("water: a ladder wants the standing height clear over one of the climb's landing points") {
+    // A wall to x 2, top +1.0, and a beam that holds no top from x 0.4 over every landing point, its underside 1.6 m
+    // over the wall's top: no room to stand at the top point or where the climb lands.
+    std::vector<WaterSolid> solids = {solidBox(0, 2, -5, 5, -3, 1.0), solidBox(0.4, 2.5, -5, 5, 2.6, 3.0)};
+    solids[1].holdsTop = false;
+    WaterLadderTop top;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    // Its underside 1.8 m over the top: room to stand.
+    solids[1] = solidBox(0.4, 2.5, -5, 5, 2.8, 3.0);
+    solids[1].holdsTop = false;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.0));
+    // A low beam over the first landing point only, clear of the top point: the second fits.
+    solids[1] = solidBox(0.4, 0.5, -5, 5, 2.6, 3.0);
+    solids[1].holdsTop = false;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.0));
+}
+
+TEST_CASE("water: in a tie, the ladder rule takes the lower top") {
+    // Two rows 1 m from an own exit (no facing known): east, top +1.0; north, top +4.0.
+    const std::vector<WaterSolid> solids = {solidBox(1, 3, -1, 1, -3, 1.0), solidBox(-1, 1, 1, 3, -3, 4.0)};
+    WaterLadderTop top;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&solids, nullptr, nullptr}, 0.0, 0.0, 0.0, 0.0, 0.0, top));
+    CHECK(top.row == 0);
+    CHECK(top.z == doctest::Approx(1.0));
+}
+
+TEST_CASE("water: the ladder rule falls back to the ground, and a covered point is not ground") {
+    const std::vector<WaterSolid> none;
+    WaterLadderTop top;
+    REQUIRE(waterLadderTop(WaterLadderWorld{&none, groundEast, nullptr}, 0.0, 2.0, 0.0, 1.0, 0.0, top));
+    CHECK(top.row == -1);
+    CHECK(top.z == doctest::Approx(0.5));
+    CHECK(top.x > 2.0);
+    // A moored skiff (no solid) over all the ground near the foot: it is no top, and the ground under it is covered.
+    std::vector<WaterSolid> skiff = {solidBox(-10, 10, -10, 10, -0.1, 0.1)};
+    skiff[0].solid = false;
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&skiff, groundEast, nullptr}, 0.0, 2.0, 0.0, 1.0, 0.0, top));
+    CHECK_FALSE(waterLadderTop(WaterLadderWorld{&none, nullptr, nullptr}, 0.0, 2.0, 0.0, 1.0, 0.0, top));
+}
+
+TEST_CASE("water: with the ladder rule's world, ladders are laid only where they get a top") {
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    std::string error;
+    WaterWayOut plain, ground, bare;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, t, 0, 1.0, plain, &error), error);
+    REQUIRE(plain.ladders > 0);
+    CHECK(plain.laddersDropped == 0);
+    // The bank all round at +1.0: every slot finds a top, at the same count.
+    const std::vector<WaterSolid> none;
+    const WaterLadderWorld banked{&none, groundOutsideCanal, nullptr};
+    REQUIRE_MESSAGE(waterWayOut(f, 0, t, 0, 1.0, ground, &error, &banked), error);
+    CHECK(ground.ladders == plain.ladders);
+    CHECK(ground.laddersDropped == 0);
+    // No row and no ground: every slot drops, and the swim has no ladder.
+    const WaterLadderWorld empty{&none, nullptr, nullptr};
+    REQUIRE_MESSAGE(waterWayOut(f, 0, t, 0, 1.0, bare, &error, &empty), error);
+    CHECK(bare.ladders == 0);
+    CHECK(bare.laddersDropped == plain.ladders);
+    // An own exit [x, y] with no top is a fault under the ladder rule, and not without it.
+    std::vector<std::string> faults;
+    checkWaterFile(f, t, faults, &empty);
+    CHECK(has(faults, "have no top under the ladder rule"));
+    faults.clear();
+    checkWaterFile(f, t, faults);
+    CHECK_FALSE(has(faults, "have no top under the ladder rule"));
+}
+
+// Own water east of x -5 (a made-up ladder's).
+bool waterEastOfMinus5(const void*, double x, double) { return x > -5.0; }
+
+TEST_CASE("water: a move that would end outside the ladder's own water is not taken, nor any after it") {
+    // Two decks end to end along the way out: the first move ends at x -3.05, in the water; the second would end at
+    // x -8.05, past the water's west end (x -5).
+    const std::vector<WaterSolid> solids = {solidBox(-3, 1, -1, 1, 0.5, 1.1), solidBox(-8, -3, -1, 1, 0.5, 1.1)};
+    WaterLadderWorld world{&solids, nullptr, nullptr};
+    WaterLadderTop top;
+    waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top);
+    CHECK(top.footX == doctest::Approx(-8.0 - kWaterLadderOutM)); // no own water given: both moves
+    CHECK(top.moves == 2);
+    CHECK_FALSE(top.guarded);
+    world.water = waterEastOfMinus5;
+    waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top);
+    CHECK(top.footX == doctest::Approx(-3.0 - kWaterLadderOutM)); // the last overhang move taken
+    CHECK(top.moves == 1);
+    CHECK(top.guarded);
+    CHECK_FALSE(top.atMoveLimit);
+}
+
+TEST_CASE("water: a face step that would end outside the ladder's own water is not taken") {
+    // A wall through the surface from x -3 to 1 round the foot, then a deck to x -8: the face step ends at x -3.05.
+    const std::vector<WaterSolid> solids = {solidBox(-3, 1, -1, 1, -3.0, 1.0), solidBox(-8, -3, -1, 1, 0.5, 1.1)};
+    WaterLadderWorld world{&solids, nullptr, nullptr};
+    world.water = waterEastOfMinus5;
+    WaterLadderTop top;
+    waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top); // the step out of the wall is taken; the deck's move is not
+    CHECK(top.footX == doctest::Approx(0.0));
+    CHECK(top.moves == 0);
+    CHECK(top.guarded);
+    const std::vector<WaterSolid> wide = {solidBox(-6, 1, -1, 1, -3.0, 1.0)};
+    world.solids = &wide;
+    waterLadderTop(world, 0.0, 0.0, 0.0, 1.0, 0.0, top); // the step out of the wall would end at x -6.05
+    CHECK(top.footX == doctest::Approx(0.0));
+    CHECK(top.moves == 0);
+    CHECK(top.guarded);
+}
+
+TEST_CASE("water: a laid ladder under a roof past the far bank stays at the wall") {
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    // A roof over all of W1 and past both its banks (y -5 to 5), its underside at +3.0: a move from either bank would
+    // end past the other, outside the volume's water. The north slot's ladder stays at the wall and takes the bank.
+    const std::vector<WaterSolid> roof = {solidBox(-20, 20, -5, 5, 3.0, 3.5)};
+    const WaterLadderWorld world{&roof, groundOutsideCanal, nullptr};
+    std::vector<WaterLaidLadder> laid;
+    std::string error;
+    REQUIRE_MESSAGE(waterLaidLadders(f, 0, t, 0, 1.0, world, laid, &error), error);
+    int north = 0;
+    for (const WaterLaidLadder& l : laid) {
+        if (l.own || l.outY < 0.5 || l.footX < -20.0 || l.footX > 20.0) continue;
+        ++north;
+        CHECK(l.footX == doctest::Approx(0.0));
+        CHECK(l.footY == doctest::Approx(4.0));
+        CHECK(l.top.moves == 0);
+        CHECK(l.top.guarded);
+        CHECK(l.top.row == -1);
+        CHECK(l.top.z == doctest::Approx(1.0));
+    }
+    CHECK(north == 1);
+}
+
+TEST_CASE("water: the way-out count takes the guarded foot") {
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    const std::vector<WaterSolid> roof = {solidBox(-20, 20, -5, 5, 3.0, 3.5)};
+    const WaterLadderWorld world{&roof, groundOutsideCanal, nullptr};
+    std::vector<WaterLaidLadder> laid;
+    std::string error;
+    REQUIRE_MESSAGE(waterLaidLadders(f, 0, t, 0, 1.0, world, laid, &error), error);
+    WaterWayOut w;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, t, 0, 1.0, w, &error, &world), error);
+    std::size_t walls = 0;
+    for (const WaterLaidLadder& l : laid)
+        if (!l.own) ++walls;
+    CHECK(w.ladders == walls);
+    for (const WaterLaidLadder& l : laid) CHECK(std::abs(l.footY) <= 4.0 + 1e-9); // every foot in the water's rows
+}
+
+TEST_CASE("water: a ladder is laid at the rule's foot, moved out from under a deck") {
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    // A deck along W1's north edge (y 4), over the water 1 m past it (y 3 to 5), its bottom over the level.
+    const std::vector<WaterSolid> deck = {solidBox(-20, 20, 3, 5, 0.5, 1.1)};
+    const WaterLadderWorld world{&deck, groundOutsideCanal, nullptr};
+    std::vector<WaterLaidLadder> laid;
+    std::string error;
+    REQUIRE_MESSAGE(waterLaidLadders(f, 0, t, 0, 1.0, world, laid, &error), error);
+    // The north slot's ladder at x 0 moves from the edge (y 4) to the deck's edge in the water, and hangs from the deck.
+    int north = 0;
+    for (const WaterLaidLadder& l : laid) {
+        if (l.own || l.outY < 0.5 || l.footX < -20.0 || l.footX > 20.0) continue;
+        ++north;
+        CHECK(l.footX == doctest::Approx(0.0));
+        CHECK(l.footY == doctest::Approx(3.0 - kWaterLadderOutM));
+        CHECK(l.top.footY == doctest::Approx(l.footY));
+        CHECK(l.top.moves == 1);
+        CHECK(l.top.row == 0);
+        CHECK(l.top.z == doctest::Approx(1.1));
+    }
+    CHECK(north == 1);
+}
+
+TEST_CASE("water: a ladder slot whose middle gets no top takes the nearest wall sample that does") {
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    const std::vector<WaterSolid> none;
+    const WaterLadderWorld gap{&none, groundNorthGap, nullptr};
+    std::vector<WaterLaidLadder> laid;
+    std::string error;
+    REQUIRE_MESSAGE(waterLaidLadders(f, 0, t, 0, 1.0, gap, laid, &error), error);
+    // W1's north edge (x 20 to -20, y 4) is one run with one slot, its middle at x 0. x 0, -1 and 1 reach no ground
+    // within the rule's reach; x -2 is the first sample that does (the edge runs from +x to -x).
+    int north = 0;
+    for (const WaterLaidLadder& l : laid) {
+        if (l.own || std::abs(l.footY - 4.0) > 1e-6 || l.footX < -20.0 || l.footX > 20.0) continue;
+        ++north;
+        CHECK(l.footX == doctest::Approx(-2.0));
+        CHECK(l.outY == doctest::Approx(1.0));
+        CHECK(l.top.row == -1);
+        CHECK(l.top.y > 4.0);
+    }
+    CHECK(north == 1);
+    WaterWayOut w;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, t, 0, 1.0, w, &error, &gap), error);
+    CHECK(w.laddersDropped == 0);
+    CHECK(w.ladders == laid.size());
 }

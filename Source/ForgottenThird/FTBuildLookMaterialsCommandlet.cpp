@@ -10,6 +10,7 @@
 #include "FTText.h"
 
 #include "ftcore/GlassSurface.h"
+#include "ftcore/GreyNight.h"
 #include "ftcore/WindowFacade.h"
 
 #if WITH_EDITOR
@@ -24,6 +25,8 @@
 #include "Materials/MaterialExpressionCameraPositionWS.h"
 #include "Materials/MaterialExpressionCameraVectorWS.h"
 #include "Materials/MaterialExpressionLocalPosition.h"
+#include "Materials/MaterialExpressionObjectPositionWS.h"
+#include "Materials/MaterialExpressionPerInstanceCustomData.h"
 #include "Materials/MaterialExpressionThinTranslucentMaterialOutput.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
 #include "Materials/MaterialExpressionCustom.h"
@@ -1501,22 +1504,39 @@ UMaterial* BuildSign()
 // PoolFadeM before PoolDrawM: the engine's own light fade turned round, so the disc takes over as the spot over it goes.
 // PoolDrawM 0 keeps it at full; PoolFadeM 0 switches it on at PoolDrawM. The fade goes by the pixel, not the lamp, so a
 // pool's far edge comes on a little before its near edge (by at most its width, within the fade).
+// The glow falls off across the disc as a downward spot's does on the ground (ftcore::greyPoolFallOff, as HLSL from
+// ftcore::greyPoolFallOffHlsl): 1 at the disc's centre, 0 at its radius. H is PoolHeightM (the look's lamp height); R is the
+// pixel's plan distance from its instance's origin (the disc's centre); Reach, CosInner and CosOuter are the disc's own,
+// per-instance custom data 0, 1 and 2 (FTGreyNightSubsystem's LayDiscs, ftcore::greyPoolCone). A mesh with no custom data
+// reads the defaults 0, 1, 1: a cone of nothing, so it draws nothing.
 UMaterial* BuildPool()
 {
 	UMaterial* Material = NewMaterial(FTScene::LookPoolMaterial);
 	Material->BlendMode = BLEND_Additive;
 	Material->SetShadingModel(MSM_Unlit);
-	UMaterialExpressionCustom* Glow = AddCustom(Material, TEXT("FTPoolGlow"),
-		TEXT("float Eye = length(WorldPos - CamPos) * 0.01;\n")
-		TEXT("float Fade = DrawM <= 0.0 ? 1.0 : (FadeM > 0.0 ? saturate((Eye - (DrawM - FadeM)) / FadeM) : (Eye >= DrawM ? 1.0 : 0.0));\n")
-		TEXT("return max(SignColor.rgb, 0.0) * max(Strength, 0.0) * Fade;\n"),
-		CMOT_Float3, 0);
+	const FString PoolCode = FString(TEXT("float Eye = length(WorldPos - CamPos) * 0.01;\n"))
+		+ TEXT("float Fade = DrawM <= 0.0 ? 1.0 : (FadeM > 0.0 ? saturate((Eye - (DrawM - FadeM)) / FadeM) : (Eye >= DrawM ? 1.0 : 0.0));\n")
+		+ TEXT("float R = length((WorldPos - ObjPos).xy) * 0.01;\n")
+		+ FString(UTF8_TO_TCHAR(ftcore::greyPoolFallOffHlsl()))
+		+ TEXT("return max(SignColor.rgb, 0.0) * max(Strength, 0.0) * Fade * FallOff;\n");
+	UMaterialExpressionCustom* Glow = AddCustom(Material, TEXT("FTPoolGlow"), *PoolCode, CMOT_Float3, 0);
 	AddInput(Glow, TEXT("SignColor"), AddVector(Material, TEXT("SignColor"), FLinearColor(1.f, 0.93f, 0.8f), 0));
 	AddInput(Glow, TEXT("Strength"), AddScalar(Material, TEXT("SignStrength"), 0.4f, 100));
 	AddInput(Glow, TEXT("DrawM"), AddScalar(Material, TEXT("PoolDrawM"), 80.f, 200));
 	AddInput(Glow, TEXT("FadeM"), AddScalar(Material, TEXT("PoolFadeM"), 10.f, 300));
 	AddInput(Glow, TEXT("WorldPos"), AddExpression<UMaterialExpressionWorldPosition>(Material, -900, 400));
 	AddInput(Glow, TEXT("CamPos"), AddExpression<UMaterialExpressionCameraPositionWS>(Material, -900, 500));
+	AddInput(Glow, TEXT("ObjPos"), AddExpression<UMaterialExpressionObjectPositionWS>(Material, -900, 600));
+	AddInput(Glow, TEXT("H"), AddScalar(Material, TEXT("PoolHeightM"), 6.f, 700));
+	const TCHAR* const PerDisc[3] = {TEXT("Reach"), TEXT("CosInner"), TEXT("CosOuter")};
+	const float PerDiscDefault[3] = {0.f, 1.f, 1.f};
+	for (int32 D = 0; D < 3; ++D)
+	{
+		UMaterialExpressionPerInstanceCustomData* Data = AddExpression<UMaterialExpressionPerInstanceCustomData>(Material, -900, 800 + 100 * D);
+		Data->DataIndex = static_cast<uint32>(D);
+		Data->ConstDefaultValue = PerDiscDefault[D];
+		AddInput(Glow, PerDisc[D], Data);
+	}
 	Glow->RebuildOutputs();
 	Material->GetEditorOnlyData()->EmissiveColor.Connect(0, Glow);
 	Material->SetUsageByFlag(MATUSAGE_InstancedStaticMeshes, true);

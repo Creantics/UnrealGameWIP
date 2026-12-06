@@ -199,4 +199,30 @@ FTCORE_API bool greyLampDead(const GreyNight::Lamps& l, std::uint32_t seed);
 // A kept lamp's light from its clearance (greyLampClearance) and whether it is dead.
 FTCORE_API GreyLampLight greyLampLight(const GreyNight::Lamps& l, float clearanceM, bool dead);
 
+// A disc's fall-off: the glow over its ground follows a downward spot's own ground profile, normalised to 1 at the
+// disc's centre, so the disc's centre stays at poolNits and only its shape changes. At plan distance r (m) under a lamp
+// heightM up, with d = sqrt(heightM^2 + r^2) and cos t = heightM / d, it is the product of the engine's terms:
+//   incidence and distance, cos t / d^2, normalised: (heightM / d)^3;
+//   the range window, Square(saturate(1 - Square(d^2 / reachM^2))), over its value at r = 0 (no window when reachM <= 0;
+//   0 everywhere when the reach does not get down to the ground);
+//   the cone, Square(saturate((cos t - cosOuter) / (cosInner - cosOuter))) (with cosInner <= cosOuter: 1 inside the
+//   outer cone, 0 on it and past it).
+// No allocation.
+FTCORE_API float greyPoolFallOff(float heightM, float r, float reachM, float cosInner, float cosOuter);
+
+// The cone and reach a lamp's disc falls off by (greyPoolFallOff), laid per disc. Every disc falls to 0 at its own
+// radius (light.poolM): a lit spot by its own cone and reach (a narrowed one's outer cone meets its cut radius; where
+// its inner cone would reach the outer, the inner keeps the look's inner-to-outer ratio); a disc with no spot over it
+// (spotCandela 0, or Off) by an outer cone whose edge meets the disc's radius at the lamp's height, inner 0, no window.
+// A disc of radius 0 (none laid) gets cosInner = cosOuter = 1: 0 everywhere.
+struct GreyPoolCone {
+    float cosInner = 1.f, cosOuter = 1.f;
+    float reachM = 0.f; // the range window's radius; 0: none
+};
+FTCORE_API GreyPoolCone greyPoolCone(const GreyNight::Lamps& l, const GreyLampLight& light);
+
+// The fall-off as HLSL for the pool's custom node, the same maths as greyPoolFallOff: given float H, R, Reach,
+// CosInner and CosOuter in scope, it declares float FallOff. No test reads it; the still is its check, as for glassHlsl.
+FTCORE_API const char* greyPoolFallOffHlsl();
+
 } // namespace ftcore

@@ -24,7 +24,8 @@ WaterBody basinSea() {
 } // namespace
 
 TEST_CASE("water dive: a body with no swimDeep allows no dive and has no edge") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     REQUIRE(water.add(waterSea(940.f, 0.f, -33.f)));
     const WaterDive d = water.dive({960.f, 650.f});
     CHECK(d.body == 0);
@@ -35,7 +36,8 @@ TEST_CASE("water dive: a body with no swimDeep allows no dive and has no edge") 
 }
 
 TEST_CASE("water dive: no body at p is no dive") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     REQUIRE(water.add(basinSea()));
     const WaterDive d = water.dive({900.f, 650.f}); // on the land, west of the wall
     CHECK(d.body == -1);
@@ -63,7 +65,8 @@ TEST_CASE("water dive: no dive area is the whole body") {
 }
 
 TEST_CASE("water dive: the wall side pushes nothing; the open sides are the outer edge") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     REQUIRE(water.add(basinSea()));
     SUBCASE("near the wall, the nearest open side is the edge, not the wall") {
         const WaterDive d = water.dive({941.f, 670.f}); // 1 m off the wall, 50 m from each long side, 59 m from x 1000
@@ -125,7 +128,8 @@ TEST_CASE("water dive: the wall side pushes nothing; the open sides are the oute
 }
 
 TEST_CASE("water dive: a half-plane with no dive area takes its buoy line as the edge") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterBody sea = waterSea(940.f, 0.f, -33.f, 60.f);
     sea.swimDeep = true;
     REQUIRE(water.add(sea));
@@ -137,7 +141,8 @@ TEST_CASE("water dive: a half-plane with no dive area takes its buoy line as the
 }
 
 TEST_CASE("water dive: a box body's dive area on its walls has no edge there") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterBody pool;
     pool.kind = WaterKind::Pool;
     pool.shape = WaterShape::Box;
@@ -156,7 +161,8 @@ TEST_CASE("water dive: a box body's dive area on its walls has no edge there") {
 }
 
 TEST_CASE("water dive: add refuses a dive area that is no box") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     WaterBody sea = basinSea();
     sea.diveMax.x = sea.diveMin.x; // no width
     CHECK_FALSE(water.add(sea));
@@ -184,7 +190,9 @@ TEST_CASE("water dive: the engine frame turns the area over with y") {
     const Vec2 plan{995.f, 650.f};
     const Vec2 engine{plan.x - side * 0.5f, side * 0.5f - plan.y};
     CHECK(basinSea().divesAt(plan) == sea.divesAt(engine));
-    WaterBodies planWater, engineWater;
+    static WaterBodies planWater, engineWater;
+    planWater.reset();
+    engineWater.reset();
     REQUIRE(planWater.add(basinSea()));
     REQUIRE(engineWater.add(sea));
     const WaterDive a = planWater.dive({960.f, 623.f});
@@ -195,7 +203,8 @@ TEST_CASE("water dive: the engine frame turns the area over with y") {
 }
 
 TEST_CASE("water dive: dive() does not allocate") {
-    WaterBodies water;
+    static WaterBodies water;
+    water.reset();
     REQUIRE(water.add(basinSea()));
     const ftcore_test::AllocStats before = ftcore_test::allocStats();
     float sum = 0.f;

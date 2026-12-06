@@ -131,10 +131,17 @@ inline GreyTint greyTint(GreyClass cls) {
     return {};
 }
 
-// Whether a class's boxes collide. A skiff and water draw with no collision (the lead passes through them; a lane's
-// own boat and water carry their own); a route collides as an enterable box does. Skip has nothing to collide.
+// Whether a class's boxes collide. Water draws with no collision (a lane's own water carries its own). A moored skiff
+// is a solid to a swimmer, as the water check counts it (WaterLevels.h): it blocks the pawn, but cuts no navmesh
+// (greyAffectsNav). A route collides as an enterable box does. Skip has nothing to collide.
 inline bool greyCollides(GreyClass cls) {
-    return cls != GreyClass::Skiff && cls != GreyClass::Water && cls != GreyClass::Skip;
+    return cls != GreyClass::Water && cls != GreyClass::Skip;
+}
+
+// Whether a class's boxes cut or carry the navmesh: every colliding class but the skiff, which blocks the swimmer and
+// the walker alike but leaves the walk's mesh as if it were water.
+inline bool greyAffectsNav(GreyClass cls) {
+    return greyCollides(cls) && cls != GreyClass::Skiff;
 }
 
 // Every row not skipped whose centre lies in `slice` (every row when null), in table order, into `out` (cleared first;

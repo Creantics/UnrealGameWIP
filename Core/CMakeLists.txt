@@ -566,6 +566,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_dress.cpp
         tests/test_ground_rules.cpp
         tests/test_water_levels.cpp
+        tests/test_nav_dump.cpp
         tests/test_clip_body_alias.cpp
         tests/test_sea_waves.cpp
         tests/test_style.cpp

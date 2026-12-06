@@ -249,12 +249,17 @@ TEST_CASE("greybox: route a muted warm tone, skiff blue, water dark blue; each i
         }
 }
 
-TEST_CASE("greybox: a skiff and water draw with no collision; every other drawn class collides") {
-    CHECK_FALSE(greyCollides(GreyClass::Skiff));
+TEST_CASE("greybox: water draws with no collision; a skiff collides but cuts no navmesh; every other drawn class both") {
     CHECK_FALSE(greyCollides(GreyClass::Water));
     CHECK_FALSE(greyCollides(GreyClass::Skip));
-    for (const GreyClass c : {GreyClass::Ground, GreyClass::Building, GreyClass::Landmark, GreyClass::Enterable, GreyClass::Route})
+    CHECK(greyCollides(GreyClass::Skiff)); // a solid to a swimmer, as the water check counts it
+    CHECK_FALSE(greyAffectsNav(GreyClass::Skiff));
+    CHECK_FALSE(greyAffectsNav(GreyClass::Water));
+    CHECK_FALSE(greyAffectsNav(GreyClass::Skip));
+    for (const GreyClass c : {GreyClass::Ground, GreyClass::Building, GreyClass::Landmark, GreyClass::Enterable, GreyClass::Route}) {
         CHECK(greyCollides(c));
+        CHECK(greyAffectsNav(c));
+    }
     CHECK(greyCollides(GreyClass::Route) == greyCollides(GreyClass::Enterable));
 }
 

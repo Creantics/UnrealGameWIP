@@ -431,4 +431,72 @@ GreyLampLight greyLampLight(const GreyNight::Lamps& l, float clearanceM, bool de
     return o;
 }
 
+float greyPoolFallOff(float heightM, float r, float reachM, float cosInner, float cosOuter) {
+    if (!(heightM > 0.f)) return 0.f;
+    const float d2 = heightM * heightM + r * r;
+    const float cosT = heightM / std::sqrt(d2);
+    const float incidence = cosT * cosT * cosT;
+    float window = 1.f;
+    if (reachM > 0.f) {
+        auto w = [&](float x2) {
+            const float q = x2 / (reachM * reachM);
+            const float s = std::fmin(1.f, std::fmax(0.f, 1.f - q * q));
+            return s * s;
+        };
+        const float wh = w(heightM * heightM);
+        if (!(wh > 0.f)) return 0.f; // the reach does not get down to the ground: no disc
+        window = w(d2) / wh;
+    }
+    float cone = 0.f;
+    if (cosInner > cosOuter) {
+        const float s = std::fmin(1.f, std::fmax(0.f, (cosT - cosOuter) / (cosInner - cosOuter)));
+        cone = s * s;
+    } else {
+        cone = cosT > cosOuter ? 1.f : 0.f;
+    }
+    return incidence * window * cone;
+}
+
+GreyPoolCone greyPoolCone(const GreyNight::Lamps& l, const GreyLampLight& light) {
+    GreyPoolCone o;
+    const float h = l.heightM, pool = light.poolM;
+    if (!(pool > 0.f) || !(h > 0.f)) return o;
+    if (light.spot && light.outerDeg > 0.f) {
+        // A lit spot: its own cone (a narrowed one's outer already meets the cut radius) and its reach.
+        const float outerDeg = light.outerDeg;
+        float innerDeg = light.innerDeg;
+        if (!(innerDeg < outerDeg))
+            innerDeg = l.spotOuterDeg > l.spotInnerDeg && l.spotOuterDeg > 0.f ? outerDeg * (l.spotInnerDeg / l.spotOuterDeg) : 0.f;
+        // A full pool ends where its cone or its reach does (greyLampGroundRadius), a narrowed one where its cut cone
+        // does: the profile is 0 at the disc's radius either way.
+        o.cosOuter = std::cos(outerDeg * kDegToRad);
+        o.cosInner = std::cos(innerDeg * kDegToRad);
+        if (!(o.cosInner > o.cosOuter)) o.cosInner = 1.f;
+        o.reachM = l.spotRadiusM;
+        return o;
+    }
+    // No spot over the disc: a cone whose edge meets the disc's radius, inner 0, no range window.
+    o.cosOuter = h / std::sqrt(h * h + pool * pool);
+    o.cosInner = 1.f;
+    o.reachM = 0.f;
+    return o;
+}
+
+const char* greyPoolFallOffHlsl() {
+    return "float pD2 = H * H + R * R;\n"
+           "float pCos = H / sqrt(max(pD2, 1e-8));\n"
+           "float pInc = pCos * pCos * pCos;\n"
+           "float pWin = 1.0;\n"
+           "if (Reach > 0.0) {\n"
+           "  float pQh = (H * H) / (Reach * Reach);\n"
+           "  float pQd = pD2 / (Reach * Reach);\n"
+           "  float pWh = saturate(1.0 - pQh * pQh); pWh *= pWh;\n"
+           "  float pWd = saturate(1.0 - pQd * pQd); pWd *= pWd;\n"
+           "  pWin = pWh > 0.0 ? pWd / pWh : 0.0;\n"
+           "}\n"
+           "float pCone = CosInner > CosOuter ? saturate((pCos - CosOuter) / (CosInner - CosOuter)) : (pCos > CosOuter ? 1.0 : 0.0);\n"
+           "pCone = CosInner > CosOuter ? pCone * pCone : pCone;\n"
+           "float FallOff = H > 0.0 ? pInc * pWin * pCone : 0.0;\n";
+}
+
 } // namespace ftcore
