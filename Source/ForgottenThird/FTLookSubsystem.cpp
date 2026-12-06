@@ -3,6 +3,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/ExponentialHeightFog.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -388,6 +389,27 @@ void UFTLookSubsystem::SetDayLook(float Amount)
 	}
 }
 
+namespace
+{
+// The look volume's auto exposure range as play sees it (the unbound volume at priority 0), after any still shade.
+FString LookExposureReadBack(UWorld* World)
+{
+	if (World)
+	{
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			if (It->bUnbound && It->Priority == 0.f)
+			{
+				const FPostProcessSettings& S = It->Settings;
+				return FString::Printf(TEXT("exposure EV100 %.2f..%.2f (%s), read back from the look volume"), S.AutoExposureMinBrightness,
+					S.AutoExposureMaxBrightness, S.AutoExposureMinBrightness == S.AutoExposureMaxBrightness ? TEXT("pinned") : TEXT("not pinned"));
+			}
+		}
+	}
+	return TEXT("exposure: no look volume to read back");
+}
+} // namespace
+
 void UFTLookSubsystem::Tick(float DeltaTime)
 {
 	if (!bWaiting)
@@ -412,6 +434,12 @@ void UFTLookSubsystem::Tick(float DeltaTime)
 				bParametersPending ? TEXT("material parameters waiting")
 					: ParametersWritten == 0 ? TEXT("no material parameter collection built")
 					: *FString::Printf(TEXT("%d material parameters written"), ParametersWritten));
+			// A look with an hour reads its exposure range back here (a flat dome does on its dome line).
+			if (Wanted.hasTimeOfDay())
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("Look: %s %s."), WorldId.IsEmpty() ? TEXT("shared look") : *WorldId,
+					*LookExposureReadBack(GetWorld()));
+			}
 		}
 	}
 	if (Wanted == Applied && !bParametersPending)
