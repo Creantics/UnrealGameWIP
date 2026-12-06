@@ -161,17 +161,17 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     CHECK(t.find("lattice_overcast")->exposureMinEV100 < t.find("lattice")->exposureMinEV100);
     CHECK(t.findGreyNight("lattice")->lamps.alongX == 1.f);
     CHECK(t.findGreyNight("lattice")->lamps.minGapM > 0.f);
-    // A wave between the lit city and the after-fold look stays finite with no sun on the lit side.
+    // A wave between the lit city and lattice_after stays finite with no sun on the lit side.
     const SceneLook& litCity = *t.find("lattice");
-    const SceneLook& afterFold = *t.find("lattice_after");
-    const WaveGains toAfter = waveGains(litCity, afterFold);
-    const WaveGains toLit = waveGains(afterFold, litCity);
+    const SceneLook& afterLook = *t.find("lattice_after");
+    const WaveGains toAfter = waveGains(litCity, afterLook);
+    const WaveGains toLit = waveGains(afterLook, litCity);
     CHECK(std::isfinite(toAfter.outside));
     CHECK(std::isfinite(toAfter.inside));
     CHECK(std::isfinite(toLit.outside));
     CHECK(std::isfinite(toLit.inside));
-    CHECK(std::isfinite(waveCaptureSkyLight(litCity, afterFold)));
-    CHECK(std::isfinite(waveCaptureSkyLight(afterFold, litCity)));
+    CHECK(std::isfinite(waveCaptureSkyLight(litCity, afterLook)));
+    CHECK(std::isfinite(waveCaptureSkyLight(afterLook, litCity)));
     CHECK(t.find("solhaven")->glowStrength == 0.f);
     CHECK(t.find("unwritten")->waterWaveStrength < 0.5f);
     // The town's street lamps are high-pressure sodium at 2000 K; its other practicals, interior lamps, are 2700 K.
