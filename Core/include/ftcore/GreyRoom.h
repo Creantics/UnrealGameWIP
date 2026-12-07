@@ -236,19 +236,37 @@ inline bool within(const Aabb& inner, const Aabb& outer) {
            inner.z0 >= outer.z0 - kGreyRoomEps && inner.z1 <= outer.z1 + kGreyRoomEps;
 }
 
-// a less b, appended to out: at most six boxes (x slabs, then y, then z). a untouched when they do not overlap.
+// a less b, appended to out: at most six boxes (x slabs, then y, then z). a untouched when they do not overlap. A slab
+// thinner than kGreyRoomEps is left out, as overlaps() leaves out an overlap that thin: a cut whose edge differs from the
+// solid's by rounding (a passage's depth read from the host's turned corners, say) would otherwise leave a sheet of
+// 1e-13 m, which the build places as a solid cube across the opening.
 inline void subtract(const Aabb& a, const Aabb& b, std::vector<Aabb>& out) {
     if (!overlaps(a, b)) {
         out.push_back(a);
         return;
     }
     Aabb rest = a;
-    if (b.x0 > rest.x0) out.push_back({rest.x0, b.x0, rest.y0, rest.y1, rest.z0, rest.z1}), rest.x0 = b.x0;
-    if (b.x1 < rest.x1) out.push_back({b.x1, rest.x1, rest.y0, rest.y1, rest.z0, rest.z1}), rest.x1 = b.x1;
-    if (b.y0 > rest.y0) out.push_back({rest.x0, rest.x1, rest.y0, b.y0, rest.z0, rest.z1}), rest.y0 = b.y0;
-    if (b.y1 < rest.y1) out.push_back({rest.x0, rest.x1, b.y1, rest.y1, rest.z0, rest.z1}), rest.y1 = b.y1;
-    if (b.z0 > rest.z0) out.push_back({rest.x0, rest.x1, rest.y0, rest.y1, rest.z0, b.z0}), rest.z0 = b.z0;
-    if (b.z1 < rest.z1) out.push_back({rest.x0, rest.x1, rest.y0, rest.y1, b.z1, rest.z1});
+    if (b.x0 > rest.x0) {
+        if (b.x0 - rest.x0 >= kGreyRoomEps) out.push_back({rest.x0, b.x0, rest.y0, rest.y1, rest.z0, rest.z1});
+        rest.x0 = b.x0;
+    }
+    if (b.x1 < rest.x1) {
+        if (rest.x1 - b.x1 >= kGreyRoomEps) out.push_back({b.x1, rest.x1, rest.y0, rest.y1, rest.z0, rest.z1});
+        rest.x1 = b.x1;
+    }
+    if (b.y0 > rest.y0) {
+        if (b.y0 - rest.y0 >= kGreyRoomEps) out.push_back({rest.x0, rest.x1, rest.y0, b.y0, rest.z0, rest.z1});
+        rest.y0 = b.y0;
+    }
+    if (b.y1 < rest.y1) {
+        if (rest.y1 - b.y1 >= kGreyRoomEps) out.push_back({rest.x0, rest.x1, b.y1, rest.y1, rest.z0, rest.z1});
+        rest.y1 = b.y1;
+    }
+    if (b.z0 > rest.z0) {
+        if (b.z0 - rest.z0 >= kGreyRoomEps) out.push_back({rest.x0, rest.x1, rest.y0, rest.y1, rest.z0, b.z0});
+        rest.z0 = b.z0;
+    }
+    if (b.z1 < rest.z1 && rest.z1 - b.z1 >= kGreyRoomEps) out.push_back({rest.x0, rest.x1, rest.y0, rest.y1, b.z1, rest.z1});
 }
 
 inline void carve(std::vector<Aabb>& solid, const Aabb& cut, std::vector<Aabb>& scratch) {
