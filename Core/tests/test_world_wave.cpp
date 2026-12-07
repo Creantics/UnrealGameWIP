@@ -188,6 +188,15 @@ TEST_CASE("worldWaveWorldId: the three worlds as static-storage ids, anything el
     CHECK(worldWaveWorldId("nowhere") == nullptr);
 }
 
+TEST_CASE("worldWaveLookId: a wave into the Unwritten wears its overcast day, since a wave draws no dome") {
+    CHECK(std::string(worldWaveLookId("unwritten")) == "unwritten_overcast");
+    CHECK(worldWaveLookId(kWaveDefaultToWorld) == kWaveUnwrittenLook);
+    CHECK(worldWaveLookId("solhaven") == worldWaveWorldId("solhaven"));
+    CHECK(worldWaveLookId("lattice") == worldWaveWorldId("lattice"));
+    CHECK(worldWaveLookId("") == nullptr);
+    CHECK(worldWaveLookId("unwritten_overcast") == nullptr); // a look id, not a world
+}
+
 TEST_CASE("worldWaveParamsForCue: the cue's world copied as a static id, never a pointer into the cue") {
     CutsceneWaveCue cue;
     REQUIRE(cue.setWorld("lattice"));

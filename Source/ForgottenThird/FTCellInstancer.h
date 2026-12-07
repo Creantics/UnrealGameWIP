@@ -39,6 +39,8 @@ enum class EFTCellKind : uint8
 	Blocker,   // hidden like Hidden, a world-dynamic object tagged BlockerTag() that blocks the lead (pawn sweeps) and cuts the navmesh; visibility and
 	           // camera traces and the world-static object queries (traversal, knockback) pass through it
 	           // (the crowd's traces are all visibility traces: no walker stands on one, and none is stopped by one): a ground frontage piece's collider
+	Moored,    // blocks everything as Solid does, but neither cuts nor carries the navmesh: a moored skiff, a solid to a swimmer
+	           // (ftcore::greyAffectsNav), which the walk's mesh treats as the water it floats on
 	Count
 };
 

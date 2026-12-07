@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include "ftcore/DayShade.h"
 #include "ftcore/NightLook.h"
+#include "ftcore/SceneLook.h"
 #include "ftcore/WorldClock.h"
 #include "AllocCounter.h"
 
@@ -132,4 +133,67 @@ TEST_CASE("day shade: full at 08, 12 and 16 h, none at midnight, and allocation-
     CHECK(a0 == doctest::Approx(0.f));
     CHECK(f.amount == doctest::Approx(1.f));
     CHECK(after.count == before.count);
+}
+
+TEST_CASE("stillDayShadeAmount: a still takes the day shade only where play runs a world clock") {
+    SceneLook hour; // skyFlat 0: the look has an hour
+    SceneLook dome;
+    dome.skyFlat = 1.f; // a flat dome: no hour
+    REQUIRE(hour.hasTimeOfDay());
+    REQUIRE_FALSE(dome.hasTimeOfDay());
+    // The clock runs in play only on a Solhaven map under a look with an hour.
+    CHECK(worldClockRunsInPlay(hour, "solhaven"));
+    CHECK_FALSE(worldClockRunsInPlay(dome, "solhaven"));
+    CHECK_FALSE(worldClockRunsInPlay(hour, "lattice"));
+    CHECK_FALSE(worldClockRunsInPlay(hour, ""));
+    // A no-hour look with a day amount gives none.
+    CHECK(stillDayShadeAmount(dome, "solhaven", 1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, "solhaven", 0.4f) == -1.f);
+    // A look with an hour on a map whose world runs no clock in play gives none.
+    CHECK(stillDayShadeAmount(hour, "lattice", 1.f) == -1.f);
+    CHECK(stillDayShadeAmount(hour, "", 0.4f) == -1.f);
+    // A look with an hour on a Solhaven map keeps its amount.
+    CHECK(stillDayShadeAmount(hour, "solhaven", 1.f) == 1.f);
+    CHECK(stillDayShadeAmount(hour, "solhaven", 0.4f) == doctest::Approx(0.4f));
+    // None stays none.
+    CHECK(stillDayShadeAmount(hour, "solhaven", -1.f) == -1.f);
+    CHECK(stillDayShadeAmount(dome, "lattice", -1.f) == -1.f);
+}
+
+TEST_CASE("nightFillApplies: the night fill goes on only where no world clock runs") {
+    SceneLook hour; // skyFlat 0: the look has an hour
+    SceneLook dome;
+    dome.skyFlat = 1.f; // a flat dome: no hour
+    // Where play runs the clock, never: a Solhaven map under a look with an hour, pinned or not.
+    CHECK_FALSE(nightFillApplies(hour, "solhaven", false));
+    CHECK_FALSE(nightFillApplies(hour, "solhaven", true));
+    // A world with no clock in play takes it, and so does a map of no world.
+    CHECK(nightFillApplies(hour, "lattice", false));
+    CHECK(nightFillApplies(hour, "", false));
+    // -TimeOfDay starts the clock under a look with an hour, on any map: no fill stacks on its night.
+    CHECK_FALSE(nightFillApplies(hour, "lattice", true));
+    CHECK_FALSE(nightFillApplies(hour, "", true));
+    // A flat dome runs no clock, even under -TimeOfDay or on a Solhaven map: its fill stays.
+    CHECK(nightFillApplies(dome, "solhaven", false));
+    CHECK(nightFillApplies(dome, "lattice", true));
+}
+
+TEST_CASE("nightFillSet: a default look sets no night fill; a moon or any floor channel sets one") {
+    const SceneLook none;
+    CHECK_FALSE(nightFillSet(none));
+    CHECK_FALSE(nightFillFloor(none));
+    SceneLook moon;
+    moon.moonLux = 0.05f;
+    CHECK(nightFillSet(moon));
+    CHECK_FALSE(nightFillFloor(moon));
+    SceneLook lowerHalf;
+    lowerHalf.skyFloorB = 0.14f;
+    CHECK(nightFillSet(lowerHalf));
+    CHECK(nightFillFloor(lowerHalf));
+    // A moon's colour and angle alone set nothing: only its lux puts it in.
+    SceneLook angle;
+    angle.moonKelvin = 4000.f;
+    angle.moonPitchDeg = -20.f;
+    angle.moonYawDeg = 30.f;
+    CHECK_FALSE(nightFillSet(angle));
 }

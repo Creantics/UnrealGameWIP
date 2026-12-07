@@ -63,6 +63,8 @@ const TCHAR* KindName(EFTCellKind Kind)
 		return TEXT("Hidden");
 	case EFTCellKind::Blocker:
 		return TEXT("Blocker");
+	case EFTCellKind::Moored:
+		return TEXT("Moored");
 	default:
 		return TEXT("Piece");
 	}
@@ -80,6 +82,10 @@ void SetUpKind(UStaticMeshComponent& Comp, EFTCellKind Kind, bool bCastShadow)
 	else
 	{
 		Comp.SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	}
+	if (Kind == EFTCellKind::Moored)
+	{
+		Comp.SetCanEverAffectNavigation(false); // blocks the pawn; the navmesh sees the water under it
 	}
 	if (Kind == EFTCellKind::Blocker)
 	{

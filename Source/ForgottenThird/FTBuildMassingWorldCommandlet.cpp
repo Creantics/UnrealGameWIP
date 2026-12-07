@@ -91,6 +91,7 @@
 #include "ftcore/MassingLayout.h"
 #include "ftcore/MassingPlan.h"
 #include "ftcore/MassingProps.h"
+#include "ftcore/NavDump.h"
 #include "ftcore/RoadGraph.h"
 #include "ftcore/WorldChecks.h"
 #include "ftcore/WorldLayout.h"
@@ -1378,10 +1379,6 @@ FString ActorDump(UWorld* World, int32& Rows)
 	return Text;
 }
 
-// The reach check's path search budget: well over the engine's default of 2048 nodes, and under the 65535 a search
-// node's 16-bit index allows.
-constexpr uint32 kReachSearchNodes = 32768;
-
 // What the reach check's path queries came back with, for its summary line.
 struct FReachTally
 {
@@ -1663,13 +1660,104 @@ bool WalkFromEntry(UNavigationSystemV1& Nav, const ANavigationData& NavData, con
 	return bReached;
 }
 
-// The reach check's filter: the navmesh's own, with the raised search budget.
-FSharedConstNavQueryFilter ReachFilter(const ANavigationData& NavData)
+// -NavDump=x0,y0,x1,y1[,z0,z1] (plan m; ftcore/NavDump.h): a read-only print of the built navmesh's polys with a corner in
+// the box, for reading a break in a walk. At most ftcore::kNavDumpMaxPolys are printed, each with its corners turned back
+// into plan metres, its area across, and whether a full path runs to its centre from the entry (From; null when the entry
+// is not on the navmesh). It judges nothing and fails nothing. Runs once per build, after the navmesh is built.
+void LogNavDump(UNavigationSystemV1& Nav, const ARecastNavMesh& NavMesh, const FSharedConstNavQueryFilter& Filter, const FNavLocation* From,
+	double Side, const ftcore::NavDumpBox& Box)
+{
+	const auto Plan = [Side](const FVector& At) { return ftcore::massingPlanPoint(Side, At.X / 100.0, At.Y / 100.0, At.Z / 100.0); };
+	const ftcore::NavDumpEngineBounds Eng = ftcore::navDumpEngineBounds(Side, Box);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -NavDump: box x %.2f to %.2f, y %.2f to %.2f, %s (engine x %.2f to %.2f, y %.2f to %.2f m)."),
+		Box.x0, Box.x1, Box.y0, Box.y1,
+		Box.hasZ ? *FString::Printf(TEXT("z %.2f to %.2f"), Box.z0, Box.z1) : TEXT("any height"), Eng.lo.x, Eng.hi.x, Eng.lo.y, Eng.hi.y);
+	TArray<FNavTileRef> TileRefs;
+	NavMesh.GetAllNavMeshTiles(TileRefs);
+	TArray<FNavPoly> Polys;
+	TArray<FVector> Verts;
+	int32 Found = 0, Printed = 0, Joined = 0, NotJoined = 0;
+	for (const FNavTileRef& Ref : TileRefs)
+	{
+		Polys.Reset();
+		if (!NavMesh.GetPolysInTile(Ref, Polys))
+		{
+			continue;
+		}
+		for (const FNavPoly& Poly : Polys)
+		{
+			Verts.Reset();
+			if (!NavMesh.GetPolyVerts(Poly.Ref, Verts) || Verts.Num() < 3)
+			{
+				continue;
+			}
+			bool bIn = false;
+			for (const FVector& V : Verts)
+			{
+				const ftcore::MassingVec P = Plan(V);
+				bIn = bIn || ftcore::navDumpHolds(Box, P.x, P.y, P.z);
+			}
+			if (!bIn)
+			{
+				continue;
+			}
+			++Found;
+			if (Printed >= static_cast<int32>(ftcore::kNavDumpMaxPolys))
+			{
+				continue;
+			}
+			++Printed;
+			double Twice = 0.0;
+			FString Corners;
+			for (int32 V = 0; V < Verts.Num(); ++V)
+			{
+				if (V >= 1 && V + 1 < Verts.Num())
+				{
+					const FVector A = Verts[V] - Verts[0], B = Verts[V + 1] - Verts[0];
+					Twice += FMath::Abs(A.X * B.Y - A.Y * B.X);
+				}
+				const ftcore::MassingVec P = Plan(Verts[V]);
+				Corners += FString::Printf(TEXT("%s(%.2f, %.2f, %+.2f)"), V ? TEXT(" ") : TEXT(""), P.x, P.y, P.z);
+			}
+			FString Reach = TEXT("no entry on the navmesh, so no query");
+			if (From)
+			{
+				if (FVector::Dist(From->Location, Poly.Center) < 100.0)
+				{
+					Reach = TEXT("joined (at the entry)");
+					++Joined;
+				}
+				else
+				{
+					const FPathFindingResult Route = Nav.FindPathSync(
+						FPathFindingQuery(static_cast<const UObject*>(nullptr), NavMesh, From->Location, Poly.Center, Filter), EPathFindingMode::Regular);
+					const bool bPath = Route.IsSuccessful() && Route.Path.IsValid() && Route.Path->IsValid();
+					const bool bFull = bPath && !Route.Path->IsPartial();
+					const bool bLimit = Route.Path.IsValid() && Route.Path->DidSearchReachedLimit();
+					Reach = FString::Printf(TEXT("%s from the entry, node limit %s"),
+						bFull ? TEXT("joined by a full path") : bPath ? TEXT("NOT joined (partial path)") : TEXT("NOT joined (no path)"), bLimit ? TEXT("hit") : TEXT("not hit"));
+					Joined += bFull ? 1 : 0;
+					NotJoined += bFull ? 0 : 1;
+				}
+			}
+			const ftcore::MassingVec C = Plan(Poly.Center);
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -NavDump: poly %d: centre (%.2f, %.2f, %+.2f), %d corners, %.2f m2; %s; corners %s."),
+				Printed, C.x, C.y, C.z, Verts.Num(), 0.5 * Twice / 10000.0, *Reach, *Corners);
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -NavDump: %d polys with a corner in the box, %d printed%s; of those printed, %d joined to the entry by a full path, %d not%s."),
+		Found, Printed, Found > Printed ? *FString::Printf(TEXT(" and %d more"), Found - Printed) : TEXT(""), Joined, NotJoined,
+		From ? TEXT("") : TEXT(" (the entry is not on the navmesh)"));
+}
+
+// The reach check's filter: the navmesh's own, with the reach check's search budget (Nodes: -ReachNodes, 32768 when not
+// given; at most the engine's 65535, ftcore::parseReachSearchNodes).
+FSharedConstNavQueryFilter ReachFilter(const ANavigationData& NavData, uint32 Nodes)
 {
 	FSharedNavQueryFilter Filter = NavData.GetDefaultQueryFilter()->GetCopy();
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach check: the path search budget is %u nodes (the navmesh's own %u)."),
-		kReachSearchNodes, NavData.GetDefaultQueryFilter()->GetMaxSearchNodes());
-	Filter->SetMaxSearchNodes(kReachSearchNodes);
+		Nodes, NavData.GetDefaultQueryFilter()->GetMaxSearchNodes());
+	Filter->SetMaxSearchNodes(Nodes);
 	return Filter;
 }
 
@@ -2232,6 +2320,34 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	FParse::Value(*Params, TEXT("Boxes="), BoxesFile);
 	FParse::Value(*Params, TEXT("Walls="), WallsFile);
 	FParse::Value(*Params, TEXT("Goals="), GoalsFile);
+	// -NavDump=x0,y0,x1,y1[,z0,z1] (plan m): LogNavDump's box, read now so a bad one stops before anything is built.
+	FString NavDumpText;
+	ftcore::NavDumpBox NavDumpBox;
+	const bool bNavDump = FParse::Value(*Params, TEXT("NavDump="), NavDumpText, false);
+	if (bNavDump)
+	{
+		std::string Why;
+		if (!ftcore::parseNavDumpBox(std::string(TCHAR_TO_UTF8(*NavDumpText)), NavDumpBox, &Why))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s (got %s)."), UTF8_TO_TCHAR(Why.c_str()), *NavDumpText);
+			return 1;
+		}
+	}
+	// -ReachNodes=<n>: the reach check's path search budget, 1 to the engine's 65535 search nodes (ftcore/NavDump.h); when
+	// not given, 32768, as every run before it. Read now so a bad one stops before anything is built.
+	uint32 ReachNodes = ftcore::kReachSearchNodesDefault;
+	FString ReachNodesText;
+	if (FParse::Value(*Params, TEXT("ReachNodes="), ReachNodesText, false))
+	{
+		std::string Why;
+		std::uint32_t Given = 0;
+		if (!ftcore::parseReachSearchNodes(std::string(TCHAR_TO_UTF8(*ReachNodesText)), Given, &Why))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s (got %s)."), UTF8_TO_TCHAR(Why.c_str()), *ReachNodesText);
+			return 1;
+		}
+		ReachNodes = Given;
+	}
 	FParse::Value(*Params, TEXT("Kit="), KitFile);
 	// -ClockTower=<box id>: an AFTClockTower stands on that box's centre and bottom (hide its boxes with kit "none"
 	// rows), turned -ClockTowerTurn degrees (engine yaw; 0: its door faces the engine's +Y), wearing -ClockMeshes=<tower
@@ -3341,7 +3457,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		else
 		{
-			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh);
+			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh, ReachNodes);
 			for (const FGoal& Goal : Goals)
 			{
 				// A held goal is listed apart (logged with the table), never walked or counted.
@@ -3357,7 +3473,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 					Place.SpawnFloor, SpawnTally);
 			}
 		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), kReachSearchNodes,
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
 			*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
 		// The sea for the coverage check: -Sea=<x> when given (the plane stands at the datum), else the saved director's.
 		const bool bSavedSea = !bSea && Director && Director->bHasSeaLevel;
@@ -3440,6 +3556,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	UMaterialInterface* SeaTint = Tint(Package, Base, TEXT("MI_Massing_Sea"), FLinearColor(0.05f, 0.11f, 0.14f), 0.05f);
 	// -Grey: one flat colour a role (ftcore::greyTint), by GreyClass.
 	UMaterialInterface* GreyMat[ftcore::kGreyClassCount] = {};
+	UMaterialInterface* GreyRoomMat = nullptr;
 	if (bGrey)
 	{
 		const TCHAR* const Names[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"),
@@ -3449,6 +3566,10 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
 			GreyMat[C] = Tint(Package, Base, Names[C], FLinearColor(T.r, T.g, T.b));
 		}
+		// A room (ftcore::greyIsRoom) wears the enterable colour under its own name, so the grey night's lamp leak rule
+		// keys on rooms and not on climbed pieces.
+		const ftcore::GreyTint RoomTint = ftcore::greyTint(ftcore::GreyClass::Enterable);
+		GreyRoomMat = Tint(Package, Base, TEXT("MI_Grey_EnterableRoom"), FLinearColor(RoomTint.r, RoomTint.g, RoomTint.b));
 	}
 
 	// The ground: the height field as a Landscape, padded east and north to whole components, its rows north first.
@@ -3678,7 +3799,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	int32 Named = 0, Kit = 0, Sloped = 0, Nudged = 0, Skipped = 0, BoxesLeft = 0;
 	int32 GreyCount[ftcore::kGreyClassCount] = {}; // -Grey: boxes drawn in their grey, by GreyClass, counted where each is spawned
 	int32 GreyLeftOut = 0;   // -Grey: visible boxes not built (a walls-table row, or outside the slice)
-	int32 GreyNoCollide = 0; // -Grey: skiff and water boxes drawn with no collision (ftcore::greyCollides)
+	int32 GreyNoCollide = 0; // -Grey: water boxes drawn with no collision (ftcore::greyCollides)
+	int32 GreyMoored = 0;    // -Grey: skiff boxes drawn colliding but cutting no navmesh (ftcore::greyAffectsNav)
 	int32 Tilted = 0;        // flat boxes laid on a grade (rise_u, rise_w), drawn as posed instanced cubes
 	int32 NavObstacles = 0, NullStrips = 0;
 	int32 InteriorColliders = 0; // -Interiors=hero: the room shells' and floors' hidden colliders laid (strip's run)
@@ -3718,7 +3840,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		{
 			continue;
 		}
-		UMaterialInterface* Material = bGrey ? GreyMat[static_cast<int32>(Grey)]
+		UMaterialInterface* Material = bGrey ? (ftcore::greyIsRoom(Box, GreyMarksIn) ? GreyRoomMat : GreyMat[static_cast<int32>(Grey)])
 			: bSurfaces						 ? WearLook(LookSet, Box)
 											 : Finish[static_cast<int32>(ftcore::massingFinish(Box))];
 		UMaterialInterface* const Rock = bSurfaces ? FTBackdrop::RockFace(Package, Material, Box, LandMaterial) : nullptr;
@@ -3762,11 +3884,17 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			}
 			else if (bGrey && !ftcore::greyCollides(Grey))
 			{
-				// -Grey: a skiff or water draws with no collision, and cuts no navmesh.
+				// -Grey: water draws with no collision, and cuts no navmesh.
 				Built->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 				Built->GetStaticMeshComponent()->SetCanEverAffectNavigation(false);
 				Built->SetActorEnableCollision(false);
 				++GreyNoCollide;
+			}
+			else if (bGrey && !ftcore::greyAffectsNav(Grey))
+			{
+				// -Grey: a moored skiff blocks the pawn (a solid to a swimmer, as the water check counts it) and cuts no navmesh.
+				Built->GetStaticMeshComponent()->SetCanEverAffectNavigation(false);
+				++GreyMoored;
 			}
 			if (ftcore::massingNavObstacle(Box))
 			{
@@ -3820,9 +3948,11 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			: FTransform(FRotator(0.0, ftcore::massingEngineYaw(Box.rot), 0.0), BoxMid, FVector(Box.sx, Box.sy, Height));
 		Tilted += bTilted ? 1 : 0;
 		const FFTCellHandle BoxHandle = Cells.Add(Cube, BoxMats, BoxXf, {}, Replaced[I] ? EFTCellKind::Hidden
-			: bGrey && !ftcore::greyCollides(Grey)	? EFTCellKind::NoCollide // -Grey: a skiff or water, no collision
-													: EFTCellKind::Solid, CellOpts);
+			: bGrey && !ftcore::greyCollides(Grey)	 ? EFTCellKind::NoCollide // -Grey: water, no collision
+			: bGrey && !ftcore::greyAffectsNav(Grey) ? EFTCellKind::Moored	  // -Grey: a skiff, colliding, no navmesh
+													 : EFTCellKind::Solid, CellOpts);
 		GreyNoCollide += bGrey && !Replaced[I] && !ftcore::greyCollides(Grey) ? 1 : 0;
+		GreyMoored += bGrey && !Replaced[I] && ftcore::greyCollides(Grey) && !ftcore::greyAffectsNav(Grey) ? 1 : 0;
 		GreyCount[static_cast<int32>(Grey)] += bGrey && !Replaced[I] ? 1 : 0; // -Grey: counted where it is drawn
 		if (WindowMaterial && Material == WindowMaterial)
 		{
@@ -3926,7 +4056,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d route, %d skiff and %d water boxes; the Core list counts %d route, "
 			"%d skiff and %d water."), GreyCount[RouteC], GreyCount[SkiffC], GreyCount[WaterC], ListedCounts.n[RouteC], ListedCounts.n[SkiffC],
 			ListedCounts.n[WaterC]);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d skiff and water boxes drawn with no collision."), GreyNoCollide);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d water boxes drawn with no collision; %d skiff boxes drawn colliding, "
+			"cutting no navmesh."), GreyNoCollide, GreyMoored);
 		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "
@@ -5233,8 +5364,11 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 
-	// The hidden walls: they stop pawns but no traces on Visibility, and not the camera's arm.
-	double NavMinX = 0.0, NavMaxX = Side, NavMinY = 0.0, NavMaxY = Side;
+	// The hidden walls: they stop pawns but no traces on Visibility, and not the camera's arm. The navmesh reaches
+	// kMassingNavWallMargin (20 m) past their outer faces (ftcore/NavDump.h), so a canary beyond a wall lies on the
+	// navmesh and its walk shows the wall holding.
+	const ftcore::MassingNavBounds NavBox = ftcore::massingNavBounds(Side, Walls, ftcore::kMassingNavWallMargin);
+	const double NavMinX = NavBox.x0, NavMaxX = NavBox.x1, NavMinY = NavBox.y0, NavMaxY = NavBox.y1;
 	for (const ftcore::MassingBox& Wall : Walls)
 	{
 		AStaticMeshActor* Blocker = Block(World, Spawn, Cube, nullptr, Utf8(Wall.id),
@@ -5246,15 +5380,6 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		Mesh->SetCastShadow(false);
 		Blocker->SetActorHiddenInGame(true);
 		Blocker->Tags.Add(kHiddenWallTag);
-		// The navmesh reaches the walls' outer faces (the footprint's bounding box), and no further.
-		const double Cos = FMath::Abs(FMath::Cos(FMath::DegreesToRadians(Wall.rot)));
-		const double Sin = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Wall.rot)));
-		const double HalfX = 0.5 * (Cos * Wall.sx + Sin * Wall.sy);
-		const double HalfY = 0.5 * (Sin * Wall.sx + Cos * Wall.sy);
-		NavMinX = FMath::Min(NavMinX, Wall.cx - HalfX);
-		NavMaxX = FMath::Max(NavMaxX, Wall.cx + HalfX);
-		NavMinY = FMath::Min(NavMinY, Wall.cy - HalfY);
-		NavMaxY = FMath::Max(NavMaxY, Wall.cy + HalfY);
 	}
 
 	// The sea at the datum, from its west edge out past the horizon. Nothing collides with it.
@@ -5594,6 +5719,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			ftcore::massingEnginePoint(Side, (NavMinX + NavMaxX) * 0.5, (NavMinY + NavMaxY) * 0.5, (Low + High) * 0.5);
 		ANavMeshBoundsVolume* Bounds =
 			NavBounds(World, Spawn, Cm(Centre), FVector(NavMaxX - NavMinX, NavMaxY - NavMinY, High - Low) * 100.0);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: nav bounds plan x %.1f to %.1f, y %.1f to %.1f (%d walls, %.0f m past their faces)."),
+			NavMinX, NavMaxX, NavMinY, NavMaxY, static_cast<int32>(Walls.size()), ftcore::kMassingNavWallMargin);
 		FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
 		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 		if (!Nav)
@@ -5623,7 +5750,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		else
 		{
-			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavData);
+			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavData, ReachNodes);
 			FReachTally GoalTally, SpawnTally;
 			for (const FGoal& Goal : Goals)
 			{
@@ -5641,8 +5768,26 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			}
 			Reached = GoalTally.Reached;
 			SpawnsReached = SpawnTally.Reached;
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), kReachSearchNodes,
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
 				*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
+		}
+		// -NavDump: the polys in its box, after the reach (it judges nothing).
+		if (bNavDump)
+		{
+			const ARecastNavMesh* Recast = Cast<ARecastNavMesh>(NavData);
+			if (!Recast)
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -NavDump: the navigation data isn't a navmesh, so nothing is printed."));
+			}
+			else
+			{
+				FNavLocation DumpFrom;
+				const bool bFrom = Nav->ProjectPointToNavigation(EntryAt, DumpFrom, kNavProjectExtent, NavData);
+				// The reach check's budget, without ReachFilter's log line (so that line stays one a build).
+				FSharedNavQueryFilter DumpFilter = NavData->GetDefaultQueryFilter()->GetCopy();
+				DumpFilter->SetMaxSearchNodes(ReachNodes);
+				LogNavDump(*Nav, *Recast, DumpFilter, bFrom ? &DumpFrom : nullptr, Side, NavDumpBox);
+			}
 		}
 		// -Coverage: the navmesh's islands against the table, from district 0's spawn.
 		if (!CoverageFile.IsEmpty())

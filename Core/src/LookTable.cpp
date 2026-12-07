@@ -57,6 +57,12 @@ const SceneLook* LookTable::find(std::string_view id) const {
     return nullptr;
 }
 
+const GreyNight* LookTable::findGreyNight(std::string_view id) const {
+    for (const Entry& e : worlds)
+        if (equalsNoCase(e.id, id)) return e.greyNight.on ? &e.greyNight : nullptr;
+    return nullptr;
+}
+
 const LookTable::DuskRow* LookTable::findDusk(std::string_view world) const {
     for (const DuskRow& d : dusk)
         if (equalsNoCase(d.world, world)) return &d;
@@ -342,6 +348,10 @@ bool importLookTable(std::string_view json, LookTable& out, std::string* error, 
         for (std::uint32_t k = 0; k < j.size(); ++k) {
             const std::string_view key = j.key(k);
             if (key == "about") continue;
+            if (key == "grey_night") {
+                parseGreyNight(j.value(k), path + ".grey_night", entry.greyNight, errors, warnings);
+                continue;
+            }
             const SceneLookField* field = nullptr;
             for (const SceneLookField& f : kSceneLookFields)
                 if (key == f.name) field = &f;

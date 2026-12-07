@@ -128,13 +128,15 @@ class FORGOTTENTHIRD_API UFTWaterSubsystem : public UTickableWorldSubsystem
 
 public:
 	virtual bool ShouldCreateSubsystem(UObject* Outer) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void OnWorldBeginPlay(UWorld& InWorld) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 	virtual bool IsTickable() const override { return bHasBodies; }
 
 	bool HasBodies() const { return bHasBodies; }
-	const ftcore::WaterBodies& Bodies() const { return Water; }
+	// The world's water set; an empty one before it is made (never a null read).
+	const ftcore::WaterBodies& Bodies() const;
 	// The time the surfaces are read at (the world's seconds).
 	float WaterTime() const;
 
@@ -172,7 +174,9 @@ private:
 	void PushSurface(float DeltaTime);
 	void ApplyTune();
 
-	ftcore::WaterBodies Water;
+	// About 143 KB: on the heap, made once in Initialize and reset in place after, so the object stays small (its
+	// UPROPERTY offsets must fit the generated code's 16 bits; the .cpp checks the object's size at compile time).
+	TUniquePtr<ftcore::WaterBodies> Water;
 	ftcore::WaterRipples Rings;
 	ftcore::WaterStir Stir;
 	ftcore::WaterWetness Wet;

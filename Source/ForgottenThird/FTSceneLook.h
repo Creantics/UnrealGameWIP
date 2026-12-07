@@ -99,6 +99,10 @@ inline constexpr const TCHAR* LookGlassMirrorMaterial = TEXT("/Game/Look/M_Look_
 inline constexpr const TCHAR* LookGlassOverMaterial = TEXT("/Game/Look/M_Look_GlassOver");
 inline constexpr const TCHAR* LookSignMaterial = TEXT("/Game/Look/M_Look_Sign");
 inline constexpr const TCHAR* LookGlassHoleMaterial = TEXT("/Game/Look/M_Look_GlassHole");
+// A grey-night lamp's pool on the ground (FTBuildLookMaterials, alone with -Pool; ftcore/GreyNight.h): unlit and
+// additive, SignColor x SignStrength of light, faded in by each pixel's distance from the eye over the last PoolFadeM
+// metres before PoolDrawM, as the spot over it fades out; PoolDrawM 0 keeps it at full at every distance.
+inline constexpr const TCHAR* LookPoolMaterial = TEXT("/Game/Look/M_Look_Pool");
 // The surfaces of a real shop bay behind a true pane: a painted surface with the bay's own light (the window
 // collection's Daylight, Night and ProofShopNight), so the bay's level is the one glass over a picture draws.
 inline constexpr const TCHAR* LookGlassBayMaterial = TEXT("/Game/Look/M_Look_GlassBay");
@@ -249,6 +253,22 @@ FORGOTTENTHIRD_API int32 SetSunCloudShadows(UWorld* World, bool bCast);
 // collection has been built (no material reads them then); -1, with nothing written, while World has no instance yet of
 // one that has.
 FORGOTTENTHIRD_API int32 ApplyLookParameters(UWorld* World, const ftcore::SceneLook& Look);
+
+// The flat dome, for a look with skyFlat above 0: the sky drawn as the engine's sky sphere wearing M_Env_Sky (unlit, opaque,
+// a sky material), SkyDomeRadiusCm round the world's origin so it stands behind everything, and taken in by the sky light's
+// real-time capture, so the dome is the light. Its luminance is MPC_Env's SkyFlat and SkyFlatLuminance (ApplyLookParameters
+// writes them). One transient actor tagged SkyDomeTag, with no collision, shadow or navigation: put in when Look wants a
+// dome and World has none, kept when it has one, taken away when Look wants none. 1 when a dome is drawn, 0 when none is
+// wanted, -1 (a warning logged) when one is wanted and the mesh or M_Env_Sky (FTBuildEnvMaterials) is missing. Whenever a
+// dome is wanted or taken away it logs one line (LogForgottenThird, Display), reading back what the scene carries:
+//   Look: <id> flat dome: <drawn|kept|NOT DRAWN> (radius R km); read back: SkyFlat F, SkyFlatLuminance L (MPC_Env),
+//     exposure EV100 min A, max B (pinned|NOT pinned), bias C (the look volume), sun S lux (the atmosphere sun's
+//     intensity, or "no atmosphere sun")
+//   Look: <id> flat dome: taken away (skyFlat 0).
+inline constexpr const TCHAR* SkyDomeMesh = TEXT("/Engine/EngineSky/SM_SkySphere");
+inline constexpr const TCHAR* SkyDomeTag = TEXT("FTSkyDome");
+inline constexpr double SkyDomeRadiusCm = 1.0e7; // 100 km, past every world's far edge
+FORGOTTENTHIRD_API int32 SetSkyDome(UWorld* World, const ftcore::SceneLook& Look, const FString& LookId);
 
 // Loads the world surface master: a "Color" vector held to a plausible albedo, "Roughness", "Metallic" and
 // a low-frequency mottle on the world position ("Variation", "VariationScale"). Null, with an error logged,

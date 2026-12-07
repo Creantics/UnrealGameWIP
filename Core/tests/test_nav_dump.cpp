@@ -1,0 +1,156 @@
+#include <doctest/doctest.h>
+
+#include "ftcore/NavDump.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+using namespace ftcore;
+
+TEST_CASE("nav dump: a plan point goes to the engine frame and back unchanged") {
+    for (const double side : {1000.0, 3500.0, 4000.0})
+        for (const double x : {0.0, 12.25, 431.5, side})
+            for (const double y : {0.0, 268.5, 999.0, side}) {
+                const MassingVec e = massingEnginePoint(side, x, y, 1.35);
+                const MassingVec p = massingPlanPoint(side, e.x, e.y, e.z);
+                CHECK(p.x == doctest::Approx(x));
+                CHECK(p.y == doctest::Approx(y));
+                CHECK(p.z == doctest::Approx(1.35));
+            }
+}
+
+TEST_CASE("nav dump: the box reads in plan metres, with or without heights, and refuses anything else") {
+    NavDumpBox b;
+    std::string error;
+    REQUIRE_MESSAGE(parseNavDumpBox("410,220,426,228", b, &error), error);
+    CHECK(b.x0 == 410.0);
+    CHECK(b.y1 == 228.0);
+    CHECK_FALSE(b.hasZ);
+    CHECK(navDumpHolds(b, 418.0, 225.0, -1000.0));
+    CHECK_FALSE(navDumpHolds(b, 418.0, 229.0, 0.0));
+    REQUIRE(parseNavDumpBox("410,220,426,228,-2.5,4", b, &error));
+    CHECK(b.hasZ);
+    CHECK(b.z0 == -2.5);
+    CHECK(navDumpHolds(b, 418.0, 225.0, 1.35));
+    CHECK_FALSE(navDumpHolds(b, 418.0, 225.0, 5.0));
+    const NavDumpBox kept = b;
+    for (const char* bad : {"", "410,220,426", "410,220,426,228,1", "410,220,426,228,1,2,3", "426,220,410,228", "410,228,426,220",
+                            "410,220,426,228,4,-2.5", "410,,426,228", "410,220,426,abc", "410,220,426,228 ", "nan,220,426,228"}) {
+        CAPTURE(std::string(bad));
+        error.clear();
+        CHECK_FALSE(parseNavDumpBox(bad, b, &error));
+        CHECK(error.find("-NavDump: ") == 0);
+        CHECK(b.x0 == kept.x0); // left as it was
+    }
+}
+
+TEST_CASE("nav dump: the engine bounds hold exactly the box's points, the plan's y turned round") {
+    NavDumpBox b;
+    REQUIRE(parseNavDumpBox("410,220,426,228,0,3", b));
+    const double side = 1000.0;
+    const NavDumpEngineBounds e = navDumpEngineBounds(side, b);
+    CHECK(e.lo.x < e.hi.x);
+    CHECK(e.lo.y < e.hi.y);
+    CHECK(e.lo.z == 0.0);
+    CHECK(e.hi.z == 3.0);
+    // Each corner of the box, sent to the engine, lies on the bounds; and back again, in the box.
+    for (const double x : {b.x0, b.x1})
+        for (const double y : {b.y0, b.y1}) {
+            const MassingVec p = massingEnginePoint(side, x, y, 1.0);
+            CHECK(p.x >= e.lo.x - 1e-9);
+            CHECK(p.x <= e.hi.x + 1e-9);
+            CHECK(p.y >= e.lo.y - 1e-9);
+            CHECK(p.y <= e.hi.y + 1e-9);
+            const MassingVec q = massingPlanPoint(side, p.x, p.y, p.z);
+            CHECK(navDumpHolds(b, q.x, q.y, q.z));
+        }
+    CHECK(kNavDumpMaxPolys == 200);
+}
+
+TEST_CASE("nav bounds: the square alone with no walls; with walls, their faces and the margin past them") {
+    const std::vector<MassingBox> none;
+    const MassingNavBounds sq = massingNavBounds(1000.0, none, kMassingNavWallMargin);
+    CHECK(sq.x0 == 0.0);
+    CHECK(sq.x1 == 1000.0);
+    CHECK(sq.y0 == 0.0);
+    CHECK(sq.y1 == 1000.0);
+    std::vector<MassingBox> walls(2);
+    walls[0].cx = 455.0; // a wall north of the square's edge, 3 m thick: its outer face at y 1143
+    walls[0].cy = 1141.5;
+    walls[0].sx = 336.0;
+    walls[0].sy = 3.0;
+    walls[1].cx = 632.5; // a wall inside the square, near its south edge
+    walls[1].cy = 171.5;
+    walls[1].sx = 231.0;
+    walls[1].sy = 3.0;
+    const MassingNavBounds faces = massingNavBounds(1000.0, walls, 0.0);
+    CHECK(faces.x0 == 0.0);
+    CHECK(faces.x1 == 1000.0);
+    CHECK(faces.y0 == 0.0);
+    CHECK(faces.y1 == doctest::Approx(1143.0));
+    const MassingNavBounds grown = massingNavBounds(1000.0, walls, kMassingNavWallMargin);
+    CHECK(grown.x0 == 0.0);
+    CHECK(grown.x1 == 1000.0);
+    CHECK(grown.y0 == 0.0); // the inner wall's margin (to y 150) stays inside the square
+    CHECK(grown.y1 == doctest::Approx(1163.0));
+    // A point 12 m beyond the far wall: off the faces' bounds, on the grown ones.
+    CHECK(1155.0 > faces.y1);
+    CHECK(1155.0 <= grown.y1);
+    CHECK(kMassingNavWallMargin == 20.0);
+}
+
+TEST_CASE("nav bounds: a turned wall widens the box by its footprint's bounding box") {
+    std::vector<MassingBox> w(1);
+    w[0].cx = 1100.0;
+    w[0].cy = 500.0;
+    w[0].sx = 40.0;
+    w[0].sy = 2.0;
+    w[0].rot = 90.0;
+    const MassingNavBounds a = massingNavBounds(1000.0, w, 0.0);
+    CHECK(a.x1 == doctest::Approx(1101.0));
+    CHECK(a.y0 == 0.0);
+    CHECK(a.y1 == 1000.0);
+    w[0].cx = -50.0;
+    w[0].cy = -50.0;
+    w[0].sx = 40.0;
+    w[0].sy = 0.0;
+    w[0].rot = 45.0;
+    const MassingNavBounds b = massingNavBounds(1000.0, w, 5.0);
+    CHECK(b.x0 == doctest::Approx(-50.0 - 20.0 * 0.70710678118654752 - 5.0));
+    CHECK(b.y0 == doctest::Approx(-50.0 - 20.0 * 0.70710678118654752 - 5.0));
+    CHECK(b.x1 == 1000.0);
+    CHECK(b.y1 == 1000.0);
+}
+
+TEST_CASE("reach nodes: a whole number from 1 to the engine's 65535; anything else is refused and changes nothing") {
+    CHECK(kReachSearchNodesDefault == 32768u);
+    CHECK(kReachSearchNodesMax == 65535u);
+    std::uint32_t n = 7;
+    std::string error;
+    REQUIRE_MESSAGE(parseReachSearchNodes("1", n, &error), error);
+    CHECK(n == 1u);
+    REQUIRE(parseReachSearchNodes("32768", n, &error));
+    CHECK(n == 32768u);
+    REQUIRE(parseReachSearchNodes("65535", n, &error));
+    CHECK(n == 65535u);
+    REQUIRE(parseReachSearchNodes("040000", n, &error));
+    CHECK(n == 40000u);
+    for (const char* bad : {"", "0", "000", "65536", "100000", "4294967295", "4294967296", "99999999999999999999", "-1", "+5",
+                            " 5", "5 ", "5,000", "5.0", "1e4", "0x10", "abc", "32768nodes"}) {
+        CAPTURE(std::string(bad));
+        error.clear();
+        n = 7;
+        CHECK_FALSE(parseReachSearchNodes(bad, n, &error));
+        CHECK(n == 7u);
+        CHECK(error.rfind("-ReachNodes: ", 0) == 0);
+    }
+    error.clear();
+    CHECK_FALSE(parseReachSearchNodes("65536", n, &error));
+    CHECK(error.find("over the engine's ceiling") != std::string::npos);
+    error.clear();
+    CHECK_FALSE(parseReachSearchNodes("0", n, &error));
+    CHECK(error.find("zero") != std::string::npos);
+    CHECK(parseReachSearchNodes("12", n)); // no error string asked for
+    CHECK(n == 12u);
+}

@@ -1,4 +1,5 @@
 #include "ftcore/DayShade.h"
+#include "ftcore/SceneLook.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -38,5 +39,23 @@ DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeBase& base, 
     }
     return f;
 }
+
+bool worldClockRunsInPlay(const SceneLook& look, std::string_view mapWorld) {
+    return mapWorld == "solhaven" && look.hasTimeOfDay();
+}
+
+float stillDayShadeAmount(const SceneLook& look, std::string_view mapWorld, float amount) {
+    return worldClockRunsInPlay(look, mapWorld) ? amount : -1.f;
+}
+
+bool nightFillApplies(const SceneLook& look, std::string_view mapWorld, bool fixedHour) {
+    return !worldClockRunsInPlay(look, mapWorld) && !(fixedHour && look.hasTimeOfDay());
+}
+
+bool nightFillFloor(const SceneLook& look) {
+    return look.skyFloorR > 0.f || look.skyFloorG > 0.f || look.skyFloorB > 0.f;
+}
+
+bool nightFillSet(const SceneLook& look) { return look.moonLux > 0.f || nightFillFloor(look); }
 
 } // namespace ftcore

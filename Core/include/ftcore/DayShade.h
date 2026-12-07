@@ -24,6 +24,7 @@
 #include "ftcore/Api.h"
 
 #include <array>
+#include <string_view>
 
 namespace ftcore {
 
@@ -77,5 +78,27 @@ FTCORE_API float dayShadeAmount(const DayShadeFade& fade, float night, float sun
 // (skyScale >= 0, shadowContrast 0..1, diffuseBoost 1..4, filmToe 0..1, highlightContrast 0..1 and never over the
 // base's, minEV100 -15..25 and never under the base's, fogMaxOpacity and fogSky 0..1).
 FTCORE_API DayShadeFrame dayShadeFrame(const DayShadeLook& look, const DayShadeBase& base, float amount);
+
+struct SceneLook;
+
+// Whether the world clock runs in play (no -TimeOfDay, no world-eye shot): only on a map whose world is "solhaven"
+// (lookWorldForMap), and only under a look with an hour (SceneLook::hasTimeOfDay). FTWorldClockSubsystem's begin
+// play keeps the same rule; anywhere else play draws the look as written, with no clock.
+FTCORE_API bool worldClockRunsInPlay(const SceneLook& look, std::string_view mapWorld);
+
+// The day shade a world-eye still asks for (amount, or -1 for none) as its map takes it: -1 when no world clock runs
+// there in play (worldClockRunsInPlay: a look with no hour, or a world other than Solhaven), since play then draws
+// no day shade and the still must show what play draws; amount otherwise.
+FTCORE_API float stillDayShadeAmount(const SceneLook& look, std::string_view mapWorld, float amount);
+
+// Whether a look's night fill (its moon and sky floor) goes on: only where no world clock runs. Not where play runs one
+// (worldClockRunsInPlay), so a still shows what play draws; and not under -TimeOfDay (fixedHour) with a look that has an
+// hour, which starts the clock on any map. A flat dome ignores -TimeOfDay and runs no clock, so its fill stays.
+FTCORE_API bool nightFillApplies(const SceneLook& look, std::string_view mapWorld, bool fixedHour);
+
+// Whether the look sets a night fill at all (a moon above 0 lux, or a sky floor), and whether it sets a sky floor (any of
+// skyFloorR/G/B above 0).
+FTCORE_API bool nightFillSet(const SceneLook& look);
+FTCORE_API bool nightFillFloor(const SceneLook& look);
 
 } // namespace ftcore

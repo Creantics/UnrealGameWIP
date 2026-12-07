@@ -63,8 +63,10 @@ inline constexpr float kWaterBankSlack = 0.3f;   // a flow's share left at a cha
 inline constexpr float kWaterBuoyLine = 60.f;    // m out from a sea's edge
 inline constexpr float kWaterBuoyPull = 0.6f;    // m/s of current back for each metre past the line...
 inline constexpr float kWaterBuoyPullMax = 4.f;  // ...up to this
-inline constexpr std::size_t kWaterMaxBodies = 16;
-inline constexpr std::size_t kWaterMaxExits = 128; // the canals' ways out and the sea's ladders (playtest item 2)
+// The set's fixed arrays: about 512 x 120 B + 2048 x 36 B, so a set is held by a long-lived owner or as a static, not
+// made on the stack per call. A world past either cap stops its build with its count.
+inline constexpr std::size_t kWaterMaxBodies = 512;
+inline constexpr std::size_t kWaterMaxExits = 2048; // the canals' ways out, the sea's ladders and the water file's ladders
 inline constexpr float kWaterLadderReach = 0.9f; // m: a body this near a ladder's foot, pushing at the wall, climbs it
 inline constexpr float kWaterStepsWidth = 0.9f;  // m: a flight of steps stands this far off its wall's face
 inline constexpr float kWaterStepsFootIn = 0.3f; // m: a flight's foot (WaterExit::foot) lies this far in from the wall's face
@@ -195,7 +197,16 @@ class WaterBodies {
 public:
     // False (and nothing added) when the set is full or the body has no footprint.
     FTCORE_API bool add(const WaterBody& body);
+    // clear() resets the bodies only; clearExits() the ways out. A state switch refills both.
     void clear() { count_ = 0; }
+    void clearExits() { exitCount_ = 0; }
+    // Empty again: no bodies, no ways out, no waves. A long-lived set (a static, the subsystem's) is reset, not
+    // replaced by a temporary.
+    void reset() {
+        count_ = 0;
+        exitCount_ = 0;
+        waves_ = nullptr;
+    }
     std::size_t count() const { return count_; }
     const WaterBody& body(std::size_t i) const { return bodies_[i]; }
     // The waves a body with `waves` rides (not owned; null: flat). SeaWaves works in centimetres from this set's

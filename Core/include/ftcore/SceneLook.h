@@ -96,6 +96,20 @@ namespace ftcore {
     X(fogAlbedoR, 1.f, 0.f, 1.f) /* volumetric fog albedo (1 = white, the engine's default) */                 \
     X(fogAlbedoG, 1.f, 0.f, 1.f)                                                                               \
     X(fogAlbedoB, 1.f, 0.f, 1.f)                                                                               \
+    X(fogInscatterR, 0.f, 0.f, 10.f) /* the height fog's own inscattering colour (the engine's none) */        \
+    X(fogInscatterG, 0.f, 0.f, 10.f)                                                                           \
+    X(fogInscatterB, 0.f, 0.f, 10.f)                                                                           \
+    X(fogMaxOpacity, 1.f, 0.f, 1.f) /* the height fog's opacity cap (the engine's 1) */                        \
+    X(fogViewDistanceM, 60.f, 10.f, 10000.f) /* volumetric fog reach, m (the engine's 6000 cm) */              \
+    /* The night fill, only where no world clock runs (ftcore::nightFillApplies): a moon with no */            \
+    /* disc and a floor under the sky light. The defaults add neither. */                                      \
+    X(moonLux, 0.f, 0.f, 10.f) /* a directional light of its own, out of the sky; 0 = none */                  \
+    X(moonKelvin, 8000.f, 1000.f, 20000.f) /* its colour */                                                    \
+    X(moonPitchDeg, -50.f, -90.f, 0.f) /* its pitch (below 0 lights from above) and yaw, degrees */            \
+    X(moonYawDeg, 0.f, 0.f, 360.f)                                                                             \
+    X(skyFloorR, 0.f, 0.f, 10.f) /* above 0: the sky light's lower half in this colour */                      \
+    X(skyFloorG, 0.f, 0.f, 10.f)                                                                               \
+    X(skyFloorB, 0.f, 0.f, 10.f)                                                                               \
     /* Practical lights (lights tagged FTPractical in a map): interior lamps, signs, fires. */                 \
     X(practicalKelvin, 3200.f, 1500.f, 15000.f)                                                                \
     X(sodiumKelvin, 2000.f, 1500.f, 15000.f) /* the colour of those also tagged FTSodium, the */               \
@@ -159,6 +173,8 @@ struct SceneLook {
     // The two switches the engine has no in-between for.
     bool hasVolumetricFog() const { return volumetricFog > 0.f; }
     bool hasClouds() const { return clouds >= 0.5f; }
+    // A flat dome (skyFlat above 0) is sourceless light with no hour: a look with one runs no world clock.
+    bool hasTimeOfDay() const { return !(skyFlat > 0.f); }
 };
 
 // Field-wise linear blend; t is clamped to [0, 1]. lerp(a, b, 0) == a and lerp(a, b, 1) == b exactly, and

@@ -10,7 +10,7 @@ drawn style. Since 2026-11-03 those values are applied when a map starts, with a
 
 | Piece | File | Job |
 |---|---|---|
-| `ftcore::SceneLook` | `Core/include/ftcore/SceneLook.h`, `Core/src/SceneLook.cpp` | The look as 84 plain values: sun, sky light, fog and its albedo, clouds, exposure, white balance, the camera finish and grade, ground wetness, water, practical lights, glow, the sky's stars and skyglow, the wind, the cloud layer's cover, height and light, and the sea's swell, chop and foam. `lerp` blends two looks, so a later world-to-world blend is one call. Tests: `Core/tests/test_scene_look.cpp`. |
+| `ftcore::SceneLook` | `Core/include/ftcore/SceneLook.h`, `Core/src/SceneLook.cpp` | The look as 105 plain values: sun, sky light, fog and its albedo, clouds, exposure, white balance, the camera finish and grade, ground wetness, water, practical lights, glow, the sky's stars and skyglow, the wind, the cloud layer's cover, height and light, and the sea's swell, chop and foam. `lerp` blends two looks, so a later world-to-world blend is one call. Tests: `Core/tests/test_scene_look.cpp`. |
 | `FTScene::SpawnLook` | `Source/ForgottenThird/FTSceneLook.{h,cpp}` | Spawns a look into a map: a movable sun (colour from its temperature), a real-time sky light, the sky atmosphere, exponential height fog (volumetric when the look has it), the engine's volumetric clouds, and an unbound post-process volume at priority 0 for the camera finish. |
 | `FTScene::LoadSurface` | same | Loads the surface master that the builders tint for their blocks and props. |
 | Surface master | `FTBuildWorldMaterialsCommandlet` | Writes `/Game/Rendering/M_WorldSurface`. See below. |
@@ -44,12 +44,24 @@ Substrate, and the extended auto-exposure range.
 | `waterPhaseG`, `waterRoughness` | 0, 0.04 | The water's scattering phase (-0.9 to 0.9) and surface roughness. |
 | `waterWaveCm`, `waterWaveSpeed`, `waterWaveStrength` | 150, 1, 1 | The first normal layer's cell size in cm (the second is finer), the scale on the layers' pan speed (0 = frozen) and the normal strength (0 = a still mirror). |
 | `fogAlbedoR/G/B` | 1, 1, 1 | Volumetric fog albedo. |
+| `fogInscatterR/G/B` | 0, 0, 0 | The height fog's own inscattering colour, added to what the sky atmosphere gives it (the engine's default is none). 0 to 10. Where a world clock runs, its night frame writes this colour. |
+| `fogMaxOpacity` | 1 | The height fog's opacity cap: below 1, far geometry and the sky always show through. 0 to 1. A still's day shade writes its own cap. |
+| `fogViewDistanceM` | 60 | How far the volumetric fog reaches, in metres (the engine's 6000 cm); past it only the plain height fog. 10 to 10000. |
+| `moonLux`, `moonKelvin` | 0, 8000 | The night fill's moon: a directional light of its own (an actor tagged FTLookMoon), out of the sky (no disc, no part in the atmosphere), casting shadows, in its temperature's colour. 0 to 10 lux, 1000 to 20000 K; 0 lux = none. Only where no world clock runs (`ftcore::nightFillApplies`). |
+| `moonPitchDeg`, `moonYawDeg` | -50, 0 | The moon's direction: pitch -90 to 0 (below 0 lights from above), yaw 0 to 360. |
+| `skyFloorR/G/B` | 0, 0, 0 | The night fill's sky floor: above 0, the sky light's lower half takes this colour in place of its own (the engine's black). 0 to 10. Only where no world clock runs; a look that sets none leaves the sky light as it is. |
 | `practicalKelvin`, `practicalCandela`, `practicalScatter` | 3200, 40, 1 | Lights tagged FTPractical in a map: colour temperature, intensity and volumetric scattering intensity (the engine's default 1). |
 | `sodiumKelvin` | 2000 | The colour of practical lights also tagged FTSodium, the sodium street lamps, in place of `practicalKelvin`. Solhaven's street lamps are high-pressure sodium at 2000 K, and its other practicals, interior lamps, 2700 K. |
 | `glowR/G/B`, `glowStrength` | 0.3, 0.55, 1, 0 | Emissive light sources: colour, and the emissive multiplier at the scenes' exposure scale (the sun is a few lux). 0 = dark. |
 
-Each of these is a field of `ftcore::SceneLook` (92 in all, `kSceneLookFieldCount`); the table above lists only the ones whose
+Each of these is a field of `ftcore::SceneLook` (105 in all, `kSceneLookFieldCount`); the table above lists only the ones whose
 defaults the base look sets. The ranges are in `Core/include/ftcore/SceneLook.h`.
+
+When a look has been written, the look subsystem reads the scene back in the log: the height fog every time
+(`Look: <id> height fog inscatter R G B, max opacity O, volumetric reach D m, read back from the fog.`), and, once the
+world has begun play, the night fill (`Look: <id> night fill: moon L lux K K at pitch P yaw Y, sky floor R G B (no clock in
+play).`, or `Look: <id> night fill: none (<reason>).` where the reason is that the clock runs in play, `-TimeOfDay`, or
+that the look sets none).
 
 ## The surface master
 

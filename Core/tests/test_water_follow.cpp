@@ -18,9 +18,10 @@ namespace {
 constexpr float kDt = 1.f / 30.f;
 
 // The open sea over x >= 0, 10 m deep; land at x < 0.
-WaterBodies sea() {
-    WaterBodies w;
-    w.add(waterSea(0.f, 0.f, -10.f, 0.f));
+// Built once, read only (a set is 143 KB: not on the test's stack).
+const WaterBodies& sea() {
+    static WaterBodies w;
+    if (w.count() == 0) w.add(waterSea(0.f, 0.f, -10.f, 0.f));
     return w;
 }
 
@@ -49,7 +50,7 @@ struct Scene {
     WaterFollowLead lead = swimmingLead();
     WaterFollowMember members[2] = {ashore(1.f), ashore(-1.f)};
     std::vector<WaterExit> exits;
-    WaterBodies water = sea();
+    const WaterBodies& water = sea();
     float t = 0.f;
     bool useWater = true;
     void step(int n = 1) {
@@ -809,7 +810,7 @@ ExitRun ladderExit(const WaterFollowTuning& tuning, float wallTop, float fps) {
     const float dt = 1.f / fps;
     WaterFollowParty party(tuning);
     const WaterExit exit = seaLadder(wallTop);
-    const WaterBodies water = sea();
+    const WaterBodies& water = sea();
     WaterFollowLead lead = swimmingLead({3.f, 0.f, -0.4f});
     lead.yaw = 180.f;
     WaterFollowMember m[2];
@@ -1008,7 +1009,7 @@ ReplayRun stripExitReplay(const WaterFollowTuning& tuning) {
     const float speed[2] = {1.36f, 1.41f};
     WaterFollowParty party(tuning);
     const WaterExit exit = seaLadder(kRise - kDraft);
-    const WaterBodies water = sea();
+    const WaterBodies& water = sea();
     WaterFollowLead lead = swimmingLead({3.f, 0.f, -0.4f});
     lead.yaw = 180.f;
     WaterFollowMember m[2];

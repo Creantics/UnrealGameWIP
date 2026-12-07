@@ -63,6 +63,18 @@ TEST_CASE("greybox: kinds laid on the ground are ground, kinds the player climbs
     for (const char* k : {"kit", "wall", "cliff", "pier", "unknown-kind", ""}) CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);
 }
 
+TEST_CASE("greybox: a room is a grey room's floor or a listed enterable, never a climbed piece") {
+    CHECK(greyIsRoom(row("X", "grey_room_floor"), marks()));
+    CHECK(greyIsRoom(row("EN-A", "kit"), marks()));
+    for (const char* k : {"ramp", "landing", "stand", "deck"}) {
+        CHECK_FALSE(greyIsRoom(row("X", k), marks()));
+        CHECK_FALSE(greyIsRoom(row("EN-A", k), marks())); // listed, but climbed
+    }
+    CHECK_FALSE(greyIsRoom(row("LM-B", "kit"), marks()));  // a landmark first
+    CHECK_FALSE(greyIsRoom(row("EN-B", "kit"), marks()));  // a building
+    CHECK_FALSE(greyIsRoom(row("X", "grey_room"), marks())); // a room's walls and slabs are building
+}
+
 TEST_CASE("greybox: the slice keeps a centre inside or on its edge and drops one outside") {
     const std::vector<MassingBox> boxes{row("IN", "kit", 5, 5), row("EDGE", "kit", 10, 0), row("OUT", "kit", 10.01, 5)};
     const GreyBounds slice{0.0, 0.0, 10.0, 10.0};
@@ -237,12 +249,17 @@ TEST_CASE("greybox: route a muted warm tone, skiff blue, water dark blue; each i
         }
 }
 
-TEST_CASE("greybox: a skiff and water draw with no collision; every other drawn class collides") {
-    CHECK_FALSE(greyCollides(GreyClass::Skiff));
+TEST_CASE("greybox: water draws with no collision; a skiff collides but cuts no navmesh; every other drawn class both") {
     CHECK_FALSE(greyCollides(GreyClass::Water));
     CHECK_FALSE(greyCollides(GreyClass::Skip));
-    for (const GreyClass c : {GreyClass::Ground, GreyClass::Building, GreyClass::Landmark, GreyClass::Enterable, GreyClass::Route})
+    CHECK(greyCollides(GreyClass::Skiff)); // a solid to a swimmer, as the water check counts it
+    CHECK_FALSE(greyAffectsNav(GreyClass::Skiff));
+    CHECK_FALSE(greyAffectsNav(GreyClass::Water));
+    CHECK_FALSE(greyAffectsNav(GreyClass::Skip));
+    for (const GreyClass c : {GreyClass::Ground, GreyClass::Building, GreyClass::Landmark, GreyClass::Enterable, GreyClass::Route}) {
         CHECK(greyCollides(c));
+        CHECK(greyAffectsNav(c));
+    }
     CHECK(greyCollides(GreyClass::Route) == greyCollides(GreyClass::Enterable));
 }
 

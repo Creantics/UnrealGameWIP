@@ -97,6 +97,13 @@ inline GreyClass greyClassOf(const MassingBox& box, const GreyMarks& marks) {
     return GreyClass::Building;
 }
 
+// Whether an enterable row is a room (entered, with an inside), not a climbed piece: a grey room's floor, or a listed
+// enterable of any kind but the climbed ones (ramp, landing, stand, deck). A room wears its own tint name,
+// MI_Grey_EnterableRoom, in the enterable colour, so a lamp's leak rule (GreyNight.h) can key on rooms alone.
+inline bool greyIsRoom(const MassingBox& box, const GreyMarks& marks) {
+    return greyClassOf(box, marks) == GreyClass::Enterable && !grey_detail::kindIn(box.kind, {"ramp", "landing", "stand", "deck"});
+}
+
 // Whether a row's centre lies in `slice` (always when null); the edge counts as inside.
 inline bool greyInSlice(const MassingBox& b, const GreyBounds* slice) {
     return slice == nullptr || (b.cx >= slice->x0 && b.cx <= slice->x1 && b.cy >= slice->y0 && b.cy <= slice->y1);
@@ -124,10 +131,17 @@ inline GreyTint greyTint(GreyClass cls) {
     return {};
 }
 
-// Whether a class's boxes collide. A skiff and water draw with no collision (the lead passes through them; a lane's
-// own boat and water carry their own); a route collides as an enterable box does. Skip has nothing to collide.
+// Whether a class's boxes collide. Water draws with no collision (a lane's own water carries its own). A moored skiff
+// is a solid to a swimmer, as the water check counts it (WaterLevels.h): it blocks the pawn, but cuts no navmesh
+// (greyAffectsNav). A route collides as an enterable box does. Skip has nothing to collide.
 inline bool greyCollides(GreyClass cls) {
-    return cls != GreyClass::Skiff && cls != GreyClass::Water && cls != GreyClass::Skip;
+    return cls != GreyClass::Water && cls != GreyClass::Skip;
+}
+
+// Whether a class's boxes cut or carry the navmesh: every colliding class but the skiff, which blocks the swimmer and
+// the walker alike but leaves the walk's mesh as if it were water.
+inline bool greyAffectsNav(GreyClass cls) {
+    return greyCollides(cls) && cls != GreyClass::Skiff;
 }
 
 // Every row not skipped whose centre lies in `slice` (every row when null), in table order, into `out` (cleared first;

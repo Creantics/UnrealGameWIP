@@ -115,8 +115,9 @@ struct WorldWaveParams {
     WaveDirection direction = WaveDirection::Forward;
     WaveFront front = WaveFront::Ink;             // ink in water unless a wave's definition picks another
     WaveKeepLight keep[kWaveKeepLights];          // the composed lights; none by default
-    // The world the wave brings: its id in Data/Look/looks.json (a string with static storage; the host reads it, Core
-    // does not). The world it leaves is the one whose look the map has when the wave starts (the host's).
+    // The world the wave brings: its world id (a string with static storage; the host reads it, Core does not), whose
+    // looks.json entry the wave wears is worldWaveLookId's. The world it leaves is the one whose look the map has when
+    // the wave starts (the host's).
     const char* toWorld = kWaveDefaultToWorld;
     // The origin may follow a moving point (a bone, a hand) for the wave's first followSeconds, kept to 0..0.3 s (a NaN
     // is refused); 0 never follows. While it follows it travels at most followMaxSpeed m/s (above 0). It latches, and
@@ -134,6 +135,13 @@ FTCORE_API WorldWaveParams streetWaveParams();
 // literal with static storage; nullptr for any other id (empty included). WorldWaveParams::toWorld is set only from
 // these, never from a pointer into a cue or other short-lived buffer.
 FTCORE_API const char* worldWaveWorldId(std::string_view id);
+
+// The looks.json entry a wave into World wears: the world's own, except where that look needs what a wave does not lay.
+// The Unwritten's own look is a flat dome, a drawn sky only the look subsystem puts in (FTScene::SetSkyDome), so a wave
+// into the Unwritten wears kWaveUnwrittenLook, its overcast day. A static-storage id; nullptr for any id
+// worldWaveWorldId refuses.
+inline constexpr const char* kWaveUnwrittenLook = "unwritten_overcast";
+FTCORE_API const char* worldWaveLookId(std::string_view world);
 
 // The wave's clock, in seconds: game time, or a set time while a host holds it (a fixed-step capture). A release goes
 // on from the held time while a wave is set (an offset on game time, so the front never jumps), else back to game
