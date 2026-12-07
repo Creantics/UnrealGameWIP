@@ -1379,10 +1379,6 @@ FString ActorDump(UWorld* World, int32& Rows)
 	return Text;
 }
 
-// The reach check's path search budget: well over the engine's default of 2048 nodes, and under the 65535 a search
-// node's 16-bit index allows.
-constexpr uint32 kReachSearchNodes = 32768;
-
 // What the reach check's path queries came back with, for its summary line.
 struct FReachTally
 {
@@ -1754,13 +1750,14 @@ void LogNavDump(UNavigationSystemV1& Nav, const ARecastNavMesh& NavMesh, const F
 		From ? TEXT("") : TEXT(" (the entry is not on the navmesh)"));
 }
 
-// The reach check's filter: the navmesh's own, with the raised search budget.
-FSharedConstNavQueryFilter ReachFilter(const ANavigationData& NavData)
+// The reach check's filter: the navmesh's own, with the reach check's search budget (Nodes: -ReachNodes, 32768 when not
+// given; at most the engine's 65535, ftcore::parseReachSearchNodes).
+FSharedConstNavQueryFilter ReachFilter(const ANavigationData& NavData, uint32 Nodes)
 {
 	FSharedNavQueryFilter Filter = NavData.GetDefaultQueryFilter()->GetCopy();
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach check: the path search budget is %u nodes (the navmesh's own %u)."),
-		kReachSearchNodes, NavData.GetDefaultQueryFilter()->GetMaxSearchNodes());
-	Filter->SetMaxSearchNodes(kReachSearchNodes);
+		Nodes, NavData.GetDefaultQueryFilter()->GetMaxSearchNodes());
+	Filter->SetMaxSearchNodes(Nodes);
 	return Filter;
 }
 
@@ -2335,6 +2332,21 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s (got %s)."), UTF8_TO_TCHAR(Why.c_str()), *NavDumpText);
 			return 1;
 		}
+	}
+	// -ReachNodes=<n>: the reach check's path search budget, 1 to the engine's 65535 search nodes (ftcore/NavDump.h); when
+	// not given, 32768, as every run before it. Read now so a bad one stops before anything is built.
+	uint32 ReachNodes = ftcore::kReachSearchNodesDefault;
+	FString ReachNodesText;
+	if (FParse::Value(*Params, TEXT("ReachNodes="), ReachNodesText, false))
+	{
+		std::string Why;
+		std::uint32_t Given = 0;
+		if (!ftcore::parseReachSearchNodes(std::string(TCHAR_TO_UTF8(*ReachNodesText)), Given, &Why))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: %s (got %s)."), UTF8_TO_TCHAR(Why.c_str()), *ReachNodesText);
+			return 1;
+		}
+		ReachNodes = Given;
 	}
 	FParse::Value(*Params, TEXT("Kit="), KitFile);
 	// -ClockTower=<box id>: an AFTClockTower stands on that box's centre and bottom (hide its boxes with kit "none"
@@ -3445,7 +3457,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		else
 		{
-			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh);
+			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh, ReachNodes);
 			for (const FGoal& Goal : Goals)
 			{
 				// A held goal is listed apart (logged with the table), never walked or counted.
@@ -3461,7 +3473,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 					Place.SpawnFloor, SpawnTally);
 			}
 		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), kReachSearchNodes,
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
 			*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
 		// The sea for the coverage check: -Sea=<x> when given (the plane stands at the datum), else the saved director's.
 		const bool bSavedSea = !bSea && Director && Director->bHasSeaLevel;
@@ -5738,7 +5750,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		else
 		{
-			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavData);
+			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavData, ReachNodes);
 			FReachTally GoalTally, SpawnTally;
 			for (const FGoal& Goal : Goals)
 			{
@@ -5756,7 +5768,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			}
 			Reached = GoalTally.Reached;
 			SpawnsReached = SpawnTally.Reached;
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), kReachSearchNodes,
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
 				*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
 		}
 		// -NavDump: the polys in its box, after the reach (it judges nothing).
@@ -5773,7 +5785,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 				const bool bFrom = Nav->ProjectPointToNavigation(EntryAt, DumpFrom, kNavProjectExtent, NavData);
 				// The reach check's budget, without ReachFilter's log line (so that line stays one a build).
 				FSharedNavQueryFilter DumpFilter = NavData->GetDefaultQueryFilter()->GetCopy();
-				DumpFilter->SetMaxSearchNodes(kReachSearchNodes);
+				DumpFilter->SetMaxSearchNodes(ReachNodes);
 				LogNavDump(*Nav, *Recast, DumpFilter, bFrom ? &DumpFrom : nullptr, Side, NavDumpBox);
 			}
 		}

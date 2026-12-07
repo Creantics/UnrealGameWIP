@@ -2,6 +2,7 @@
 
 #include "ftcore/NavDump.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -120,4 +121,36 @@ TEST_CASE("nav bounds: a turned wall widens the box by its footprint's bounding 
     CHECK(b.y0 == doctest::Approx(-50.0 - 20.0 * 0.70710678118654752 - 5.0));
     CHECK(b.x1 == 1000.0);
     CHECK(b.y1 == 1000.0);
+}
+
+TEST_CASE("reach nodes: a whole number from 1 to the engine's 65535; anything else is refused and changes nothing") {
+    CHECK(kReachSearchNodesDefault == 32768u);
+    CHECK(kReachSearchNodesMax == 65535u);
+    std::uint32_t n = 7;
+    std::string error;
+    REQUIRE_MESSAGE(parseReachSearchNodes("1", n, &error), error);
+    CHECK(n == 1u);
+    REQUIRE(parseReachSearchNodes("32768", n, &error));
+    CHECK(n == 32768u);
+    REQUIRE(parseReachSearchNodes("65535", n, &error));
+    CHECK(n == 65535u);
+    REQUIRE(parseReachSearchNodes("040000", n, &error));
+    CHECK(n == 40000u);
+    for (const char* bad : {"", "0", "000", "65536", "100000", "4294967295", "4294967296", "99999999999999999999", "-1", "+5",
+                            " 5", "5 ", "5,000", "5.0", "1e4", "0x10", "abc", "32768nodes"}) {
+        CAPTURE(std::string(bad));
+        error.clear();
+        n = 7;
+        CHECK_FALSE(parseReachSearchNodes(bad, n, &error));
+        CHECK(n == 7u);
+        CHECK(error.rfind("-ReachNodes: ", 0) == 0);
+    }
+    error.clear();
+    CHECK_FALSE(parseReachSearchNodes("65536", n, &error));
+    CHECK(error.find("over the engine's ceiling") != std::string::npos);
+    error.clear();
+    CHECK_FALSE(parseReachSearchNodes("0", n, &error));
+    CHECK(error.find("zero") != std::string::npos);
+    CHECK(parseReachSearchNodes("12", n)); // no error string asked for
+    CHECK(n == 12u);
 }

@@ -11,6 +11,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -105,6 +106,32 @@ inline MassingNavBounds massingNavBounds(double side, const std::vector<MassingB
         b.y1 = std::fmax(b.y1, w.cy + hy);
     }
     return b;
+}
+
+// -ReachNodes=<n>: the reach check's path search budget, in search nodes. Not given: kReachSearchNodesDefault, the budget
+// every run before this switch used, so an old run reads the same. The engine's ceiling is kReachSearchNodesMax: Detour's
+// node pool indexes its nodes with an unsigned short whose all-ones value (65535) is its null, so the 65536th node of a
+// search would take the null as its index and later ones would wrap onto earlier nodes.
+inline constexpr std::uint32_t kReachSearchNodesDefault = 32768;
+inline constexpr std::uint32_t kReachSearchNodesMax = 65535;
+
+// Reads a whole number of search nodes, digits only, from 1 to kReachSearchNodesMax. False, with the reason, on anything
+// else; `out` is left as it was.
+inline bool parseReachSearchNodes(std::string_view text, std::uint32_t& out, std::string* error = nullptr) {
+    auto fail = [&](const char* why) {
+        if (error) *error = std::string("-ReachNodes: ") + why + " (want a whole number of search nodes from 1 to 65535)";
+        return false;
+    };
+    if (text.empty()) return fail("empty");
+    for (const char c : text)
+        if (c < '0' || c > '9') return fail("not a whole number");
+    std::uint32_t v = 0;
+    const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
+    if (r.ec == std::errc::result_out_of_range || (r.ec == std::errc() && v > kReachSearchNodesMax)) return fail("over the engine's ceiling");
+    if (r.ec != std::errc() || r.ptr != text.data() + text.size()) return fail("not a whole number");
+    if (v == 0) return fail("zero");
+    out = v;
+    return true;
 }
 
 } // namespace ftcore
