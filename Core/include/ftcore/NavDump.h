@@ -14,6 +14,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ftcore {
 
@@ -80,6 +81,30 @@ inline bool parseNavDumpBox(std::string_view text, NavDumpBox& out, std::string*
     }
     out = b;
     return true;
+}
+
+// The navmesh bounds of the grey build, plan metres: the square 0..side, widened to each hidden wall's footprint (its
+// bounding box at its turn) and `margin` metres past it. A point just beyond a wall then lies on the navmesh, so a walk to
+// it shows the wall holding rather than the navmesh ending. With no walls, the square alone. No allocation.
+inline constexpr double kMassingNavWallMargin = 20.0;
+
+struct MassingNavBounds {
+    double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0;
+};
+
+inline MassingNavBounds massingNavBounds(double side, const std::vector<MassingBox>& walls, double margin) {
+    MassingNavBounds b{0.0, side, 0.0, side};
+    for (const MassingBox& w : walls) {
+        const double t = w.rot * 3.14159265358979323846 / 180.0;
+        const double c = std::fabs(std::cos(t)), s = std::fabs(std::sin(t));
+        const double hx = 0.5 * (c * w.sx + s * w.sy) + margin;
+        const double hy = 0.5 * (s * w.sx + c * w.sy) + margin;
+        b.x0 = std::fmin(b.x0, w.cx - hx);
+        b.x1 = std::fmax(b.x1, w.cx + hx);
+        b.y0 = std::fmin(b.y0, w.cy - hy);
+        b.y1 = std::fmax(b.y1, w.cy + hy);
+    }
+    return b;
 }
 
 } // namespace ftcore

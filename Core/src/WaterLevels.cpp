@@ -884,7 +884,9 @@ void spread(std::size_t nx, std::size_t ny, double cell, const std::vector<char>
 
 // A volume's open water on a `cell` m grid over its rects' union: a cell (by its centre) takes the level of the first
 // rect that holds it, and is shut when a box of another kind stands out of the water there (z1 over the level, z0
-// under it). The solids are laid by their own bounds, so the cost is the cells plus the solids' cells.
+// under it). A box whose source is Proxy shuts nothing: the build never stands one (a carved host leaves the build so,
+// greyRoomsIntoBoxes, and its pieces stand in its place). A WALL row still shuts: the walls table builds it as a hidden
+// collider. The solids are laid by their own bounds, so the cost is the cells plus the solids' cells.
 struct OpenGrid {
     Bounds u{};
     std::size_t nx = 0, ny = 0;
@@ -926,7 +928,7 @@ bool openGrid(const WaterFile& file, const Gathered& g, const std::vector<Massin
     std::vector<char> open(nx * ny, 0);
     for (std::size_t c = 0; c < nx * ny; ++c) open[c] = std::isnan(levelOf[c]) ? 0 : 1;
     for (const MassingBox& s : boxes) {
-        if (s.kind == "water") continue;
+        if (s.kind == "water" || s.source == MassingSource::Proxy) continue;
         const Bounds sb = boundsOf(s);
         std::size_t i0 = 0, i1 = 0, j0 = 0, j1 = 0;
         if (!span(sb.minX, sb.maxX, u.minX, nx, i0, i1) || !span(sb.minY, sb.maxY, u.minY, ny, j0, j1)) continue;

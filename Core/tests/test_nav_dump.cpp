@@ -3,6 +3,7 @@
 #include "ftcore/NavDump.h"
 
 #include <string>
+#include <vector>
 
 using namespace ftcore;
 
@@ -64,4 +65,59 @@ TEST_CASE("nav dump: the engine bounds hold exactly the box's points, the plan's
             CHECK(navDumpHolds(b, q.x, q.y, q.z));
         }
     CHECK(kNavDumpMaxPolys == 200);
+}
+
+TEST_CASE("nav bounds: the square alone with no walls; with walls, their faces and the margin past them") {
+    const std::vector<MassingBox> none;
+    const MassingNavBounds sq = massingNavBounds(1000.0, none, kMassingNavWallMargin);
+    CHECK(sq.x0 == 0.0);
+    CHECK(sq.x1 == 1000.0);
+    CHECK(sq.y0 == 0.0);
+    CHECK(sq.y1 == 1000.0);
+    std::vector<MassingBox> walls(2);
+    walls[0].cx = 455.0; // a wall north of the square's edge, 3 m thick: its outer face at y 1143
+    walls[0].cy = 1141.5;
+    walls[0].sx = 336.0;
+    walls[0].sy = 3.0;
+    walls[1].cx = 632.5; // a wall inside the square, near its south edge
+    walls[1].cy = 171.5;
+    walls[1].sx = 231.0;
+    walls[1].sy = 3.0;
+    const MassingNavBounds faces = massingNavBounds(1000.0, walls, 0.0);
+    CHECK(faces.x0 == 0.0);
+    CHECK(faces.x1 == 1000.0);
+    CHECK(faces.y0 == 0.0);
+    CHECK(faces.y1 == doctest::Approx(1143.0));
+    const MassingNavBounds grown = massingNavBounds(1000.0, walls, kMassingNavWallMargin);
+    CHECK(grown.x0 == 0.0);
+    CHECK(grown.x1 == 1000.0);
+    CHECK(grown.y0 == 0.0); // the inner wall's margin (to y 150) stays inside the square
+    CHECK(grown.y1 == doctest::Approx(1163.0));
+    // A point 12 m beyond the far wall: off the faces' bounds, on the grown ones.
+    CHECK(1155.0 > faces.y1);
+    CHECK(1155.0 <= grown.y1);
+    CHECK(kMassingNavWallMargin == 20.0);
+}
+
+TEST_CASE("nav bounds: a turned wall widens the box by its footprint's bounding box") {
+    std::vector<MassingBox> w(1);
+    w[0].cx = 1100.0;
+    w[0].cy = 500.0;
+    w[0].sx = 40.0;
+    w[0].sy = 2.0;
+    w[0].rot = 90.0;
+    const MassingNavBounds a = massingNavBounds(1000.0, w, 0.0);
+    CHECK(a.x1 == doctest::Approx(1101.0));
+    CHECK(a.y0 == 0.0);
+    CHECK(a.y1 == 1000.0);
+    w[0].cx = -50.0;
+    w[0].cy = -50.0;
+    w[0].sx = 40.0;
+    w[0].sy = 0.0;
+    w[0].rot = 45.0;
+    const MassingNavBounds b = massingNavBounds(1000.0, w, 5.0);
+    CHECK(b.x0 == doctest::Approx(-50.0 - 20.0 * 0.70710678118654752 - 5.0));
+    CHECK(b.y0 == doctest::Approx(-50.0 - 20.0 * 0.70710678118654752 - 5.0));
+    CHECK(b.x1 == 1000.0);
+    CHECK(b.y1 == 1000.0);
 }

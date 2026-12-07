@@ -5352,8 +5352,11 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 
-	// The hidden walls: they stop pawns but no traces on Visibility, and not the camera's arm.
-	double NavMinX = 0.0, NavMaxX = Side, NavMinY = 0.0, NavMaxY = Side;
+	// The hidden walls: they stop pawns but no traces on Visibility, and not the camera's arm. The navmesh reaches
+	// kMassingNavWallMargin (20 m) past their outer faces (ftcore/NavDump.h), so a canary beyond a wall lies on the
+	// navmesh and its walk shows the wall holding.
+	const ftcore::MassingNavBounds NavBox = ftcore::massingNavBounds(Side, Walls, ftcore::kMassingNavWallMargin);
+	const double NavMinX = NavBox.x0, NavMaxX = NavBox.x1, NavMinY = NavBox.y0, NavMaxY = NavBox.y1;
 	for (const ftcore::MassingBox& Wall : Walls)
 	{
 		AStaticMeshActor* Blocker = Block(World, Spawn, Cube, nullptr, Utf8(Wall.id),
@@ -5365,15 +5368,6 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		Mesh->SetCastShadow(false);
 		Blocker->SetActorHiddenInGame(true);
 		Blocker->Tags.Add(kHiddenWallTag);
-		// The navmesh reaches the walls' outer faces (the footprint's bounding box), and no further.
-		const double Cos = FMath::Abs(FMath::Cos(FMath::DegreesToRadians(Wall.rot)));
-		const double Sin = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Wall.rot)));
-		const double HalfX = 0.5 * (Cos * Wall.sx + Sin * Wall.sy);
-		const double HalfY = 0.5 * (Sin * Wall.sx + Cos * Wall.sy);
-		NavMinX = FMath::Min(NavMinX, Wall.cx - HalfX);
-		NavMaxX = FMath::Max(NavMaxX, Wall.cx + HalfX);
-		NavMinY = FMath::Min(NavMinY, Wall.cy - HalfY);
-		NavMaxY = FMath::Max(NavMaxY, Wall.cy + HalfY);
 	}
 
 	// The sea at the datum, from its west edge out past the horizon. Nothing collides with it.
@@ -5713,6 +5707,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			ftcore::massingEnginePoint(Side, (NavMinX + NavMaxX) * 0.5, (NavMinY + NavMaxY) * 0.5, (Low + High) * 0.5);
 		ANavMeshBoundsVolume* Bounds =
 			NavBounds(World, Spawn, Cm(Centre), FVector(NavMaxX - NavMinX, NavMaxY - NavMinY, High - Low) * 100.0);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: nav bounds plan x %.1f to %.1f, y %.1f to %.1f (%d walls, %.0f m past their faces)."),
+			NavMinX, NavMaxX, NavMinY, NavMaxY, static_cast<int32>(Walls.size()), ftcore::kMassingNavWallMargin);
 		FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
 		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 		if (!Nav)

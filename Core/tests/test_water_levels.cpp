@@ -409,6 +409,30 @@ TEST_CASE("water: the way out is measured along open water, round solids, not st
     CHECK(w.worstX > 11.0);
 }
 
+TEST_CASE("water: a carved host (source Proxy) shuts no water, and a WALL row still does") {
+    // The pond of the case above, its one own exit at (0, 5), and a box from x 10 to 11 across its whole width, standing
+    // out of the water: as a plain row it cuts the east part off (the case above, 110 cells).
+    const std::string kPond = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "pond", "kind": "still", "rows": ["P"] } ],
+      "reaches": [ { "id": "r", "body": "pond", "rows": ["P"], "bedZ": -3, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "v", "kind": "swim", "rows": ["P"], "exits": [[0, 5]], "wayOutException": "test" } ]})";
+    const WaterFile f = load(kPond);
+    std::vector<MassingBox> boxes = {row("P", 11, 5, 22, 10), row("HOST", 10.5, 5.0, 1, 10, "pier")};
+    boxes.back().z1 = 1.0;
+    WaterWayOut w;
+    std::string error;
+    // As the -Rooms step leaves a carved host: its source Proxy, never built. The water is open as with no box at all.
+    boxes.back().source = MassingSource::Proxy;
+    REQUIRE_MESSAGE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error), error);
+    CHECK(w.cutOff == 0);
+    CHECK(w.worst == doctest::Approx(5.0 * std::sqrt(2.0) + 16.0 + std::hypot(0.5, 0.5)));
+    // As a WALL row, built from the walls table as a hidden collider: it still shuts the water.
+    boxes.back().source = MassingSource::Wall;
+    REQUIRE(waterWayOut(f, 0, boxes, 0, 1.0, w, &error));
+    CHECK(w.cutOff == 11 * 10);
+    CHECK(std::isinf(w.worst));
+}
+
 TEST_CASE("water: checkWaterFile faults a swim whose way out lies round a ring of solids") {
     // A 40 x 40 m pond with high walls (one ladder at each side's middle), and a ring of solids from -8 to 8 with a 2 m
     // gap at its north-east corner. From (-6.5, -6.5) inside the ring, the straight line to the west ladder is under 15
