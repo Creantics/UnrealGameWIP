@@ -1114,16 +1114,23 @@ bool waterDiveAir(const WaterFile& file, int volume, const std::vector<MassingBo
                 if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
                 const WaterReach& r = file.reaches[static_cast<std::size_t>(g.reachOf[k])];
                 const double lv = r.level[static_cast<std::size_t>(state)];
+                // A Proxy row is never built (no collision), so it neither fills the column nor roofs it. A row standing
+                // on the bed fills the cell only when it reaches the level; one that ends under the water is a raised
+                // floor, and the cell stays open over it with the shorter column.
                 bool floorSolid = false, roof = false;
+                double floorTop = r.bedZ;
                 for (const MassingBox* s : solids) {
                     if (!waterRowCovers(*s, x, y)) continue;
-                    if (s->z0 <= r.bedZ + 1.0 && s->z1 > r.bedZ) floorSolid = true;
+                    if (s->source == MassingSource::Proxy) continue;
+                    const bool fromBed = s->z0 <= r.bedZ + 1.0 && s->z1 > r.bedZ;
+                    if (fromBed && s->z1 >= lv) floorSolid = true;
+                    else if (fromBed) floorTop = std::max(floorTop, s->z1);
                     if (s->z0 < lv && s->z1 > lv) roof = true;
                 }
                 const std::size_t c = j * nx + i;
                 if (!floorSolid) {
                     open[c] = 1;
-                    column[c] = lv - r.bedZ;
+                    column[c] = lv - floorTop;
                     if (!roof) dist[c] = 0.0;
                 }
                 if (roof) ++out.roofed;
@@ -1269,10 +1276,16 @@ bool checkWaterFile(const WaterFile& file, const std::vector<MassingBox>& boxes,
                     level = std::max(level, file.reaches[static_cast<std::size_t>(ri)].level[static_cast<std::size_t>(s)]);
                 }
                 if (!anyWet) continue;
-                for (std::size_t k = 0; k < v.exits.size(); ++k)
-                    if (!std::isnan(v.exits[k][2]) && v.exits[k][2] > level + kWaterLowWallM)
+                for (std::size_t k = 0; k < v.exits.size(); ++k) {
+                    if (std::isnan(v.exits[k][2])) continue; // a ladder exit: checked by the ladder rule below
+                    if (v.exits[k][2] > level + kWaterLowWallM)
                         fault(at + ": exit " + std::to_string(k) + " stands " + std::to_string(v.exits[k][2] - level) + " m over the water in " +
                               file.states[static_cast<std::size_t>(s)]);
+                    // A given exit deeper than a swimmer wades is no way out: the swimmer keeps swimming over it.
+                    if (v.exits[k][2] < level - static_cast<double>(kWaterSwimExit))
+                        fault(at + ": exit " + std::to_string(k) + " lies " + std::to_string(level - v.exits[k][2]) + " m under the water in " +
+                              file.states[static_cast<std::size_t>(s)]);
+                }
                 if (ladderWorld)
                     for (std::size_t k = 0; k < v.exits.size(); ++k) {
                         WaterLadderTop top;

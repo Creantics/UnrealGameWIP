@@ -369,6 +369,72 @@ TEST_CASE("water: a way out seeds the swim from open water within 5 m, and a div
     CHECK(has(faults, "volumes.deep: in s"));
     CHECK(has(faults, "reach no open air"));
 }
+TEST_CASE("water: a dive's floor drops a cell only for a built box that fills its column, and a given exit too deep to wade is a fault") {
+    // The pool of the test above: 40 x 20 m from (-20, -10), its bed at -10, its level 0; volume 1 is the dive.
+    const std::vector<MassingBox> t = {row("L1", 0, 0, 40, 20)};
+    const std::string kPool = R"({"world": "t", "states": ["s"],
+      "bodies": [ { "id": "pool", "kind": "still", "rows": ["L1"] } ],
+      "reaches": [ { "id": "r", "body": "pool", "rows": ["L1"], "bedZ": -10, "wallTopZ": 3, "levels": { "s": 0 } } ],
+      "volumes": [ { "id": "open", "kind": "swim", "rows": ["L1"], "exits": [[-24, 0]], "wayOutException": "test" },
+                   { "id": "deep", "kind": "dive", "rows": ["L1"], "deepAllowed": true, "startPost": [0, 0, 1], "exits": [[-24, 0]],
+                     "wayOutException": "test" } ]})";
+    const WaterFile f = load(kPool);
+    std::string error;
+    WaterDiveAir plain;
+    REQUIRE(waterDiveAir(f, 1, t, 0, 1.0, plain, &error));
+    REQUIRE(plain.cells > 0);
+    // 1. A Proxy box over the whole pool, from the bed through the surface: never built, so every cell stays open
+    // under open air, as with no box.
+    std::vector<MassingBox> boxes = t;
+    boxes.push_back(row("PX", 0, 0, 40, 20, "deck"));
+    boxes.back().z0 = -10.0;
+    boxes.back().z1 = 5.0;
+    boxes.back().source = MassingSource::Proxy;
+    WaterDiveAir da;
+    REQUIRE(waterDiveAir(f, 1, boxes, 0, 1.0, da, &error));
+    CHECK(da.cells == plain.cells);
+    CHECK(da.noAir == 0);
+    CHECK(da.roofed == 0);
+    CHECK(da.farthest == doctest::Approx(10.0));
+    // 2. The same box built (visible) and ending 2 m under the level: a raised floor. Every cell stays open, and the
+    // column over it is 2 m.
+    boxes.back().source = MassingSource::Plan;
+    boxes.back().z1 = -2.0;
+    REQUIRE(waterDiveAir(f, 1, boxes, 0, 1.0, da, &error));
+    CHECK(da.cells == plain.cells);
+    CHECK(da.noAir == 0);
+    CHECK(da.roofed == 0);
+    CHECK(da.farthest == doctest::Approx(2.0));
+    // Over the east half only: the west keeps the full column, so the farthest is still 10 m.
+    boxes.back().cx = 10.0;
+    boxes.back().sx = 20.0;
+    REQUIRE(waterDiveAir(f, 1, boxes, 0, 1.0, da, &error));
+    CHECK(da.cells == plain.cells);
+    CHECK(da.farthest == doctest::Approx(10.0));
+    // 3. Built and reaching the level (or over it): it fills the column, and its cells drop out of the dive.
+    boxes.back().z1 = 0.0;
+    REQUIRE(waterDiveAir(f, 1, boxes, 0, 1.0, da, &error));
+    CHECK(da.cells < plain.cells);
+    CHECK(da.cells > 0);
+    const std::size_t westOnly = da.cells;
+    boxes.back().z1 = 3.0;
+    REQUIRE(waterDiveAir(f, 1, boxes, 0, 1.0, da, &error));
+    CHECK(da.cells == westOnly);
+    CHECK(da.noAir == 0);
+    // 5. A given exit [x, y, topZ] deeper than kWaterSwimExit under the level is a fault; one a swimmer can wade at is
+    // not; a ladder exit [x, y] never is.
+    const std::string kOpenExit = R"("exits": [[-24, 0]], "wayOutException": "test" },)";
+    std::vector<std::string> faults;
+    checkWaterFile(load(replaced(kPool, kOpenExit, R"("exits": [[-19, 0, -1.2]], "wayOutException": "test" },)")), t, faults);
+    CHECK(has(faults, "volumes.open: exit 0 lies"));
+    CHECK(has(faults, "m under the water in s"));
+    faults.clear();
+    checkWaterFile(load(replaced(kPool, kOpenExit, R"("exits": [[-19, 0, -1.0]], "wayOutException": "test" },)")), t, faults);
+    CHECK_FALSE(has(faults, "under the water"));
+    faults.clear();
+    checkWaterFile(load(replaced(kPool, kOpenExit, R"("exits": [[-19, 0]], "wayOutException": "test" },)")), t, faults);
+    CHECK_FALSE(has(faults, "under the water"));
+}
 TEST_CASE("water: the way out is measured along open water, round solids, not straight through them") {
     // An excepted pond 22 x 10 m from (0, 0), its one own exit at (0, 5): the exception fixes the exits exactly.
     const std::string kPond = R"({"world": "t", "states": ["s"],

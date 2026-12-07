@@ -21,7 +21,8 @@
 //                    "startPost": [x, y, z], "onlyEntry": "row id", "exits": [[x, y], [x, y, topZ], ...],
 //                    "circle": [x, y, r], "wayOutException": "reason", "states": ["s1", ...] } ] }
 //   A volume's own exit [x, y] is a ladder or a flight of steps down to its bed: it meets every level. [x, y, topZ] is
-//   an edge stepped out over: it meets a level only when topZ <= level + kWaterLowWallM.
+//   an edge stepped out over: it meets a level only when level - kWaterSwimExit <= topZ <= level + kWaterLowWallM
+//   (deeper, a swimmer keeps swimming over it).
 //   A volume's "states" (optional; one or more of the file's states, none twice) are the states it is live in: in any
 //   other it is not checked, lays no ladders, reads as dry to waterWayOut, waterSwimReach and waterDiveAir, and marks
 //   no row swimDeep. Without the key a volume is live in every state.
@@ -292,8 +293,10 @@ FTCORE_API bool waterLaidLadders(const WaterFile& file, int volume, const std::v
 
 // A dive's air: from every cell of the dive (its rows, cut to its circle's square), the swim to open air. A cell is
 // open air when no box of another kind stands through the surface over it (z0 under the level, z1 over it); a cell
-// is passable under water unless a box of another kind stands up from within 1 m of the bed there. The distance is
-// the column (level - bedZ of its reach) plus the swim under water to the nearest open-air cell, by 8-neighbour steps:
+// is passable under water unless a box of another kind stands up from within 1 m of the bed there to the level or
+// over it. A box standing up from the bed that ends under the water is a raised floor: the cell stays passable over
+// it. Proxy rows (never built) count for neither. The distance is the column (level less the bed's bedZ, or the top
+// of the highest raised floor there) plus the swim under water to the nearest open-air cell, by 8-neighbour steps:
 // an upper bound of the swim from the deepest point. The time against breath is the caller's, from the swim tuning.
 // Allocates (build time).
 struct WaterDiveAir {
