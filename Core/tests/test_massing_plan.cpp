@@ -1104,6 +1104,27 @@ TEST_CASE("massing look: the surface ids") {
     CHECK(kMassingLookSurfaceCount == 12);
 }
 
+TEST_CASE("massingKitSlotSurface: only the board-formed slot wears board concrete") {
+    MassingLookSurface s = MassingLookSurface::Lawn;
+    CHECK(massingKitSlotSurface("Board-formed concrete", s));
+    CHECK(s == MassingLookSurface::BoardConcrete);
+    for (std::string_view name : {"Board_formed_concrete", "board formed concrete", "BOARD-FORMED-CONCRETE",
+                                  "XX-A1___Board-formed_concrete", "YY-B2___board formed concrete",
+                                  " Board-formed concrete", "zz-board-formed-concrete"}) {
+        s = MassingLookSurface::Lawn;
+        CHECK(massingKitSlotSurface(name, s));
+        CHECK(s == MassingLookSurface::BoardConcrete);
+    }
+    for (std::string_view name : {"", "Glass", "XX-A1___Glass", "Board-formed concret", "Board-formed concrete.001",
+                                  "XX-A1___Board-formed_concrete.001", "XBoard-formed concrete", "Board formed  concrete",
+                                  "Boardformed concrete"}) {
+        s = MassingLookSurface::Lawn;
+        CHECK_FALSE(massingKitSlotSurface(name, s));
+        CHECK(s == MassingLookSurface::Lawn); // untouched
+    }
+    CHECK(massingLookSurfaceId(MassingLookSurface::BoardConcrete) == "board_concrete"); // the instance it names
+}
+
 TEST_CASE("massing streets: the table is read by id, width_m and pts") {
     const std::string header = "id,zone,district,kind,width_m,length_m,z_min,z_max,n_pts,pts,note\n";
     std::vector<MassingStreet> streets;

@@ -4123,6 +4123,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	TMap<int32, int32> KitOnBox;
 	TMap<FString, int32> KitPerAsset;
 	int32 KitStretched = 0;
+	int32 KitSurfaced = 0;
 	for (const FKitRow& Row : KitRows)
 	{
 		const ftcore::MassingBox& Box = Boxes[static_cast<size_t>(Row.BoxAt)];
@@ -4161,7 +4162,28 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		const FTransform KitXf(FRotator(0.0, Place.yaw, 0.0), Cm(Place.at), FVector(Place.scale.x, Place.scale.y, Place.scale.z));
 		FFTCellOptions KitOpts;
 		KitOpts.Label = Label;
-		Cells.Add(Row.Mesh, {}, KitXf, {}, EFTCellKind::NoCollide, KitOpts);
+		// (a), OR:65123 B 3 and OR:65543 B 4: under -Surfaces a kit mesh's board-formed slot (ftcore::massingKitSlotSurface,
+		// Unreal's "<mesh>___Board-formed_concrete" included) wears the look's board concrete, laid in world space on the
+		// instance's own axes as the boxes wear it; every other slot, every slot without -Surfaces, and every slot when
+		// the look was not prepared (-Load) keeps the mesh's own.
+		TArray<UMaterialInterface*, TInlineAllocator<8>> KitMats;
+		FString KitSlots;
+		if (bSurfaces)
+		{
+			for (const FStaticMaterial& KitSlot : Row.Mesh->GetStaticMaterials())
+			{
+				const FString SlotName = KitSlot.MaterialSlotName.ToString();
+				ftcore::MassingLookSurface Wear = ftcore::MassingLookSurface::BoardConcrete;
+				const bool bWear = ftcore::massingKitSlotSurface(TCHAR_TO_UTF8(*SlotName), Wear);
+				UMaterialInterface* const WearMat = bWear ? LookSet.Box[static_cast<int32>(Wear)] : nullptr;
+				KitMats.Add(WearMat);
+				KitSlots += FString::Printf(TEXT("%s'%s' %s"), KitSlots.IsEmpty() ? TEXT("") : TEXT(", "), *SlotName,
+					WearMat ? *Utf8(std::string(ftcore::massingLookSurfaceId(Wear))) : TEXT("own"));
+			}
+			KitSurfaced += KitMats.ContainsByPredicate([](const UMaterialInterface* M) { return M != nullptr; }) ? 1 : 0;
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: kit %s: %s slots: %s."), *Label, *Row.Asset, *KitSlots);
+		}
+		Cells.Add(Row.Mesh, KitMats, KitXf, {}, EFTCellKind::NoCollide, KitOpts);
 		if (Row.Mesh->GetPathName().Contains(kNightLampMesh))
 		{
 			LampsAt.Add(KitXf.GetLocation());
@@ -5833,8 +5855,8 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	if (!KitRows.IsEmpty())
 	{
 		UE_LOG(LogForgottenThird, Display,
-			TEXT("FTBuildMassingWorld: kit: %d meshes placed on %d boxes, %d of the meshes with no collider; %d boxes only hidden; %d built boxes left as boxes."),
-			KitPlaced, KitOnBox.Num(), KitNoCollider, KitHidden, BoxesLeft);
+			TEXT("FTBuildMassingWorld: kit: %d meshes placed on %d boxes, %d of the meshes with no collider; %d boxes only hidden; %d built boxes left as boxes; %d with the board-formed slot on the look's board concrete."),
+			KitPlaced, KitOnBox.Num(), KitNoCollider, KitHidden, BoxesLeft, KitSurfaced);
 	}
 	const FString ApartLine = Apart.IsEmpty() ? FString() : FString::Printf(TEXT(" (listed apart, not counted: %s)"), *Apart);
 	const FString SpawnLine =

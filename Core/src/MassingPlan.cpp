@@ -758,6 +758,26 @@ std::string_view massingLookSurfaceId(MassingLookSurface surface) {
 }
 
 namespace {
+// One character of a slot name, folded: ASCII lower case, and '-' and '_' read as a space.
+char kitSlotFold(char c) {
+    if (c == '-' || c == '_') return ' ';
+    if (c >= 'A' && c <= 'Z') return static_cast<char>(c - 'A' + 'a');
+    return c;
+}
+} // namespace
+
+bool massingKitSlotSurface(std::string_view slotName, MassingLookSurface& out) {
+    constexpr std::string_view kBoardSlot = "board formed concrete";
+    if (slotName.size() < kBoardSlot.size()) return false;
+    const std::size_t at = slotName.size() - kBoardSlot.size();
+    for (std::size_t i = 0; i < kBoardSlot.size(); ++i)
+        if (kitSlotFold(slotName[at + i]) != kBoardSlot[i]) return false;
+    if (at > 0 && kitSlotFold(slotName[at - 1]) != ' ') return false; // a word runs into it: not a separator
+    out = MassingLookSurface::BoardConcrete;
+    return true;
+}
+
+namespace {
 
 // "x:y[:z]" (z read and dropped).
 bool lookParsePoint(std::string_view s, MassingVec& out) {

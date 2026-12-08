@@ -325,6 +325,12 @@ FTCORE_API MassingLookSurface massingLookSurface(const MassingBox& box);
 FTCORE_API bool massingLookIsBuilding(MassingLookSurface surface);
 // The surface's id without its world's prefix: "pole_concrete", "paving_slab", ..., "soot_brick".
 FTCORE_API std::string_view massingLookSurfaceId(MassingLookSurface surface);
+// The photographed surface a kit mesh's material slot wears under -Surfaces, by the slot's name alone: a slot whose name
+// is "Board-formed concrete" (case, space, '-' and '_' alike), or ends in it after a separator, as the importer's
+// "<mesh>___" prefix does, wears board concrete, laid in world space as the boxes wear it; out is set and the call is
+// true. Anything after the words (such as ".001"), and any other slot, keeps the mesh's own material: false, out
+// untouched. No allocation.
+FTCORE_API bool massingKitSlotSurface(std::string_view slotName, MassingLookSurface& out);
 
 // A street: its id, its width in metres, its polyline and its kind. A street with pavements has its carriageway
 // (massingCarriageway) down the middle of its width and a pavement `pavement` metres wide along each side of that.
