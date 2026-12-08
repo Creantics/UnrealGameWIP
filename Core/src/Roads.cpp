@@ -3739,14 +3739,16 @@ std::size_t roadCanalBuild(const RoadCanal& canal, const MassingGround& ground, 
             }
         }
         if (width > 12.0) {
-            // Wide water: a ladder in the middle of each end wall too.
+            // Wide water: a ladder in the middle of each end wall too, up to that end wall's own bank: the ground (or
+            // pavement) 0.3 m out past its outer face, mid across. Where that bank is no more than 0.3 m over the water
+            // (the ground past the end lower than the long banks), there is no ladder: exitAt refuses it.
             const double mid = 0.5 * (lo + hi);
             for (int end = 0; end < 2; ++end) {
                 const double u = end == 0 ? sa : sb, o = end == 0 ? -1.0 : 1.0;
-                const double edge = end == 0 ? ua + 0.5 * t : ub - 0.5 * t;
+                const double past = end == 0 ? ua - 0.3 : ub + 0.3;
+                const double endBank = canalBankTop(build, ground, alongY ? RoadPoint{mid, past} : RoadPoint{past, mid});
                 exitAt(alongY ? RoadPoint{mid, u} : RoadPoint{u, mid}, alongY ? RoadPoint{1.0, 0.0} : RoadPoint{0.0, 1.0},
-                       alongY ? RoadPoint{0.0, o} : RoadPoint{o, 0.0}, std::max(behind(false, edge), behind(true, edge)),
-                       RoadExitKind::Ladder, true);
+                       alongY ? RoadPoint{0.0, o} : RoadPoint{o, 0.0}, endBank, RoadExitKind::Ladder, true);
             }
         }
         // The openings: more flights along each long wall until every point of its bank is within kCanalOpeningReach,

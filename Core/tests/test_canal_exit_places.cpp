@@ -19,6 +19,7 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <numbers>
 #include <span>
 #include <sstream>
 #include <string>
@@ -97,6 +98,33 @@ bool parseGrid(std::string_view text, MassingGround& ground) {
            parseNumber(tokens[4], ground.originY) &&
            ground.samplesX > 0 && ground.samplesY > 0 && std::isfinite(ground.spacing) && ground.spacing > 0.0 &&
            std::isfinite(ground.originX) && std::isfinite(ground.originY);
+}
+
+// The highest top of a colliding box-shaped solid whose plan holds (x, y), by Roads.cpp's own slab and top rules
+// (slabHas, topAt); "none" when no such solid stands there.
+std::string highestSolidTop(const RoadBuild& build, double x, double y) {
+    double best = -std::numeric_limits<double>::infinity();
+    const RoadSolid* who = nullptr;
+    for (const RoadSolid& solid : build.solids) {
+        if (!solid.collide || solid.shape != RoadShape::Cube) continue;
+        const MassingFoot foot = massingBoxFoot(solid.box);
+        const double turn = foot.rot * std::numbers::pi / 180.0;
+        const double dx = x - foot.x, dy = y - foot.y;
+        const double u = dx * std::cos(turn) + dy * std::sin(turn), w = -dx * std::sin(turn) + dy * std::cos(turn);
+        if (std::abs(u) >= foot.hx || std::abs(w) >= foot.hy) continue;
+        const MassingBox& box = solid.box;
+        const double top = box.sloped && box.sx > 0.0 ? box.slopeFrom + (box.slopeTo - box.slopeFrom) * (u / box.sx + 0.5)
+                                                       : box.z1 + box.riseU * u + box.riseW * w;
+        if (top > best) {
+            best = top;
+            who = &solid;
+        }
+    }
+    if (who == nullptr) return "none";
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::setprecision(15) << best << " (" << who->box.id << ", " << who->box.kind << ')';
+    return text.str();
 }
 
 std::string envText(const char* name) {
@@ -208,6 +236,67 @@ TEST_CASE("canal exits: places on a made-up canal") {
     }
 }
 
+TEST_CASE("canal exits: an end wall's ladder climbs to that end's own bank") {
+    // Water 18 m wide between the walls, so each end wall gets a ladder. The long banks stand 3.0 m high. Past the
+    // low end the ground is 0.5 m, under the water's surface + 0.3: no ladder there. Past the high end it is 5.0 m,
+    // over both long banks: that ladder's top is 5.0, not the long banks' 3.0. Both ways along.
+    constexpr double kSpacing = 0.25, kOrigin = -5.0, kLength = 60.0, kAcross = 20.0;
+    constexpr double kLongBank = 3.0, kLowEnd = 0.5, kHighEnd = 5.0;
+    constexpr std::size_t kAlong = 281, kSide = 121; // -5 to 65 and -5 to 25, every 0.25 m
+    const auto encode = [](double z) { return static_cast<std::uint16_t>(32768.0 + z * 128.0); };
+    for (const bool alongY : {false, true}) {
+        CAPTURE(alongY);
+        const std::size_t samplesX = alongY ? kSide : kAlong, samplesY = alongY ? kAlong : kSide;
+        std::vector<std::uint16_t> heights(samplesX * samplesY);
+        for (std::size_t r = 0; r < samplesY; ++r) {
+            for (std::size_t c = 0; c < samplesX; ++c) {
+                const double along = kOrigin + kSpacing * static_cast<double>(alongY ? r : c);
+                const double z = along < -0.1 ? kLowEnd : (along > kLength + 0.1 ? kHighEnd : kLongBank);
+                heights[r * samplesX + c] = encode(z);
+            }
+        }
+        const MassingGround ground{heights.data(), samplesX, samplesY, kSpacing, kOrigin, kOrigin};
+        RoadCanal canal;
+        canal.id = "TEST-WIDE";
+        canal.x1 = alongY ? kAcross : kLength;
+        canal.y1 = alongY ? kLength : kAcross;
+        canal.floorZ = 0.0;
+        canal.waterZ = 0.75;
+        canal.exitEvery = 20.0;
+        RoadBuild build;
+        roadCanalBuild(canal, ground, build);
+
+        std::size_t lowEnd = 0, highEnd = 0;
+        std::array<std::size_t, 2> longWalls{};
+        for (const RoadWaterExit& exit : build.exits) {
+            CAPTURE(exit.id);
+            const double outAlong = alongY ? exit.outY : exit.outX, outAcross = alongY ? exit.outX : exit.outY;
+            if (outAlong != 0.0) {
+                REQUIRE(outAcross == 0.0);
+                CHECK(exit.kind == RoadExitKind::Ladder);
+                if (outAlong < 0.0) {
+                    ++lowEnd;
+                } else {
+                    ++highEnd;
+                    // The top is the high end's own ground, and the lead stands past the end wall over it.
+                    CHECK(exit.topZ == doctest::Approx(kHighEnd));
+                    CHECK((alongY ? exit.topY : exit.topX) > kLength);
+                    CHECK((alongY ? exit.topX : exit.topY) == doctest::Approx(0.5 * kAcross));
+                }
+            } else {
+                ++longWalls[outAcross > 0.0 ? 1u : 0u];
+                // The long walls' ways out keep their own bank.
+                CHECK(exit.topZ == doctest::Approx(kLongBank));
+            }
+        }
+        CHECK(lowEnd == 0u);
+        CHECK(highEnd == 1u);
+        // 58 m of bank between the end walls at a way out every 20 m: three on each long wall, as before.
+        CHECK(longWalls[0] == 3u);
+        CHECK(longWalls[1] == 3u);
+    }
+}
+
 TEST_CASE("canal exits: print the places of a road network table") {
     const std::string roadsPath = envText("FTCORE_CANAL_EXITS_ROADS");
     if (roadsPath.empty()) {
@@ -286,6 +375,19 @@ TEST_CASE("canal exits: print the places of a road network table") {
                 output << "ladder " << exit.id << " topZ=" << exit.topZ
                        << " waterOverFloorAtFoot=" << canal->waterZ - bed << '\n';
             }
+            // What the lead stands on: the highest solid top and the ground under the top point, and under the
+            // landing 0.6 m farther out (where the rescue sets the lead down).
+            const auto groundAt = [&](double x, double y) {
+                return ground.grid == nullptr ? 0.0
+                                              : massingGroundAt(ground.grid, ground.samplesX, ground.samplesY,
+                                                                ground.spacing, ground.originX, ground.originY, x, y);
+            };
+            const double landX = exit.topX + 0.6 * exit.outX, landY = exit.topY + 0.6 * exit.outY;
+            output << "under " << exit.id << " top=(" << exit.topX << ',' << exit.topY
+                   << ") solid=" << highestSolidTop(build, exit.topX, exit.topY)
+                   << " ground=" << groundAt(exit.topX, exit.topY) << " landing=(" << landX << ',' << landY
+                   << ") solid=" << highestSolidTop(build, landX, landY) << " ground=" << groundAt(landX, landY)
+                   << '\n';
         }
         for (const RoadCanal& canal : canals)
             output << "canal " << canal.id << " roadCanalOpeningWorst=" << roadCanalOpeningWorst(canal, build) << '\n';
