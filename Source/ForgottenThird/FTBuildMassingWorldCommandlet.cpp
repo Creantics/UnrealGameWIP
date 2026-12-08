@@ -127,6 +127,13 @@ constexpr double kSeaDiveSouthY = 620.0;
 constexpr double kSeaDiveNorthY = 720.0;
 // How far (cm) the entry and a goal may lie from the navmesh and still count as on it.
 const FVector kNavProjectExtent(300.0, 300.0, 600.0);
+// How far (m) a goal's projection onto the navmesh may lie from the goal and still be the goal: across, and up or down.
+// The box above is wide so a goal is found at all. Across: the navmesh stands back the agent's radius (35 cm) and up to
+// one cell (19 cm) from every edge, so a goal by a wall meets its own floor up to 0.54 m off. Vertical: a goal's
+// height over its floor may be up to about 0.5 m. A projection past either met another floor, a deck or a bed, and
+// is its own outcome, "projected", not "reached".
+constexpr double kNavGoalSlackAcross = 0.60;
+constexpr double kNavGoalSlackVertical = 0.75;
 // The frontage's keep-clear in navmesh terms (m): the agent's radius (35 cm) and one cell of the coarsest resolution (38
 // cm, Config/DefaultEngine.ini), so the navmesh, cut back by the radius around a blocker, still meets every door, lane
 // mouth, goal and district spawn. CheckBlockerNav holds it against the built navmesh's own radius and cells.
@@ -1382,13 +1389,14 @@ FString ActorDump(UWorld* World, int32& Rows)
 // What the reach check's path queries came back with, for its summary line.
 struct FReachTally
 {
-	int32 Reached = 0, Full = 0, Partial = 0, NoPath = 0, OffMesh = 0, AtEntry = 0, LimitHit = 0;
+	int32 Reached = 0, Full = 0, Partial = 0, NoPath = 0, OffMesh = 0, AtEntry = 0, LimitHit = 0, Projected = 0;
 };
 
 FString ReachLine(const TCHAR* What, const FReachTally& Tally, int32 Of)
 {
-	return FString::Printf(TEXT("%s %d of %d reached (%d full paths, %d at the entry; %d partial, %d no path, %d off the navmesh; the node limit hit on %d)"),
-		What, Tally.Reached, Of, Tally.Full, Tally.AtEntry, Tally.Partial, Tally.NoPath, Tally.OffMesh, Tally.LimitHit);
+	return FString::Printf(TEXT("%s %d of %d reached (%d full paths, %d at the entry; %d projected past %.2f m across or %.2f m vertical, %d partial, "
+		"%d no path, %d off the navmesh; the node limit hit on %d)"), What, Tally.Reached, Of, Tally.Full, Tally.AtEntry, Tally.Projected,
+		kNavGoalSlackAcross, kNavGoalSlackVertical, Tally.Partial, Tally.NoPath, Tally.OffMesh, Tally.LimitHit);
 }
 
 // The navmesh's walkable area across, m2: every poly of every tile, fanned from its first corner. A control on the
@@ -1610,6 +1618,14 @@ bool WalkFromEntry(UNavigationSystemV1& Nav, const ANavigationData& NavData, con
 {
 	FNavLocation To;
 	const bool bOnMesh = Nav.ProjectPointToNavigation(Cm(ftcore::massingEnginePoint(Side, X, Y, Z)), To, kNavProjectExtent, &NavData);
+	// Engine cm back to the plan's metres, for the log; and where the goal met the navmesh, and how far off.
+	const auto PlanOf = [Side](const FVector& At) { return FVector(At.X / 100.0 + Side * 0.5, Side * 0.5 - At.Y / 100.0, At.Z / 100.0); };
+	const FVector Met = bOnMesh ? PlanOf(To.Location) : FVector::ZeroVector;
+	const double Across = bOnMesh ? FVector2D::Distance(FVector2D(Met.X, Met.Y), FVector2D(X, Y)) : 0.0;
+	const double Vertical = bOnMesh ? Met.Z - Z : 0.0;
+	const bool bProjected = bOnMesh && (Across > kNavGoalSlackAcross || FMath::Abs(Vertical) > kNavGoalSlackVertical);
+	const FString Where = bOnMesh ? FString::Printf(TEXT("projected to (%.1f, %.1f, %+.1f), %.2f m across, %+.2f m vertical"), Met.X, Met.Y,
+		Met.Z, Across, Vertical) : FString();
 	// A point on the entry's own spot: the engine answers with a one-point path, which is not a valid one.
 	const bool bAtEntry = bOnMesh && FVector::Dist(From.Location, To.Location) < 100.0;
 	FPathFindingResult Route;
@@ -1621,23 +1637,27 @@ bool WalkFromEntry(UNavigationSystemV1& Nav, const ANavigationData& NavData, con
 	const bool bPath = Route.IsSuccessful() && Route.Path.IsValid() && Route.Path->IsValid();
 	const bool bFull = bPath && !Route.Path->IsPartial();
 	const bool bLimit = Route.Path.IsValid() && Route.Path->DidSearchReachedLimit();
-	const bool bReached = bAtEntry || bFull;
+	const bool bReached = !bProjected && (bAtEntry || bFull);
+	Tally.Projected += bProjected ? 1 : 0;
 	Tally.Reached += bReached ? 1 : 0;
-	Tally.AtEntry += bAtEntry ? 1 : 0;
-	Tally.Full += bFull ? 1 : 0;
-	Tally.Partial += bPath && !bFull ? 1 : 0;
-	Tally.NoPath += bOnMesh && !bAtEntry && !bPath ? 1 : 0;
+	Tally.AtEntry += !bProjected && bAtEntry ? 1 : 0;
+	Tally.Full += !bProjected && bFull ? 1 : 0;
+	Tally.Partial += !bProjected && bPath && !bFull ? 1 : 0;
+	Tally.NoPath += !bProjected && bOnMesh && !bAtEntry && !bPath ? 1 : 0;
 	Tally.OffMesh += bOnMesh ? 0 : 1;
 	Tally.LimitHit += bLimit ? 1 : 0;
 	const FString Query = !bOnMesh || bAtEntry
 		? FString(TEXT("no query"))
 		: FString::Printf(TEXT("query %s, node limit %s"), bFull ? TEXT("full") : bPath ? TEXT("partial") : TEXT("none"), bLimit ? TEXT("hit") : TEXT("not hit"));
-	// Engine cm back to the plan's metres, for the log.
-	const auto PlanOf = [Side](const FVector& At) { return FVector(At.X / 100.0 + Side * 0.5, Side * 0.5 - At.Y / 100.0, At.Z / 100.0); };
-	if (bReached)
+	if (bProjected)
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %s (%.0f, %.0f, %+.0f): reached, %.0f m of path; %s."), *What, X, Y, Z,
-			bAtEntry ? 0.0 : Route.Path->GetLength() / 100.0, *Query);
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: %s (%.0f, %.0f, %+.0f): %s, past %.2f m across or %.2f m vertical; not counted as "
+			"reached; %s."), *What, X, Y, Z, *Where, kNavGoalSlackAcross, kNavGoalSlackVertical, *Query);
+	}
+	else if (bReached)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %s (%.0f, %.0f, %+.0f): reached, %.0f m of path; %s; %s."), *What, X, Y, Z,
+			bAtEntry ? 0.0 : Route.Path->GetLength() / 100.0, *Where, *Query);
 	}
 	else if (!bOnMesh)
 	{
@@ -1645,8 +1665,7 @@ bool WalkFromEntry(UNavigationSystemV1& Nav, const ANavigationData& NavData, con
 	}
 	else
 	{
-		// Where the point met the navmesh, and where the nearest path from the entry stops short of it.
-		const FVector Met = PlanOf(To.Location);
+		// Where the point met the navmesh (Met, above), and where the nearest path from the entry stops short of it.
 		FString Stop = TEXT("no path at all");
 		if (bPath && Route.Path->GetPathPoints().Num() > 0)
 		{
