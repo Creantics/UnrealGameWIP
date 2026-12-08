@@ -316,4 +316,33 @@ FTCORE_API bool waterDiveAir(const WaterFile& file, int volume, const std::vecto
 FTCORE_API bool waterFileBodies(const WaterFile& file, const std::vector<MassingBox>& boxes, int state, WaterBodies& out,
                                 std::string* error = nullptr);
 
+// The grid the build reads a volume's ways out on: the same 1 m that checkWaterFile reads them on.
+inline constexpr double kWaterBuildCellM = 1.0;
+
+// What waterBuildRows added: bodies (one per wet reach row), ways out (ladders on walls, and own exits [x, y] given a
+// top by the ladder rule), and the laid points left out because another volume's way out already stands within
+// kWaterTouchM of the same foot.
+struct WaterBuildCount {
+    std::size_t bodies = 0;
+    std::size_t ladders = 0;
+    std::size_t own = 0;
+    std::size_t shared = 0;
+};
+
+// A world's water file as the build's swim water for one story state, named as the file names it: the whole file is
+// checked first (checkWaterFile, every state, with the ladder rule's world when given), and any fault refuses the
+// build. Then waterFileBodies' rows for the state, and, with the ladder rule's world, each volume live in the state
+// lays its ways out as waterLaidLadders lays them, on the same grid as the check: a ladder faces out of the water; an own
+// exit faces from its foot to the top the rule gave it. Each is a WaterExit (kind Ladder) in the plan frame, as the
+// bodies are; the caller takes both to the engine's frame. Without the world, no way out is laid (bodies only).
+// All or nothing: on false, `out` is as it was, and `faults` has one line per fault (the check's own, a state not in
+// the file, an own exit whose top is at its foot, or the set's room for bodies or ways out). One exception: a water row
+// with no footprint (its box's sx or sy not over 0). checkWaterFile reads a row's presence and kind, not its size, so
+// such a row reaches waterFileBodies, which stops at it ("bodies: a water row has no footprint") with the rows before it
+// already in `out`. The massing table's reader refuses such a row (sx and sy must be > 0), so only a table made some
+// other way can hold one. Allocates (build time).
+FTCORE_API bool waterBuildRows(const WaterFile& file, const std::vector<MassingBox>& boxes, std::string_view state,
+                               const WaterLadderWorld* ladders, WaterBodies& out, std::vector<std::string>& faults,
+                               WaterBuildCount* count = nullptr);
+
 } // namespace ftcore

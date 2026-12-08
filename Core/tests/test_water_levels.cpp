@@ -1101,3 +1101,198 @@ TEST_CASE("water: a ladder slot whose middle gets no top takes the nearest wall 
     CHECK(w.laddersDropped == 0);
     CHECK(w.ladders == laid.size());
 }
+
+// The build's water (waterBuildRows), on the made-up river and pond above.
+
+TEST_CASE("water build: a clean file in one state gives the director's bodies, and no way out without the ladder world") {
+    const WaterFile f = load();
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    WaterBuildCount c;
+    const bool ok = waterBuildRows(f, table(), "calm", nullptr, set, faults, &c);
+    for (const std::string& s : faults) MESSAGE(s);
+    REQUIRE(ok);
+    CHECK(faults.empty());
+    CHECK(set.count() == 4);
+    CHECK(c.bodies == 4);
+    CHECK(set.exitCount() == 0);
+    CHECK(c.ladders == 0);
+    CHECK(c.own == 0);
+    // The same rows as waterFileBodies gives the state, at its levels.
+    float s = 0.f;
+    REQUIRE(set.surfaceHeight({0.f, 0.f}, 0.f, s));
+    CHECK(s == doctest::Approx(0.4f));
+    CHECK(set.body(static_cast<std::size_t>(set.bodyAt({40.f, 0.f}))).kind == WaterKind::Canal);
+    // The pond's dive area: its deepAllowed dive's circle, by its bounding square.
+    CHECK(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).divesAt({0.f, 42.f}));
+    CHECK_FALSE(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).divesAt({9.f, 49.f}));
+}
+
+TEST_CASE("water build: a reach dry in the state gives no body") {
+    const WaterFile f = load();
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    WaterBuildCount c;
+    REQUIRE(waterBuildRows(f, table(), "drained", nullptr, set, faults, &c));
+    CHECK(c.bodies == 3);
+    CHECK(set.count() == 3);
+    CHECK(set.bodyAt({80.f, 0.f}) == -1); // r3 is dry in drained
+    CHECK(set.bodyAt({40.f, 0.f}) >= 0);
+}
+
+TEST_CASE("water build: a state not in the file, or any fault in the file, refuses it with nothing added") {
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    CHECK_FALSE(waterBuildRows(load(), table(), "flood", nullptr, set, faults));
+    CHECK(has(faults, "state: flood is not one of the file's states"));
+    CHECK(set.count() == 0);
+    // A fault in another state than the one built still refuses: the whole file is checked.
+    const std::string under = replaced(replaced(kFile, R"("calm": 0, "drained": 0 })", R"("calm": 0, "drained": 0.2 })"),
+                                       R"("startPost": [2, 45, 0.5])", R"("startPost": [2, 45, 0.1])");
+    faults.clear();
+    CHECK_FALSE(waterBuildRows(load(under), table(), "calm", nullptr, set, faults));
+    CHECK(has(faults, "volumes.dive1: the startPost is under the water in drained"));
+    CHECK(set.count() == 0);
+    CHECK(set.exitCount() == 0);
+    // A row named in the file and missing from the table.
+    std::vector<MassingBox> short3 = table();
+    short3.erase(short3.begin() + 2); // W3
+    faults.clear();
+    CHECK_FALSE(waterBuildRows(load(), short3, "calm", nullptr, set, faults));
+    CHECK(has(faults, "row W3 is not in the boxes table"));
+    CHECK(set.count() == 0);
+}
+
+TEST_CASE("water build: a volume live in one state dives in that state only") {
+    const std::string under = replaced(replaced(kFile, R"("calm": 0, "drained": 0 })", R"("calm": 0, "drained": 0.2 })"),
+                                       R"("startPost": [2, 45, 0.5])", R"("startPost": [2, 45, 0.1])");
+    const WaterFile f = load(replaced(under, R"("exits": [[0, 50]])", R"("exits": [[0, 50]], "states": ["calm"])"));
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    REQUIRE(waterBuildRows(f, table(), "calm", nullptr, set, faults));
+    CHECK(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).swimDeep);
+    set.reset();
+    REQUIRE(waterBuildRows(f, table(), "drained", nullptr, set, faults));
+    CHECK_FALSE(set.body(static_cast<std::size_t>(set.bodyAt({0.f, 40.f}))).swimDeep);
+    CHECK(faults.empty());
+}
+
+TEST_CASE("water build: with the ladder world, the ways out are the laid ladders, each facing out to its top") {
+    // The dive's own exit is taken out, so every way out here is a ladder laid on a wall.
+    const WaterFile f = load(replaced(kFile, R"("circle": [0, 42, 6], "exits": [[0, 50]])", R"("circle": [0, 42, 6])"));
+    const std::vector<MassingBox> t = table();
+    const std::vector<WaterSolid> none;
+    const WaterLadderWorld banked{&none, groundOutsideCanal, nullptr};
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    WaterBuildCount c;
+    const bool ok = waterBuildRows(f, t, "calm", &banked, set, faults, &c);
+    for (const std::string& s : faults) MESSAGE(s);
+    REQUIRE(ok);
+    CHECK(c.bodies == 4);
+    // What waterLaidLadders lays for each volume live in calm, a foot within kWaterTouchM of one already taken left out.
+    std::vector<WaterLaidLadder> all, laid;
+    std::string error;
+    for (std::size_t vi = 0; vi < f.volumes.size(); ++vi) {
+        REQUIRE_MESSAGE(waterLaidLadders(f, static_cast<int>(vi), t, 0, kWaterBuildCellM, banked, laid, &error), error);
+        for (const WaterLaidLadder& l : laid) {
+            bool taken = false;
+            for (const WaterLaidLadder& a : all)
+                if (std::hypot(a.footX - l.footX, a.footY - l.footY) <= kWaterTouchM) taken = true;
+            if (!taken) all.push_back(l);
+        }
+    }
+    REQUIRE(!all.empty());
+    CHECK(set.exitCount() == all.size());
+    CHECK(c.ladders == all.size());
+    CHECK(c.own == 0);
+    for (std::size_t i = 0; i < set.exitCount() && i < all.size(); ++i) {
+        const WaterExit& e = set.exit(i);
+        CHECK(e.kind == WaterExitKind::Ladder);
+        CHECK(e.foot.x == doctest::Approx(all[i].footX));
+        CHECK(e.foot.y == doctest::Approx(all[i].footY));
+        CHECK(e.topZ == doctest::Approx(all[i].top.z));
+        CHECK(e.topZ == doctest::Approx(1.0f)); // the made-up bank
+        CHECK(std::hypot(e.out.x, e.out.y) == doctest::Approx(1.0f));
+        CHECK(e.out.x == doctest::Approx(all[i].outX));
+        CHECK(e.out.y == doctest::Approx(all[i].outY));
+    }
+    // Built again into the same set, every way out and every body is laid a second time: the set is the caller's, it
+    // holds both builds, and the touch rule reads only the ways out of the build in hand.
+    faults.clear();
+    REQUIRE(waterBuildRows(f, t, "calm", &banked, set, faults));
+    CHECK(set.exitCount() == 2 * all.size());
+    CHECK(set.count() == 8);
+}
+
+TEST_CASE("water build: the fixture's own exit, kept, through the ladder world: each own exit's top lies off its foot and its out is a unit") {
+    // The unchanged fixture: the dive keeps its own exit [0, 50]. The same made-up bank as above.
+    const WaterFile f = load();
+    const std::vector<MassingBox> t = table();
+    const std::vector<WaterSolid> none;
+    const WaterLadderWorld banked{&none, groundOutsideCanal, nullptr};
+    static WaterBodies set;
+    set.reset();
+    std::vector<std::string> faults;
+    WaterBuildCount c;
+    const bool ok = waterBuildRows(f, t, "calm", &banked, set, faults, &c);
+    for (const std::string& s : faults) MESSAGE(s);
+    MESSAGE("own " << c.own << ", ladders " << c.ladders << ", shared " << c.shared << ", bodies " << c.bodies);
+    REQUIRE(ok);
+    // What waterBuildRows lays, in its order (volumes live in calm, a foot within kWaterTouchM of one taken left out),
+    // to tell each own exit from the ladders.
+    std::vector<WaterLaidLadder> all, laid;
+    std::string error;
+    for (std::size_t vi = 0; vi < f.volumes.size(); ++vi) {
+        if (!f.volumes[vi].liveIn(0)) continue;
+        REQUIRE_MESSAGE(waterLaidLadders(f, static_cast<int>(vi), t, 0, kWaterBuildCellM, banked, laid, &error), error);
+        for (const WaterLaidLadder& l : laid) {
+            bool taken = false;
+            for (const WaterLaidLadder& a : all)
+                if (std::hypot(a.footX - l.footX, a.footY - l.footY) <= kWaterTouchM) taken = true;
+            if (!taken) all.push_back(l);
+        }
+    }
+    REQUIRE(set.exitCount() == all.size());
+    std::size_t own = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (!all[i].own) continue;
+        ++own;
+        const WaterExit& e = set.exit(i);
+        MESSAGE("own exit " << own << ": foot (" << e.foot.x << ", " << e.foot.y << "), top (" << e.top.x << ", " << e.top.y << ", "
+                            << e.topZ << "), out (" << e.out.x << ", " << e.out.y << ")");
+        CHECK(std::hypot(e.out.x, e.out.y) == doctest::Approx(1.0f));
+        CHECK(std::hypot(e.top.x - e.foot.x, e.top.y - e.foot.y) > 1e-6f);
+    }
+    CHECK(own == c.own);
+}
+
+TEST_CASE("water build: past the set's room for bodies or ways out, refused with nothing added") {
+    const WaterFile f = load(replaced(kFile, R"("circle": [0, 42, 6], "exits": [[0, 50]])", R"("circle": [0, 42, 6])"));
+    static WaterBodies set;
+    set.reset();
+    for (std::size_t i = 0; i < kWaterMaxBodies - 2; ++i) REQUIRE(set.add(waterSea(1000.f + static_cast<float>(i), 0.f, -5.f)));
+    std::vector<std::string> faults;
+    CHECK_FALSE(waterBuildRows(f, table(), "calm", nullptr, set, faults));
+    CHECK(has(faults, "bodies: 4 water rows in this state; the set holds 2 more"));
+    CHECK(set.count() == kWaterMaxBodies - 2);
+    // The ways out: a set already full of them takes no more, and no body is added either.
+    set.reset();
+    WaterExit e;
+    e.foot = {500.f, 500.f};
+    e.top = {501.f, 500.f};
+    e.out = {1.f, 0.f};
+    for (std::size_t i = 0; i < kWaterMaxExits; ++i) REQUIRE(set.addExit(e));
+    const std::vector<WaterSolid> none;
+    const WaterLadderWorld banked{&none, groundOutsideCanal, nullptr};
+    faults.clear();
+    CHECK_FALSE(waterBuildRows(f, table(), "calm", &banked, set, faults));
+    CHECK(has(faults, "ways out in calm; the set holds 0 more"));
+    CHECK(set.count() == 0);
+    CHECK(set.exitCount() == kWaterMaxExits);
+}

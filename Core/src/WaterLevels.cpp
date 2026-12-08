@@ -1381,4 +1381,80 @@ bool waterFileBodies(const WaterFile& file, const std::vector<MassingBox>& boxes
     return true;
 }
 
+bool waterBuildRows(const WaterFile& file, const std::vector<MassingBox>& boxes, std::string_view state,
+                    const WaterLadderWorld* ladders, WaterBodies& out, std::vector<std::string>& faults, WaterBuildCount* count) {
+    WaterBuildCount made;
+    const int s = file.stateIndex(state);
+    if (s < 0) {
+        faults.push_back("state: " + std::string(state) + " is not one of the file's states");
+        return false;
+    }
+    if (!checkWaterFile(file, boxes, faults, ladders)) return false;
+    std::vector<WaterExit> exits;
+    bool clean = true;
+    if (ladders) {
+        std::vector<WaterLaidLadder> laid;
+        for (std::size_t vi = 0; vi < file.volumes.size(); ++vi) {
+            const WaterVolume& v = file.volumes[vi];
+            if (!v.liveIn(s)) continue;
+            std::string why;
+            if (!waterLaidLadders(file, static_cast<int>(vi), boxes, s, kWaterBuildCellM, *ladders, laid, &why)) {
+                faults.push_back("volumes." + v.id + ": " + why);
+                return false;
+            }
+            for (const WaterLaidLadder& l : laid) {
+                double ox = l.outX, oy = l.outY;
+                if (ox == 0.0 && oy == 0.0) {
+                    ox = l.top.x - l.footX;
+                    oy = l.top.y - l.footY;
+                }
+                const double len = std::sqrt(ox * ox + oy * oy);
+                if (!(len > 1e-6)) {
+                    faults.push_back("volumes." + v.id + ": the own exit at (" + std::to_string(l.footX) + ", " + std::to_string(l.footY) +
+                                     ") has its top at its foot, so no way out's direction");
+                    clean = false;
+                    continue;
+                }
+                bool taken = false;
+                for (const WaterExit& had : exits) {
+                    const double dx = static_cast<double>(had.foot.x) - l.footX, dy = static_cast<double>(had.foot.y) - l.footY;
+                    if (dx * dx + dy * dy <= kWaterTouchM * kWaterTouchM) {
+                        taken = true;
+                        break;
+                    }
+                }
+                if (taken) {
+                    ++made.shared;
+                    continue;
+                }
+                WaterExit e;
+                e.kind = WaterExitKind::Ladder;
+                e.foot = {static_cast<float>(l.footX), static_cast<float>(l.footY)};
+                e.top = {static_cast<float>(l.top.x), static_cast<float>(l.top.y)};
+                e.topZ = static_cast<float>(l.top.z);
+                e.out = {static_cast<float>(ox / len), static_cast<float>(oy / len)};
+                exits.push_back(e);
+                if (l.own) ++made.own;
+                else ++made.ladders;
+            }
+        }
+    }
+    if (!clean) return false;
+    if (out.exitCount() + exits.size() > kWaterMaxExits) {
+        faults.push_back("the water file lays " + std::to_string(exits.size()) + " ways out in " + std::string(state) + "; the set holds " +
+                         std::to_string(kWaterMaxExits - out.exitCount()) + " more");
+        return false;
+    }
+    const std::size_t before = out.count();
+    std::string error;
+    if (!waterFileBodies(file, boxes, s, out, &error)) {
+        faults.push_back("bodies: " + error);
+        return false;
+    }
+    made.bodies = out.count() - before;
+    for (const WaterExit& e : exits) out.addExit(e); // room and direction checked above: none is refused
+    if (count) *count = made;
+    return true;
+}
+
 } // namespace ftcore
