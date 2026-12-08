@@ -442,6 +442,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_delete_guard.cpp
         tests/test_massing_props.cpp
         tests/test_massing_dress.cpp
+        tests/test_massing_wall_dress.cpp
         tests/test_massing_layout.cpp
         tests/test_window_interior.cpp
         tests/test_window_facade.cpp

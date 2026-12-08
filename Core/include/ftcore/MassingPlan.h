@@ -321,6 +321,34 @@ enum class MassingLookSurface : std::uint8_t {
 inline constexpr std::size_t kMassingLookSurfaceCount = 12;
 // Decided from the box's src, kind, id prefix and row alone. No allocation.
 FTCORE_API MassingLookSurface massingLookSurface(const MassingBox& box);
+
+// The coping and plinth dimensions and their limits, in metres.
+inline constexpr double kMassingWallCopingHeight = 0.06;
+inline constexpr double kMassingWallCopingOverhang = 0.03;
+inline constexpr double kMassingWallCopingMinHeight = 0.6;
+inline constexpr double kMassingWallCopingMaxThickness = 0.5;
+inline constexpr double kMassingWallPlinthHeight = 0.15;
+inline constexpr double kMassingWallPlinthMinHeight = 1.2;
+
+// One entry per share of the wall surface mix.
+inline constexpr std::array kMassingWallSurfaces{
+    MassingLookSurface::PoleConcrete, MassingLookSurface::PoleConcrete,
+    MassingLookSurface::PoleConcrete, MassingLookSurface::PoleConcrete,
+    MassingLookSurface::BuildingTile, MassingLookSurface::BuildingTile,
+    MassingLookSurface::BuildingBoard, MassingLookSurface::BuildingBoard,
+    MassingLookSurface::BuildingA, MassingLookSurface::BuildingB,
+};
+
+struct MassingWallDress {
+    MassingLookSurface surface;
+    double copingHeight;
+    double copingOverhang;
+    double plinthHeight;
+};
+
+// Dresses invented walls by row. Other boxes keep their usual surface with zero coping and plinth.
+// No allocation.
+FTCORE_API MassingWallDress massingWallDress(const MassingBox& box);
 // The surface is one of the building finishes (BuildingA .. BuildingBoard). No allocation.
 FTCORE_API bool massingLookIsBuilding(MassingLookSurface surface);
 // The surface's id without its world's prefix: "pole_concrete", "paving_slab", ..., "soot_brick".

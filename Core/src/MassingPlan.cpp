@@ -735,6 +735,23 @@ MassingLookSurface massingLookSurface(const MassingBox& box) {
     return MassingLookSurface::BuildingC;
 }
 
+MassingWallDress massingWallDress(const MassingBox& box) {
+    if (box.source != MassingSource::Invented || box.kind != "wall")
+        return {massingLookSurface(box), 0.0, 0.0, 0.0};
+
+    // Use the high half of the row hash, as for building finishes.
+    const auto pick = (lookHash(box.row) >> 16) % kMassingWallSurfaces.size();
+    const double height = box.z1 - box.z0;
+    const double thickness = std::min(box.sx, box.sy);
+    const bool hasCoping = height >= kMassingWallCopingMinHeight && thickness <= kMassingWallCopingMaxThickness;
+    return {
+        kMassingWallSurfaces[pick],
+        hasCoping ? kMassingWallCopingHeight : 0.0,
+        hasCoping ? kMassingWallCopingOverhang : 0.0,
+        height >= kMassingWallPlinthMinHeight ? kMassingWallPlinthHeight : 0.0,
+    };
+}
+
 bool massingLookIsBuilding(MassingLookSurface surface) {
     return surface >= MassingLookSurface::BuildingA && surface <= MassingLookSurface::BuildingBoard;
 }
