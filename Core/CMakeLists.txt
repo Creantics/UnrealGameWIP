@@ -475,6 +475,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_water_bodies.cpp
         tests/test_wet_prints.cpp
         tests/test_water_exits.cpp
+        tests/test_canal_exit_places.cpp
         tests/test_water_loco.cpp
         tests/test_water_follow.cpp
         tests/test_held_up_jump.cpp
