@@ -7,6 +7,7 @@
 #include "CollisionShape.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 
 namespace
 {
@@ -25,6 +26,14 @@ constexpr float kProbeFacing = 0.8f;
 constexpr float kCatchHeights[] = {-60.f, 0.f, 60.f, 120.f};
 constexpr float kCatchReach = 300.f;
 constexpr float kCatchBelow = 120.f;
+// A walls-table hidden wall (FTBuildMassingWorldCommandlet.cpp :143 lays it with this actor tag, byte for byte): the
+// probe finds it (InvisibleWall is world-static) but takes no face, top, depth or landing floor from it.
+const FName kHiddenWallTag(TEXT("FTHiddenWall"));
+bool IsHiddenWall(const FHitResult& Hit)
+{
+	const AActor* Actor = Hit.GetActor();
+	return Actor && Actor->ActorHasTag(kHiddenWallTag);
+}
 }
 
 bool FTTraversalProbe::Probe(const UWorld& World, const FCollisionQueryParams& Query, const FVector& Feet, const FVector& Fwd, float Radius,
@@ -57,6 +66,14 @@ bool FTTraversalProbe::Probe(const UWorld& World, const FCollisionQueryParams& Q
 	{
 		return false;
 	}
+	if (IsHiddenWall(Wall))
+	{
+		if (OutBlocker)
+		{
+			*OutBlocker = true;
+		}
+		return false;
+	}
 	// A blocker (a frontage piece's invisible collider, world-dynamic, so the traces above pass it) nearer than the wall
 	// stands in the way: no climb onto the wall behind it.
 	const FCollisionObjectQueryParams Dynamic(ECC_WorldDynamic);
@@ -86,6 +103,14 @@ bool FTTraversalProbe::Probe(const UWorld& World, const FCollisionQueryParams& Q
 	{
 		return false;
 	}
+	if (IsHiddenWall(Top))
+	{
+		if (OutBlocker)
+		{
+			*OutBlocker = true;
+		}
+		return false;
+	}
 	const double TopZ = Top.ImpactPoint.Z;
 	// Its depth: on along the top while it stays level, as far as standing on it needs.
 	float Depth = 0.f;
@@ -93,7 +118,7 @@ bool FTTraversalProbe::Probe(const UWorld& World, const FCollisionQueryParams& Q
 	{
 		const FVector At = Feet + In * (Distance + D);
 		FHitResult Hit;
-		if (!Trace(FVector(At.X, At.Y, TopZ + kTopTolerance), FVector(At.X, At.Y, TopZ - kTopTolerance), Hit))
+		if (!Trace(FVector(At.X, At.Y, TopZ + kTopTolerance), FVector(At.X, At.Y, TopZ - kTopTolerance), Hit) || IsHiddenWall(Hit))
 		{
 			break;
 		}
@@ -112,7 +137,7 @@ bool FTTraversalProbe::Probe(const UWorld& World, const FCollisionQueryParams& Q
 		}
 		const FVector Beyond = Feet + In * (Distance + Depth + kBackGap);
 		FHitResult Floor;
-		if (Trace(FVector(Beyond.X, Beyond.Y, TopZ + kTopTolerance), FVector(Beyond.X, Beyond.Y, Feet.Z - Tuning.maxDrop - 20.0), Floor) && Level(Floor))
+		if (Trace(FVector(Beyond.X, Beyond.Y, TopZ + kTopTolerance), FVector(Beyond.X, Beyond.Y, Feet.Z - Tuning.maxDrop - 20.0), Floor) && Level(Floor) && !IsHiddenWall(Floor))
 		{
 			Out.backFloor = true;
 			Out.backHeight = static_cast<float>(Floor.ImpactPoint.Z - Feet.Z);
