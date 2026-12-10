@@ -131,6 +131,46 @@ void railing(Emit& e) {
     e.add(StandInShape::Cylinder, StandInPaint::Steel, StandInCollide::None, -0.5 * len + 0.04, 0, 0.55 - 0.5 * len * e.p.slope, 0.07, 0.07, 1.1);
 }
 
+// The twin lamp, from StandInTwinLampFigures scaled to its height. The pole's taper is three straight steps, each at the
+// taper's diameter at its middle. The arms are square in section (the table's round section is INFERRED from two flat
+// views); each rises armRise over its run, so its pitch lifts the outer end (+x for the +x arm, -x for the other).
+void twinLamp(Emit& e) {
+    const StandInTwinLampFigures f;
+    const double h = e.p.hasTop && e.p.top > e.p.z ? e.p.top - e.p.z : (e.p.h > 0.0 ? e.p.h : kStandInTwinLampH);
+    const double k = h / kStandInTwinLampH;
+    e.add(StandInShape::Cube, StandInPaint::Concrete, StandInCollide::Solid, 0, 0, k * f.footingH * 0.5, k * f.footingW, k * f.footingW,
+          k * f.footingH);
+    e.add(StandInShape::Cylinder, StandInPaint::Rust, StandInCollide::None, 0, 0, k * (f.footingH + f.collarH * 0.5), k * f.collarD,
+          k * f.collarD, k * f.collarH);
+    const double poleLen = f.poleTopZ - f.footingH;
+    const double step = poleLen / kStandInTwinLampPoleSteps;
+    for (int i = 0; i < kStandInTwinLampPoleSteps; ++i) {
+        const double along = (i + 0.5) / kStandInTwinLampPoleSteps;
+        const double d = f.poleBaseD + (f.poleTopD - f.poleBaseD) * along;
+        e.add(StandInShape::Cylinder, StandInPaint::Galvanised, i == 0 ? StandInCollide::Solid : StandInCollide::None, 0, 0,
+              k * (f.footingH + step * (i + 0.5)), k * d, k * d, k * step);
+    }
+    // The cap: a sphere flattened to a dome, its lower half inside the pole's top.
+    e.add(StandInShape::Sphere, StandInPaint::Galvanised, StandInCollide::None, 0, 0, k * f.poleTopZ, k * f.poleTopD, k * f.poleTopD,
+          k * f.capH * 2.0);
+    const double run = f.armOutX - f.armInX;
+    const double armLen = std::sqrt(run * run + f.armRise * f.armRise);
+    const double armPitch = std::atan2(f.armRise, run) / kDeg;
+    const double headX = f.armOutX + f.headLen * 0.5;
+    const double bodyZ = f.headTopZ - f.headBody * 0.5;
+    const double lensZ = f.headTopZ - f.headBody - f.lensDepth * 0.5;
+    for (int side = 1; side >= -1; side -= 2) {
+        e.add(StandInShape::Cube, StandInPaint::Galvanised, StandInCollide::None, k * side * 0.5 * (f.armInX + f.armOutX), 0,
+              k * (f.armZ + f.armRise * 0.5), k * armLen, k * f.armD, k * f.armD, 0.0, 0.0, side * armPitch);
+        e.add(StandInShape::Cube, StandInPaint::Galvanised, StandInCollide::None, k * side * (f.armInX + f.bracketLen * 0.5), 0,
+              k * (f.armZ - f.armD * 0.5 - f.bracketDepth * 0.5), k * f.bracketLen, k * f.bracketT, k * f.bracketDepth);
+        e.add(StandInShape::Cube, StandInPaint::Galvanised, StandInCollide::None, k * side * headX, 0, k * bodyZ, k * f.headLen, k * f.headW,
+              k * f.headBody);
+        e.add(StandInShape::Cube, StandInPaint::LampHead, StandInCollide::None, k * side * headX, 0, k * lensZ, k * f.lensLen, k * f.lensW,
+              k * f.lensDepth);
+    }
+}
+
 void lampMast(Emit& e) {
     const double h = e.p.hasTop && e.p.top > e.p.z ? e.p.top - e.p.z : (e.p.h > 0.0 ? e.p.h : 8.0);
     e.add(StandInShape::Cylinder, StandInPaint::Steel, StandInCollide::Solid, 0, 0, h * 0.5, 0.2, 0.2, h);
@@ -320,6 +360,7 @@ const char* standInKindName(StandInKind kind) {
     case StandInKind::HouseBack: return "house_back";
     case StandInKind::GlassTower: return "glass_tower";
     case StandInKind::Landmark: return "landmark";
+    case StandInKind::TwinLamp: return "twin_lamp";
     default: return "?";
     }
 }
@@ -343,6 +384,7 @@ std::size_t standInParts(const StandInPoint& p, StandInPart* out) {
     case StandInKind::HouseBack: houseBack(e, r); break;
     case StandInKind::GlassTower: glassTower(e, r); break;
     case StandInKind::Landmark: landmark(e, r); break;
+    case StandInKind::TwinLamp: twinLamp(e); break;
     default: break;
     }
     return e.n;
@@ -365,6 +407,7 @@ bool parseStandInKind(std::string_view text, StandInKind& out) {
         {"precinct", StandInKind::ParkTree},     {"glass", StandInKind::GlassTower},       {"bridge_deck", StandInKind::BridgeDeck},
         {"cherry", StandInKind::StreetTree},     {"cherry_old", StandInKind::ParkTree},
         {"bridge_landing", StandInKind::BridgeLanding}, {"bridge_stair", StandInKind::BridgeStair}, {"bridge_pier", StandInKind::BridgePier},
+        {"twin_lamp", StandInKind::TwinLamp},   {"lamp_twin", StandInKind::TwinLamp},
     };
     text = trimView(text);
     for (const Name& n : kNames) {

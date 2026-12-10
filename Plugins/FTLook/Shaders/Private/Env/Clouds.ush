@@ -49,6 +49,29 @@ float FTEnvCloudCover(float3 PosCm, float H, float Time, float Cover, float Type
 	return Weather * FTEnvCloudProfile(H, Type, Weather);
 }
 
+// A storm flash's glow at RCm across the deck from its centre, 0..1: the rule of ftcore::stormFlashGlow with its three
+// angles turned into distances across at the flash's distance from the eye (ftcore::stormFlashLight's halfM, tenthM and
+// noneM): 1 at the centre, a half at HalfCm, a tenth at TenthCm, 0 from NoneCm. Figures out of order are set in order.
+float FTEnvFlashGlow(float RCm, float HalfCm, float TenthCm, float NoneCm)
+{
+	const float Half = max(HalfCm, 0.1);
+	const float Tenth = max(TenthCm, Half + 0.1);
+	const float None = max(NoneCm, Tenth + 0.1);
+	if (RCm >= None)
+	{
+		return 0.0;
+	}
+	if (RCm >= Tenth)
+	{
+		return 0.1 * (None - RCm) / (None - Tenth);
+	}
+	if (RCm >= Half)
+	{
+		return 0.5 * pow(0.2, (RCm - Half) / (Tenth - Half));
+	}
+	return pow(0.5, RCm / Half);
+}
+
 // A sample's extinction per metre (Density inside a full cloud), and its glow: a city's light on the cloud bases.
 // - Shape: a 3 km tile of the engine's shape noise, carried with the weather, cut by it (thin weather keeps only the
 //   noise's peaks) and shaped by the profile.
@@ -58,6 +81,8 @@ float FTEnvCloudCover(float3 PosCm, float H, float Time, float Cover, float Type
 // - Glow: emission is luminance per metre, so a glow of Underglow times the extinction makes a thick cloud's base read
 //   about Underglow from below, whatever its density; it falls off over the first 250 m of the layer (AltitudeCm, the
 //   height in the layer) so the tops stay lit by the sky and the moon only.
+// The storm flash's glow is FTEnvCloudFlash's, added to Glow by the material's node after this, so a material built
+// before the flash still calls this as it was.
 float3 FTEnvCloudExtinction(float3 PosCm, float H, float AltitudeCm, float Time,
 	float Cover, float Type, float Density, float WindDeg, float WindMps, float Drift, float Underglow, float UnderglowKelvin,
 	Texture3D Shape, SamplerState ShapeSampler, Texture3D Erosion, SamplerState ErosionSampler, out float3 Glow)
@@ -84,4 +109,23 @@ float3 FTEnvCloudExtinction(float3 PosCm, float H, float AltitudeCm, float Time,
 		Glow = FTEnvBlackBody(UnderglowKelvin) * (Underglow * Extinction * exp(-max(AltitudeCm, 0.0) / 25000.0));
 	}
 	return Extinction.xxx;
+}
+
+// A storm flash's glow at a sample: it lights the cloud from inside, never a light, so nothing under the deck takes it
+// (INFERRED until a still: the sky light's capture may take the lit cloud in, as it takes the sky). FlashLum is the glow
+// at the flash's centre now (luminance at the scene scale, the level times ftcore::StormSpec::flashCloudLum; 0 between
+// flashes, so the term costs a branch then); it falls off across the deck from (FlashXCm, FlashYCm) by FTEnvFlashGlow,
+// through the layer's whole depth, in FlashKelvin's colour. As the underglow, times the sample's extinction
+// (FTEnvCloudExtinction's), so a thick cloud reads about FlashLum x the glow whatever its density, and clear sky takes
+// none. The radii lie flat in the deck, so a flash seen at a slant reads squashed along the line of sight: the half,
+// tenth and end angles hold across it.
+float3 FTEnvCloudFlash(float3 PosCm, float Extinction, float FlashLum, float FlashKelvin, float FlashXCm, float FlashYCm,
+	float FlashHalfCm, float FlashTenthCm, float FlashNoneCm)
+{
+	if (FlashLum <= 0.0 || Extinction <= 0.0)
+	{
+		return 0.0;
+	}
+	const float FlashR = length(PosCm.xy - float2(FlashXCm, FlashYCm));
+	return FTEnvBlackBody(FlashKelvin) * (FlashLum * Extinction * FTEnvFlashGlow(FlashR, FlashHalfCm, FlashTenthCm, FlashNoneCm));
 }

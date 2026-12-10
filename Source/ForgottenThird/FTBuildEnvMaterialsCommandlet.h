@@ -19,7 +19,10 @@
 //   the defaults it draws the atmosphere alone.
 // - Env/M_Env_Clouds: a volume material for the volumetric cloud layer (Env/Clouds.ush): a weather map of cover that
 //   drifts with the wind, the engine's tiling noise volumes for the shape and its worn edges, a cheap bound the engine
-//   marches by, and a warm underglow a lit city puts on the cloud bases. FTScene::ApplyLook puts it on the layer when a
+//   marches by, a warm underglow a lit city puts on the cloud bases, and a storm flash's glow inside the cloud (its
+//   seven MPC_Env inputs, FTScene::EnvFlashParameters, written by UFTStormFlashSubsystem; 0 leaves the cloud unlit by
+//   any flash). The flash needs this build run again: until then MPC_Env has no flash inputs and the flash logs that it
+//   has nowhere to write. FTScene::ApplyLook puts it on the layer when a
 //   world has cloud cover and gives the engine's own back when the cover goes.
 // - Env/M_Env_Sea: single-layer water for open water on a grid mesh (Env/Waves.ush): the swell and the wind's sea as
 //   eight Gerstner waves that move the vertices and give each pixel its normal and whitecaps, the look water's ripples

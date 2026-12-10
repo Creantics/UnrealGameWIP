@@ -154,3 +154,70 @@ TEST_CASE("reach nodes: a whole number from 1 to the engine's 65535; anything el
     CHECK(parseReachSearchNodes("12", n)); // no error string asked for
     CHECK(n == 12u);
 }
+
+TEST_CASE("reach both ways: a forward answer that ran its course stands; a spent one asks the goal") {
+    const ReachQuery full{ReachWay::Full, false}, fullAtLimit{ReachWay::Full, true};
+    const ReachQuery partial{ReachWay::Partial, false}, partialSpent{ReachWay::Partial, true};
+    const ReachQuery none{ReachWay::None, false}, noneSpent{ReachWay::None, true};
+    // The forward search decides alone: full, or emptied short of the goal. No reverse is asked, and none is read.
+    for (const bool oneWay : {false, true}) {
+        CAPTURE(oneWay);
+        CHECK(reachBothWays(full, false, none, oneWay) == ReachDecision::Reached);
+        CHECK(reachBothWays(fullAtLimit, false, none, oneWay) == ReachDecision::Reached);
+        CHECK(reachBothWays(partial, false, none, oneWay) == ReachDecision::Unreached);
+        CHECK(reachBothWays(none, false, none, oneWay) == ReachDecision::Unreached);
+        CHECK(reachBothWays(partial, true, full, oneWay) == ReachDecision::Unreached); // a stray reverse changes nothing
+        CHECK_FALSE(reachWantsReverse(full));
+        CHECK_FALSE(reachWantsReverse(fullAtLimit));
+        CHECK_FALSE(reachWantsReverse(partial));
+        CHECK_FALSE(reachWantsReverse(none));
+        CHECK(reachWantsReverse(partialSpent));
+        CHECK(reachWantsReverse(noneSpent));
+    }
+    // Spent forward, links both ways: the reverse decides.
+    for (const ReachQuery spent : {partialSpent, noneSpent}) {
+        CHECK(reachBothWays(spent, false, none, false) == ReachDecision::Undecided); // the reverse never ran
+        CHECK(reachBothWays(spent, true, full, false) == ReachDecision::Reached);
+        CHECK(reachBothWays(spent, true, fullAtLimit, false) == ReachDecision::Reached);
+        CHECK(reachBothWays(spent, true, partial, false) == ReachDecision::Unreached); // the goal's island emptied: a miss
+        CHECK(reachBothWays(spent, true, none, false) == ReachDecision::Undecided); // no path, pool not spent: proves nothing
+        CHECK(reachBothWays(spent, true, partialSpent, false) == ReachDecision::Undecided);
+        CHECK(reachBothWays(spent, true, noneSpent, false) == ReachDecision::Undecided);
+    }
+    // Spent forward on a mesh with a one-way link: no reverse answer is sound.
+    for (const ReachQuery reverse : {full, fullAtLimit, partial, none, partialSpent, noneSpent})
+        CHECK(reachBothWays(partialSpent, true, reverse, true) == ReachDecision::Undecided);
+    CHECK(std::string(reachDecisionName(ReachDecision::Reached)) == "reached");
+    CHECK(std::string(reachDecisionName(ReachDecision::Unreached)) == "unreached");
+    CHECK(std::string(reachDecisionName(ReachDecision::Undecided)) == "undecided");
+}
+
+TEST_CASE("reachJudge: a want against the both-ways answer") {
+    using ftcore::ReachDecision;
+    using ftcore::ReachVerdict;
+    using ftcore::ReachWant;
+    using ftcore::reachJudge;
+    // Reached wants.
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Reached) == ReachVerdict::Pass);
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Unreached) == ReachVerdict::Fail);
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Undecided) == ReachVerdict::Undecided);
+    // Miss wants.
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Unreached) == ReachVerdict::Pass);
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Reached) == ReachVerdict::Fail);
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Undecided) == ReachVerdict::Undecided);
+    // Off the navmesh: no search ran.
+    for (const ReachDecision d : {ReachDecision::Reached, ReachDecision::Unreached, ReachDecision::Undecided}) {
+        CHECK(reachJudge(ReachWant::Reached, false, d) == ReachVerdict::Fail);
+        CHECK(reachJudge(ReachWant::Miss, false, d) == ReachVerdict::Undecided);
+    }
+    // The case the both-ways answer was built for: a MISS want whose forward search ran out (partial, limit hit) and
+    // whose reverse came back full is judged reached, so the want fails rather than staying undecided.
+    const ftcore::ReachQuery spent{ftcore::ReachWay::Partial, true};
+    const ftcore::ReachQuery backFull{ftcore::ReachWay::Full, false};
+    CHECK(reachJudge(ReachWant::Miss, true, ftcore::reachBothWays(spent, true, backFull, false)) == ReachVerdict::Fail);
+    const ftcore::ReachQuery backIsland{ftcore::ReachWay::Partial, false};
+    CHECK(reachJudge(ReachWant::Miss, true, ftcore::reachBothWays(spent, true, backIsland, false)) == ReachVerdict::Pass);
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Pass)) == "pass");
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Fail)) == "fail");
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Undecided)) == "undecided");
+}

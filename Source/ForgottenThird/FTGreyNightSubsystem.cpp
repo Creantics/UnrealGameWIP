@@ -131,7 +131,7 @@ void AddPieces(TArray<FTransform>& Out, const FTransform& Box, const std::vector
 
 // The lamps' light (ftcore::greyLampLight) for the kept dots `Lamps` (each turned as its box): a spot under each, a
 // disc on the ground heightM under it, the leak rule against the rooms (boxes wearing the room tint; climbed pieces
-// are left out, OR:47818 B). Logs the spots, lamps and narrowed-sample lines, counted from what was laid. Moves the dead
+// are left out). Logs the spots, lamps and narrowed-sample lines, counted from what was laid. Moves the dead
 // lamps' dots out of `Lamps` into `DeadDots`, to be laid dark. Returns the discs laid.
 int32 LayLampLight(AActor& Holder, const FString& LookId, const ftcore::GreyNight::Lamps& L, TArray<FTransform>& Lamps,
 	TArray<FTransform>& DeadDots, const TArray<FGreyBox>& Boxes)

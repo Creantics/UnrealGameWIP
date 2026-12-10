@@ -328,13 +328,19 @@ void navIslands(const std::vector<MassingVec>& corners, const std::vector<NavPol
         a.mx += cx;
         a.my += cy;
         for (std::uint32_t c = 0; c < p.count; ++c) {
-            const double z = corners[p.first + c].z;
+            const MassingVec& v = corners[p.first + c];
             if (!a.anyZ) {
-                a.island.zMin = a.island.zMax = z;
+                a.island.zMin = a.island.zMax = v.z;
+                a.island.xMin = a.island.xMax = v.x;
+                a.island.yMin = a.island.yMax = v.y;
                 a.anyZ = true;
             } else {
-                a.island.zMin = std::min(a.island.zMin, z);
-                a.island.zMax = std::max(a.island.zMax, z);
+                a.island.zMin = std::min(a.island.zMin, v.z);
+                a.island.zMax = std::max(a.island.zMax, v.z);
+                a.island.xMin = std::min(a.island.xMin, v.x);
+                a.island.xMax = std::max(a.island.xMax, v.x);
+                a.island.yMin = std::min(a.island.yMin, v.y);
+                a.island.yMax = std::max(a.island.yMax, v.y);
             }
         }
     }

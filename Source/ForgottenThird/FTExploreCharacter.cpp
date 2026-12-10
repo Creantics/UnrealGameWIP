@@ -2033,7 +2033,12 @@ void AFTExploreCharacter::TickUnstick(float DeltaSeconds)
 			UE_LOG(LogForgottenThird, Warning, TEXT("Field: no usable Data/Movement/unstick.json; the unstick uses built-in rules: %s"), *FT::ToFString(Error));
 			Rules = ftcore::UnstickRules();
 		}
+		// The perch rule's limit is the body's own step height (one copy of that figure: the movement's).
+		Rules.axisDropMax = float(GetCharacterMovement()->MaxStepHeight / 100.0);
 		Unstick.setRules(Rules);
+		bUnstickRingLog = FParse::Param(FCommandLine::Get(), TEXT("ExploreRingLog"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Field: the put-back ring keeps a point only with ground under the axis within %.2f m of the feet (the step height); ring print %s."),
+			Rules.axisDropMax, bUnstickRingLog ? TEXT("on") : TEXT("off (-ExploreRingLog)"));
 	}
 	UCharacterMovementComponent* Move = GetCharacterMovement();
 	// Only on foot, walking or in the air: the van, a traversal, a hang or a swim carry the body their own way.
@@ -2056,8 +2061,37 @@ void AFTExploreCharacter::TickUnstick(float DeltaSeconds)
 	const FVector N = bOnGround ? FVector(Floor.HitResult.ImpactNormal) : FVector::UpVector;
 	const double HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	const FVector At = GetActorLocation();
-	const bool bRescue = Unstick.tick(DeltaSeconds, ftcore::Vec2{float(At.X / 100.0), float(At.Y / 100.0)}, float((At.Z - HalfHeight) / 100.0),
-		bOnGround, ftcore::Vec2{float(N.X), float(N.Y)}, float(N.Z), Move->IsFalling(), bOnGround ? (Floor.bWalkableFloor ? 1 : 0) : -1);
+	const ftcore::Vec2 AtM{float(At.X / 100.0), float(At.Y / 100.0)};
+	const double FeetZ = At.Z - HalfHeight;
+	// The perch rule: only on a frame that would add a ring point, one line straight down from the capsule's
+	// centre (on its axis, inside the body's own capsule, which the query ignores; a line that starts inside another
+	// collider finds nothing there, and a hit that reports starting inside one counts as none, so a body pushed into
+	// geometry measures no ground and keeps no point). It uses the
+	// floor sweep's own channel and responses (ComputeFloorDist), so it meets what the body can stand on, hidden walls
+	// included, and ignores what the body passes through. Its hit counts only if the movement calls it walkable.
+	float AxisDrop = -1.f;
+	const uint32 PushesBefore = Unstick.pushCount();
+	if (Unstick.rules().axisDropMax > 0.f && bOnGround && Floor.bWalkableFloor && Unstick.pushDue(AtM, float(FeetZ / 100.0)))
+	{
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(FTUnstickAxis), false, this);
+		FCollisionResponseParams Response;
+		Move->InitCollisionParams(Query, Response);
+		const double Reach = HalfHeight + Unstick.rules().axisDropMax * 100.0 + 5.0;
+		FHitResult Hit;
+		const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, At, At - FVector(0.0, 0.0, Reach), Move->UpdatedComponent->GetCollisionObjectType(),
+			Query, Response);
+		AxisDrop = (bHit && !Hit.bStartPenetrating && Move->IsWalkable(Hit)) ?float(FMath::Max(0.0, FeetZ - Hit.ImpactPoint.Z) / 100.0) : 1.0e6f;
+	}
+	const bool bRescue = Unstick.tick(DeltaSeconds, AtM, float(FeetZ / 100.0),
+		bOnGround, ftcore::Vec2{float(N.X), float(N.Y)}, float(N.Z), Move->IsFalling(), bOnGround ? (Floor.bWalkableFloor ? 1 : 0) : -1, AxisDrop);
+	if (bUnstickRingLog && AxisDrop >= 0.f)
+	{
+		const bool bKept = Unstick.pushCount() != PushesBefore;
+		UE_LOG(LogForgottenThird, Display, TEXT("Field ring: %s at (%.0f, %.0f, %.0f) cm, ground under the axis %s; points %u, refused %u."),
+			bKept ? TEXT("kept") : TEXT("refused"), At.X, At.Y, FeetZ,
+			AxisDrop < 1.0e5f ? *FString::Printf(TEXT("%.3f m under the feet"), AxisDrop) : TEXT("none within the step"),
+			Unstick.pushCount(), Unstick.perchRefusals());
+	}
 	if (bRescue)
 	{
 		const ftcore::UnstickPoint& To = Unstick.rescueTo();
@@ -7065,8 +7099,8 @@ bool AFTExploreCharacter::TryLadderClimb(bool bPressed)
 bool AFTExploreCharacter::TryWaterClimb()
 {
 	// Facing a wall within arm's reach whose top is dry, walkable and no more than a reach over the feet: up and onto it.
-	constexpr double kReach = 90.0;    // cm ahead
-	constexpr double kTopMost = 330.0; // cm over the feet
+	constexpr double kReach = ftcore::kWaterClimbReachCm;    // cm ahead
+	constexpr double kTopMost = ftcore::kWaterClimbTopMostCm; // cm over the feet
 	UWorld* World = GetWorld();
 	if (!World || bWaterClimbing || WaterNow.mode == ftcore::WaterMode::Dry)
 	{
@@ -7092,7 +7126,7 @@ bool AFTExploreCharacter::TryWaterClimb()
 	for (const double Past : {Radius + 12.0, Radius + 55.0, Radius + 95.0})
 	{
 		Onto = Wall.ImpactPoint + Ahead * Past;
-		if (!World->LineTraceSingleByChannel(Top, FVector(Onto.X, Onto.Y, Feet + kTopMost), FVector(Onto.X, Onto.Y, Feet + 20.0), ECC_Visibility, Query)
+		if (!World->LineTraceSingleByChannel(Top, FVector(Onto.X, Onto.Y, Feet + kTopMost), FVector(Onto.X, Onto.Y, Feet + ftcore::kWaterClimbTopLeastCm), ECC_Visibility, Query)
 			|| Top.bStartPenetrating || Top.ImpactNormal.Z < 0.7 || Top.ImpactPoint.Z <= WaterNow.surface * 100.0)
 		{
 			continue;

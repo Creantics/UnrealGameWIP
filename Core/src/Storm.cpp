@@ -148,4 +148,35 @@ float stormFlash(const StormSpec& spec, const StormState& s, bool reduce, bool h
     return clamp01(s.lastFlash * f * f);
 }
 
+float stormFlashGlow(const StormSpec& spec, float offDeg) {
+    if (!std::isfinite(offDeg)) return 0.f;
+    const float a = std::fabs(offDeg);
+    const float half = std::isfinite(spec.flashHalfDeg) ? std::max(spec.flashHalfDeg, 1e-3f) : 1e-3f;
+    const float tenth = std::isfinite(spec.flashTenthDeg) ? std::max(spec.flashTenthDeg, half + 1e-3f) : half + 1e-3f;
+    const float none = std::isfinite(spec.flashNoneDeg) ? std::max(spec.flashNoneDeg, tenth + 1e-3f) : tenth + 1e-3f;
+    if (a >= none) return 0.f;
+    if (a >= tenth) return 0.1f * (none - a) / (none - tenth);
+    if (a >= half) return 0.5f * std::pow(0.2f, (a - half) / (tenth - half));
+    return std::pow(0.5f, a / half);
+}
+
+float stormFlashReachM(float offDeg, float distanceM) {
+    if (!std::isfinite(offDeg) || !std::isfinite(distanceM) || offDeg <= 0.f || distanceM <= 0.f) return 0.f;
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    const double a = std::min(static_cast<double>(offDeg), 89.0) * kDegToRad;
+    return static_cast<float>(static_cast<double>(distanceM) * std::tan(a));
+}
+
+StormFlashLight stormFlashLight(const StormSpec& spec, const StormState& state, bool reduce, bool held, float distanceM) {
+    StormFlashLight k;
+    k.level = stormFlash(spec, state, reduce, held);
+    const float lum = std::isfinite(spec.flashCloudLum) ? std::max(spec.flashCloudLum, 0.f) : 0.f;
+    k.luminance = k.level * lum;
+    k.kelvin = spec.flashKelvin;
+    k.halfM = stormFlashReachM(spec.flashHalfDeg, distanceM);
+    k.tenthM = stormFlashReachM(spec.flashTenthDeg, distanceM);
+    k.noneM = stormFlashReachM(spec.flashNoneDeg, distanceM);
+    return k;
+}
+
 } // namespace ftcore

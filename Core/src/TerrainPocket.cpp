@@ -510,9 +510,10 @@ double footprintFloor(const MassingGround& g, const MassingBox& b) {
     return lo;
 }
 
-// The skirts of one building, appended to out.
+// The skirts of one building, appended to out, each face run recorded in runs.
 void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes, std::size_t self, const BoxBuckets& buckets,
-              const PlinthSpec& spec, std::vector<MassingBox>& out, std::size_t& counter, bool& sloped) {
+              const PlinthSpec& spec, std::vector<MassingBox>& out, std::size_t& counter, bool& sloped,
+              std::vector<SkirtRun>& runs) {
     const MassingBox& b = boxes[self];
     const double a = b.rot * kTpPi / 180.0;
     const double c = std::cos(a), s = std::sin(a);
@@ -549,6 +550,8 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
         return false;
     };
     constexpr double kOut[] = {0.1, 0.5, 1.0, 1.5, 2.0};
+    // m: one cell of the navmesh's coarsest resolution (38 cm, Config/DefaultEngine.ini), past the band's outer edge.
+    constexpr double kSkirtPastEdge = 0.38;
     for (int face = 0; face < 4; ++face) {
         // Faces 0, 1: -u, +u (running along w); 2, 3: -w, +w (running along u).
         const bool alongW = face < 2;
@@ -560,12 +563,21 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
         struct Piece {
             bool on = false;
             double top = 0.0, bottom = 0.0;
+            double ledge = 0.0;  // the top less the open ground beside it (farMin)
+            bool capped = false; // the cap lowered its top
         };
         std::vector<Piece> row(static_cast<std::size_t>(pieces));
+        // A piece the ground asks for, before its top is set: its band's ground, the open ground beside it, its middle.
+        struct Wanted {
+            bool on = false;
+            double gmin = 0.0, gmax = 0.0, farMin = 0.0, x = 0.0, y = 0.0;
+        };
+        std::vector<Wanted> want(static_cast<std::size_t>(pieces));
         for (int k = 0; k < pieces; ++k) {
             const double t = -0.5 * length + (k + 0.5) * seg;
             double gmin = std::numeric_limits<double>::max(), gmax = std::numeric_limits<double>::lowest();
             double nearMin = std::numeric_limits<double>::max(), farMax = std::numeric_limits<double>::lowest();
+            double farMin = std::numeric_limits<double>::max();
             bool steep = false, wet = false;
             for (int it = -1; it <= 1; ++it) {
                 const double along = t + it * 0.45 * seg;
@@ -582,17 +594,62 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
                         nearMin = std::min(nearMin, z);
                         wet = wet || z < spec.pocket.seaLevel;
                     }
-                    if (io + 1 == sizeof kOut / sizeof kOut[0]) farMax = std::max(farMax, z);
+                    if (io + 1 == sizeof kOut / sizeof kOut[0]) {
+                        farMax = std::max(farMax, z);
+                        farMin = std::min(farMin, z);
+                    }
                     if (slopeNz(ground, x, y) < spec.pocket.walkableZ) steep = true;
                 }
+                // One coarse navmesh cell past the outer edge: where a walkable lane keeps falling there, the
+                // first navmesh column beyond stands lower than the edge, and the cap is set over it. Only the cap reads
+                // it, and only where that ground is walkable: too steep, it holds no navmesh to join, and
+                // a bank falling 1.8 m per m would put the top under the bottom. The slope is read over 1 m about the
+                // sample, so a walkable read can still sit in a ditch more than 0.5 m under the band's lowest ground; the
+                // guard below skips such a piece.
+                const double n = sign * (half + spec.band + kSkirtPastEdge);
+                double x = 0.0, y = 0.0;
+                if (alongW) toPlan(n, along, x, y);
+                else toPlan(along, n, x, y);
+                if (slopeNz(ground, x, y) >= spec.pocket.walkableZ) farMin = std::min(farMin, groundAt(ground, x, y));
             }
             const bool dip = farMax - nearMin > spec.pocket.maxStep;
             if (wet || !(steep || dip)) continue;
-            double x = 0.0, y = 0.0;
-            if (alongW) toPlan(sign * (half + 0.5 * spec.band), t, x, y);
-            else toPlan(t, sign * (half + 0.5 * spec.band), x, y);
-            if (taken(x, y, gmax)) continue;
-            row[static_cast<std::size_t>(k)] = Piece{true, gmax, gmin - spec.sink};
+            Wanted& wk = want[static_cast<std::size_t>(k)];
+            wk.on = true;
+            wk.gmin = gmin;
+            wk.gmax = gmax;
+            wk.farMin = farMin;
+            if (alongW) toPlan(sign * (half + 0.5 * spec.band), t, wk.x, wk.y);
+            else toPlan(t, sign * (half + 0.5 * spec.band), wk.x, wk.y);
+        }
+        // Ground falling away from the wall: the top stands at most outerRise over the lowest ground at the outer edge and
+        // one coarse cell past it, so the walk beside the piece steps onto it (a bank higher at the wall stands over the
+        // top: it is ground). With the cap off the top is the highest ground, which never stands under the
+        // bottom. capMaxLedge is read per stretch: a stretch of wanted pieces side by side is capped only when
+        // the largest uncapped ledge in it (the highest ground less the open ground beside it) is at most capMaxLedge, so a
+        // face's neighbouring pieces don't flip between a low top and a high one. With the default (every piece) it is the
+        // same as reading it piece by piece.
+        for (int k0 = 0; k0 < pieces;) {
+            if (!want[static_cast<std::size_t>(k0)].on) {
+                ++k0;
+                continue;
+            }
+            int k1 = k0;
+            double largest = std::numeric_limits<double>::lowest();
+            while (k1 < pieces && want[static_cast<std::size_t>(k1)].on) {
+                const Wanted& wk = want[static_cast<std::size_t>(k1)];
+                largest = std::max(largest, wk.gmax - wk.farMin);
+                ++k1;
+            }
+            const bool cap = spec.skirtCap && largest <= spec.capMaxLedge;
+            for (int k = k0; k < k1; ++k) {
+                const Wanted& wk = want[static_cast<std::size_t>(k)];
+                const double top = cap ? std::min(wk.gmax, wk.farMin + spec.outerRise) : wk.gmax;
+                if (top <= wk.gmin - spec.sink) continue; // never a piece upside down (a ditch past the edge)
+                if (taken(wk.x, wk.y, top)) continue;
+                row[static_cast<std::size_t>(k)] = Piece{true, top, wk.gmin - spec.sink, top - wk.farMin, top < wk.gmax};
+            }
+            k0 = k1;
         }
         // Runs of pieces with tops within kPocketSkirtMerge join.
         int k = 0;
@@ -614,6 +671,20 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
                 ++k;
             }
             top = hi;
+            // The run as laid: its largest ledge is read at the run's top, which the merge may lift by up
+            // to kPocketSkirtMerge over a piece's own.
+            SkirtRun run;
+            run.building = self;
+            run.face = face;
+            run.top = top;
+            run.bottom = bottom;
+            run.pieces = static_cast<std::size_t>(k - first);
+            run.ledge = std::numeric_limits<double>::lowest();
+            for (int p = first; p < k; ++p) {
+                const Piece& pc = row[static_cast<std::size_t>(p)];
+                run.ledge = std::max(run.ledge, pc.ledge + (top - pc.top));
+                run.capped += pc.capped ? 1 : 0;
+            }
             const double t0 = -0.5 * length + first * seg, t1 = -0.5 * length + k * seg;
             const double mid = 0.5 * (t0 + t1), len = t1 - t0;
             double x = 0.0, y = 0.0;
@@ -622,6 +693,9 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
             else toPlan(mid, n, x, y);
             out.push_back(plinthBox("PL-S-" + std::to_string(++counter), x, y, alongW ? spec.band : len, alongW ? len : spec.band, b.rot,
                                     bottom, top));
+            run.id = out.back().id;
+            run.length = len;
+            runs.push_back(std::move(run));
         }
     }
 }
@@ -889,7 +963,7 @@ bool planPlinths(const MassingGround& ground, const std::vector<MassingBox>& box
         for (std::size_t i = 0; i < all.size(); ++i) {
             if (!inc[i] || !pocketBuilding(all[i])) continue;
             bool sloped = false;
-            skirtsOf(ground, all, i, buckets, spec, out, skirtCounter, sloped);
+            skirtsOf(ground, all, i, buckets, spec, out, skirtCounter, sloped, stats.skirtRuns);
             stats.slopedBuildings += sloped ? 1 : 0;
         }
         if (spec.joinSkirts) joinSkirts(out, first, spec.band);

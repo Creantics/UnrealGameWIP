@@ -18,6 +18,9 @@ namespace FTPlinths::Impl
 {
 // Pockets left after the plinths that the log names one by one.
 constexpr size_t kPocketsShown = 20;
+// m: the ledge the navmesh joins (step 25 cm in 10 cm cells: a 0.30 m ledge joins, a 0.40 m one never). A skirt run with
+// a larger ledge gets its own log line.
+constexpr double kSkirtJoin = 0.30;
 } // namespace FTPlinths::Impl
 
 bool FTPlinths::Plan(const ftcore::MassingGround& Ground, const std::vector<ftcore::MassingBox>& Boxes, const std::vector<bool>& Visible,
@@ -37,6 +40,19 @@ bool FTPlinths::Plan(const ftcore::MassingGround& Ground, const std::vector<ftco
 		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: plinths: -PlinthExempt is X0,Y0,X1,Y1[;X0,Y0,X1,Y1] (plan m), not %s"), *ExemptText);
 		return false;
 	}
+	// -SkirtCapOff: skirt tops at the highest ground in their band, as before the outerRise cap.
+	Spec.skirtCap = !FParse::Param(FCommandLine::Get(), TEXT("SkirtCapOff"));
+	// -SkirtCapMax=N: cap only where the uncapped ledge is at most N m; unset, every piece is capped.
+	double CapMax = 0.0;
+	if (FParse::Value(FCommandLine::Get(), TEXT("SkirtCapMax="), CapMax))
+	{
+		if (!(CapMax > 0.0))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: plinths: -SkirtCapMax is a height over 0 m, not %f"), CapMax);
+			return false;
+		}
+		Spec.capMaxLedge = CapMax;
+	}
 	std::vector<ftcore::MassingBox> Made;
 	ftcore::PlinthStats Stats;
 	std::string Error;
@@ -55,6 +71,48 @@ bool FTPlinths::Plan(const ftcore::MassingGround& Ground, const std::vector<ftco
 		static_cast<int32>(Stats.pocketsAfter), static_cast<int32>(Stats.pocketCellsAfter),
 		static_cast<int32>(Stats.narrowLeft), Spec.pocket.narrowWidth, static_cast<int32>(Stats.wideLeft),
 		static_cast<int32>(Stats.after.exempted));
+	// The skirt runs as laid, before skirts of different buildings join: a total, then a line for
+	// each run whose ledge over the open ground beside it is over the navmesh's join; -PlinthRuns names every run.
+	{
+		const bool bAllRuns = FParse::Param(FCommandLine::Get(), TEXT("PlinthRuns"));
+		const auto BuildingId = [&Boxes](size_t Index) -> FString
+		{
+			return Index < Boxes.size() ? FString(UTF8_TO_TCHAR(Boxes[Index].id.c_str())) : FString(TEXT("?"));
+		};
+		size_t Pieces = 0, Capped = 0, Over = 0;
+		const ftcore::SkirtRun* Worst = nullptr;
+		for (const ftcore::SkirtRun& R : Stats.skirtRuns)
+		{
+			Pieces += R.pieces;
+			Capped += R.capped;
+			Over += R.ledge > Impl::kSkirtJoin ? 1 : 0;
+			if (!Worst || R.ledge > Worst->ledge)
+			{
+				Worst = &R;
+			}
+		}
+		const FString WorstText = Worst ? FString::Printf(TEXT("%.2f m, %s (building %s, face %d)"), Worst->ledge, UTF8_TO_TCHAR(Worst->id.c_str()),
+											  *BuildingId(Worst->building), Worst->face)
+										: FString(TEXT("none"));
+		const FString CapText = !Spec.skirtCap ? FString(TEXT("off"))
+			: Spec.capMaxLedge >= 1.0e8	   ? FString(TEXT("on for every piece"))
+										   : FString::Printf(TEXT("on where the uncapped ledge is at most %.2f m"), Spec.capMaxLedge);
+		UE_LOG(LogForgottenThird, Display,
+			TEXT("FTBuildMassingWorld: skirt runs: %d before the join, %d pieces, %d of them capped (the cap %s, outerRise %.2f m); %d runs with "
+				 "a ledge over %.2f m; the largest ledge %s."),
+			static_cast<int32>(Stats.skirtRuns.size()), static_cast<int32>(Pieces), static_cast<int32>(Capped), *CapText, Spec.outerRise,
+			static_cast<int32>(Over), Impl::kSkirtJoin, *WorstText);
+		for (const ftcore::SkirtRun& R : Stats.skirtRuns)
+		{
+			if (bAllRuns || R.ledge > Impl::kSkirtJoin)
+			{
+				UE_LOG(LogForgottenThird, Display,
+					TEXT("FTBuildMassingWorld: skirt run %s: building %s face %d, %.1f m, top %.2f, bottom %.2f, ledge %.2f m, %d of %d pieces capped."),
+					UTF8_TO_TCHAR(R.id.c_str()), *BuildingId(R.building), R.face, R.length, R.top, R.bottom, R.ledge, static_cast<int32>(R.capped),
+					static_cast<int32>(R.pieces));
+			}
+		}
+	}
 	for (size_t I = 0; I < Stats.after.pockets.size() && I < Impl::kPocketsShown; ++I)
 	{
 		const ftcore::Pocket& P = Stats.after.pockets[I];

@@ -244,6 +244,251 @@ TEST_CASE("a skirt reaches the lowest ground under it where the ground climbs st
     CHECK_MESSAGE(floating.empty(), (floating.empty() ? std::string() : floating.front()));
 }
 
+TEST_CASE("a skirt where the ground falls away from the wall stands a step over the lower ground, not at the bank") {
+    // A wall's foot at x 20 on ground at 12 that drops 2 m in the first metre out to a lane at 10 (the
+    // shelf at the highest ground stood 0.74 m over the lane beside it, an island of its own on the navmesh).
+    const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    std::vector<MassingBox> made;
+    PlinthStats stats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, PlinthSpec{}, made, stats));
+    bool east = false;
+    for (const MassingBox& b : made) {
+        if (b.id.rfind("PL-S-", 0) != 0 || b.cx <= 20.0 || b.cx >= 22.5) continue;
+        east = true;
+        // The lane's 10 m plus outerRise, not the bank's 12 m; the bottom a sink under the lane.
+        CHECK(b.z1 == doctest::Approx(10.0 + PlinthSpec{}.outerRise));
+        CHECK(b.z0 == doctest::Approx(10.0 - 0.3));
+    }
+    CHECK(east);
+
+    // With the cap lifted the top is the highest ground sampled, the bank's side of the drop (0.1 m out of the wall, over
+    // 11 m), as before this change; rising away from the wall (the trough and cliff cases above) the cap never bites.
+    PlinthSpec high;
+    high.outerRise = 100.0;
+    std::vector<MassingBox> uncapped;
+    PlinthStats uncappedStats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, high, uncapped, uncappedStats));
+    for (const MassingBox& b : uncapped)
+        if (b.id.rfind("PL-S-", 0) == 0 && b.cx > 20.0 && b.cx < 22.5) {
+            CHECK(b.z1 > 11.0);
+            CHECK(b.z1 <= 12.0 + 1e-9);
+        }
+}
+
+TEST_CASE("with the skirt cap switched off the skirts are the ones laid before the cap, and their runs show the ledge") {
+    // The falling ground above: off, whatever outerRise says, the skirts are those of a cap that never
+    // bites (the top the highest ground sampled), box for box.
+    const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    PlinthSpec off;
+    off.skirtCap = false;
+    PlinthSpec never;
+    never.outerRise = 100.0;
+    std::vector<MassingBox> offMade, neverMade, onMade;
+    PlinthStats offStats, neverStats, onStats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, off, offMade, offStats));
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, never, neverMade, neverStats));
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, PlinthSpec{}, onMade, onStats));
+    REQUIRE(offMade.size() == neverMade.size());
+    for (std::size_t i = 0; i < offMade.size(); ++i) {
+        CHECK(offMade[i].id == neverMade[i].id);
+        CHECK(offMade[i].cx == doctest::Approx(neverMade[i].cx));
+        CHECK(offMade[i].cy == doctest::Approx(neverMade[i].cy));
+        CHECK(offMade[i].sx == doctest::Approx(neverMade[i].sx));
+        CHECK(offMade[i].sy == doctest::Approx(neverMade[i].sy));
+        CHECK(offMade[i].z0 == doctest::Approx(neverMade[i].z0));
+        CHECK(offMade[i].z1 == doctest::Approx(neverMade[i].z1));
+    }
+    // The east face's run: off, its top over the lane at 10 m (the open ground at the edge and a cell past it) by far more
+    // than the navmesh's 0.30 m join, no piece capped; on, outerRise over the lane, every piece capped.
+    bool offEast = false, onEast = false;
+    for (const SkirtRun& r : offStats.skirtRuns)
+        if (r.building == 0 && r.face == 1) {
+            offEast = true;
+            CHECK(r.ledge == doctest::Approx(r.top - 10.0));
+            CHECK(r.ledge > 0.30);
+            CHECK(r.capped == 0);
+        }
+    for (const SkirtRun& r : onStats.skirtRuns)
+        if (r.building == 0 && r.face == 1) {
+            onEast = true;
+            CHECK(r.ledge == doctest::Approx(PlinthSpec{}.outerRise));
+            CHECK(r.capped == r.pieces);
+            CHECK(r.pieces > 0);
+        }
+    CHECK(offEast);
+    CHECK(onEast);
+}
+
+TEST_CASE("a skirt cap limited to small ledges leaves a taller bank's skirt at the highest ground") {
+    // The falling ground above: the east face's uncapped ledge is about 1.8 m (the bank's side of the drop
+    // over the 10 m lane). Limited to 1 m the cap leaves it as the cap off does; limited to 3 m it caps it as the default.
+    const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    const auto eastTops = [&](const PlinthSpec& spec) {
+        std::vector<MassingBox> made;
+        PlinthStats stats;
+        REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, spec, made, stats));
+        std::vector<double> tops;
+        for (const MassingBox& b : made)
+            if (b.id.rfind("PL-S-", 0) == 0 && b.cx > 20.0 && b.cx < 22.5) tops.push_back(b.z1);
+        return tops;
+    };
+    PlinthSpec off;
+    off.skirtCap = false;
+    PlinthSpec small;
+    small.capMaxLedge = 1.0;
+    PlinthSpec tall;
+    tall.capMaxLedge = 3.0;
+    const std::vector<double> offTops = eastTops(off), smallTops = eastTops(small), tallTops = eastTops(tall),
+                              allTops = eastTops(PlinthSpec{});
+    REQUIRE_FALSE(offTops.empty());
+    REQUIRE(smallTops.size() == offTops.size());
+    for (std::size_t i = 0; i < offTops.size(); ++i) {
+        CHECK(smallTops[i] == doctest::Approx(offTops[i]));
+        CHECK(smallTops[i] > 11.0);
+    }
+    REQUIRE(tallTops.size() == allTops.size());
+    REQUIRE_FALSE(allTops.empty());
+    for (std::size_t i = 0; i < allTops.size(); ++i) {
+        CHECK(tallTops[i] == doctest::Approx(allTops[i]));
+        CHECK(tallTops[i] == doctest::Approx(10.0 + PlinthSpec{}.outerRise));
+    }
+}
+
+TEST_CASE("a skirt cap limit is read over a face's stretch, so its pieces never flip between a low top and a high one") {
+    // The lane beside the east face falls from 10 m (y under 30) to 8 m (y from 30): the stretch's uncapped
+    // ledges run from about 1.8 m to about 3.8 m. Capped (the default), the tops follow the lane in two steps; limited to
+    // 3 m, the stretch's largest ledge is over it, so no piece of it is capped (no 10.2 next to an 11.8).
+    const Field f([](double x, double y) { return x < 20.5 ? 12.0 : (y < 30.0 ? 10.0 : 8.0); });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    const auto eastTops = [&](const PlinthSpec& spec) {
+        std::vector<MassingBox> made;
+        PlinthStats stats;
+        REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, spec, made, stats));
+        std::vector<double> tops;
+        for (const MassingBox& b : made)
+            if (b.id.rfind("PL-S-", 0) == 0 && b.cx > 20.0 && b.cx < 22.5) tops.push_back(b.z1);
+        return tops;
+    };
+    const std::vector<double> all = eastTops(PlinthSpec{});
+    bool low = false, lower = false;
+    for (const double top : all) {
+        low = low || top == doctest::Approx(10.0 + PlinthSpec{}.outerRise);
+        lower = lower || top == doctest::Approx(8.0 + PlinthSpec{}.outerRise);
+    }
+    CHECK(low);
+    CHECK(lower);
+    PlinthSpec limited;
+    limited.capMaxLedge = 3.0;
+    const std::vector<double> stretch = eastTops(limited);
+    REQUIRE_FALSE(stretch.empty());
+    for (const double top : stretch) CHECK(top > 11.0);
+}
+
+TEST_CASE("each skirt run recorded is a skirt box laid, with its top and length") {
+    // The join off, so no run is kept in another's box (the print names the boxes the build lays; with the
+    // join on, a joined run's id is the first box's of its line).
+    const Field f([](double x, double y) { return x < 20.5 ? 12.0 - 0.05 * y : 10.0 - 0.05 * y; });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    PlinthSpec spec;
+    spec.joinSkirts = false;
+    std::vector<MassingBox> made;
+    PlinthStats stats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, spec, made, stats));
+    std::size_t skirtBoxes = 0;
+    for (const MassingBox& b : made) skirtBoxes += b.id.rfind("PL-S-", 0) == 0 ? 1 : 0;
+    CHECK(stats.skirtRuns.size() == skirtBoxes);
+    CHECK(stats.skirtRuns.size() == stats.skirts);
+    CHECK_FALSE(stats.skirtRuns.empty());
+    for (const SkirtRun& r : stats.skirtRuns) {
+        CHECK(r.building == 0);
+        CHECK(r.pieces > 0);
+        CHECK(r.capped <= r.pieces);
+        const auto it = std::find_if(made.begin(), made.end(), [&](const MassingBox& b) { return b.id == r.id; });
+        REQUIRE(it != made.end());
+        CHECK(it->z1 == doctest::Approx(r.top));
+        CHECK((r.face < 2 ? it->sy : it->sx) == doctest::Approx(r.length));
+        CHECK(it->z0 <= r.bottom + 1e-9);
+    }
+}
+
+TEST_CASE("a skirt beside a lane that keeps falling past its outer edge stays a join over the lane one cell further out") {
+    // The lane falls 1 in 4 away from the wall (nodes 21 at 9.875, 22 at 9.625, 23 at 9.375:
+    // exact in the field's 1/128 m). The outer edge (2.0 m out, x 22) is at 9.625; one coarse navmesh cell further (0.38 m)
+    // the lane is at 9.53. The cap is set over that cell's ground, so the top stands outerRise (0.20) over the lane there,
+    // under the navmesh's 0.30 m join (step 25 cm, cell height 10 cm); set over the edge alone it stood 0.295.
+    const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0 - 0.25 * (x - 20.5); });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
+    const double laneBeyond = 9.625 - 0.25 * 0.38;
+    const auto eastTops = [&](const PlinthSpec& spec) {
+        std::vector<MassingBox> made;
+        PlinthStats stats;
+        REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, spec, made, stats));
+        std::vector<double> tops;
+        for (const MassingBox& b : made)
+            if (b.id.rfind("PL-S-", 0) == 0 && b.cx > 20.0 && b.cx < 22.5) {
+                tops.push_back(b.z1);
+                CHECK(b.z0 == doctest::Approx(9.625 - 0.3));
+            }
+        return tops;
+    };
+    const std::vector<double> capped = eastTops(PlinthSpec{});
+    REQUIRE_FALSE(capped.empty());
+    for (const double top : capped) {
+        CHECK(top == doctest::Approx(laneBeyond + 0.2));
+        CHECK(top - laneBeyond <= 0.30);
+    }
+    // At a cap of 0.30, the join's own limit, the top stands exactly 0.30 over the lane one cell out: no margin left.
+    PlinthSpec wide;
+    wide.outerRise = 0.3;
+    const std::vector<double> wider = eastTops(wide);
+    REQUIRE_FALSE(wider.empty());
+    for (const double top : wider) CHECK(top == doctest::Approx(laneBeyond + 0.3));
+}
+
+TEST_CASE("a skirt over a bank falling 1.8 m per m from the wall stands over its own bottom") {
+    // Slice 1's #3514 by form (BLD-025_1's south face: 26.92 at the wall to 23.50 at the band's edge, 22.82
+    // one cell past). The ground falls 1.8 m per m east of the wall at x 20: nodes 20 at 30.0, 21 at 28.2, 22 at 26.4,
+    // 23 at 24.6 (to the field's 1/128 m). One cell past the edge (x 22.38) the bank is too steep to hold navmesh, so
+    // the cap is set over the edge's own ground (26.4 + 0.20), over the bottom (26.4 - 0.3); with that past sample
+    // taken the top would stand 0.18 m under the bottom, as the diff d draft had it.
+    const Field f([](double x, double) { return x < 20.0 ? 30.0 : 30.0 - 1.8 * (x - 20.0); });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 18.0, 43.0)};
+    std::vector<MassingBox> made;
+    PlinthStats stats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, PlinthSpec{}, made, stats));
+    bool east = false;
+    for (const MassingBox& b : made) {
+        if (b.id.rfind("PL-S-", 0) != 0 || b.cx <= 20.0 || b.cx >= 22.5) continue;
+        east = true;
+        CHECK(b.z1 > b.z0);
+        CHECK(b.z1 == doctest::Approx(26.4 + 0.2).epsilon(0.001));
+        CHECK(b.z0 == doctest::Approx(26.4 - 0.3).epsilon(0.001));
+    }
+    // Either no east piece is made, or every one stands over its bottom: here one is made (the bank is steep).
+    CHECK(east);
+}
+
+TEST_CASE("a skirt whose walkable ground one cell past the edge lies in a ditch is not made upside down") {
+    // The guard's own case. The wall stands at x 20.3, so the band's edge is x 22.3 and the sample past it
+    // x 22.68. The ground is 12.0 but for a ditch along node x 23 at 10.5. The edge reads 11.55 (the band's lowest, and
+    // steep there: the 1 m read gives 1.2 per m); past it 10.98, whose 1 m read (22.18 to 23.18) gives 0.96 per m, normal z
+    // 0.7215, walkable. So the cap would be 10.98 + 0.20 = 11.18, under the bottom 11.55 - 0.30 = 11.25: the guard skips
+    // every east piece. No other box stands there, so the guard is the only skip on that face.
+    const Field f([](double x, double) { return x == 23.0 ? 10.5 : 12.0; });
+    const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20.3, 45, 9.0, 20.0)};
+    std::vector<MassingBox> made;
+    PlinthStats stats;
+    REQUIRE(planPlinths(f.ground, boxes, {true}, kRect, {}, PlinthSpec{}, made, stats));
+    for (const MassingBox& b : made) {
+        if (b.id.rfind("PL-S-", 0) != 0) continue;
+        CHECK(b.z1 > b.z0);
+        CHECK_FALSE((b.cx > 20.3 && b.cx < 22.8));
+    }
+}
+
 TEST_CASE("a turned building's skirts and joined skirts reach the lowest ground under them") {
     SUBCASE("turned 30 degrees, the cliff past its +u wall") {
         const double a = 30.0 * 3.14159265358979323846 / 180.0;

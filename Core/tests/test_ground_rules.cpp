@@ -141,7 +141,7 @@ TEST_CASE("ground: the weights sum to 1 at every sample of a made-up field") {
 }
 
 TEST_CASE("ground: a sample no rule reaches wears the named fallback whole, and covered ground takes none of it") {
-    // OR:49093 A.2: the fallback is named, it is not rule 0, and it never mixes into ground a rule covers whole.
+    // The fallback is named, it is not rule 0, and it never mixes into ground a rule covers whole.
     const char* kGap = R"({"world": "t", "states": ["s"], "layers": ["a", "b", "c"], "fallback": 2,
       "rules": [ { "district": "*", "heightM": [0, 10], "slopeDeg": [0, 90], "layer": 1, "blendM": 2 },
                  { "district": "*", "heightM": [20, 30], "slopeDeg": [0, 90], "layer": 0 } ]})";
@@ -175,7 +175,7 @@ TEST_CASE("ground: a sample no rule reaches wears the named fallback whole, and 
 }
 
 TEST_CASE("ground: a slope edge at 0 or 90 has no ramp, so a band from slope 0 holds whole on flat ground") {
-    // OR:49093 A.1, the failing case's shape: flat paving with a slope-0 band of sand over it. The sand held 0.5 on
+    // The failing case's shape: flat paving with a slope-0 band of sand over it. The sand held 0.5 on
     // flat ground and 1 from 4 degrees, so flat streets took less sand than a gentle slope; now it is even.
     const char* kFlat = R"({"world": "t", "states": ["s"], "layers": ["paving", "sand", "rock"], "fallback": 0,
       "rules": [ { "district": "*", "heightM": [-100, 100], "slopeDeg": [0, 90], "layer": 0 },
@@ -258,7 +258,7 @@ TEST_CASE("ground: the strict reader refuses with its path") {
     CHECK(refusal(R"({"world": "t", "states": ["s"], "layers": ["a","b","c","d","e","f","g","h","i"], "fallback": 0, )" + ok).find("layers") != std::string::npos);
     CHECK(refusal(R"({"states": ["s"], "layers": ["a"], "fallback": 0, )" + ok).find("world: missing") != std::string::npos);
     CHECK(refusal(R"({"world": "t", "states": ["s"], "layers": ["a"], "fallback": 0, "districts": ["*"], )" + ok).find("districts") != std::string::npos);
-    // The fallback is required and must name a layer (OR:49093 A.2).
+    // The fallback is required and must name a layer.
     CHECK(refusal(R"({"world": "t", "states": ["s"], "layers": ["a", "b"], )" + ok).find("fallback: missing") != std::string::npos);
     CHECK(refusal(R"({"world": "t", "states": ["s"], "layers": ["a", "b"], "fallback": 2, )" + ok).find("fallback") != std::string::npos);
     CHECK(refusal(R"({"world": "t", "states": ["s"], "layers": ["a", "b"], "fallback": -1, )" + ok).find("fallback") != std::string::npos);

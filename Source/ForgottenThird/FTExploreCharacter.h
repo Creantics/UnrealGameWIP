@@ -560,6 +560,7 @@ private:
 	ftcore::AttackMoveRules AttackMoveTable;
 	ftcore::FieldUnstick Unstick;
 	bool bUnstickTried = false;
+	bool bUnstickRingLog = false; // -ExploreRingLog: one line per due ring point, kept or refused, with its drop
 	bool bWedgePending = false;  // -ExploreWedge
 	FString WedgeShotPrefix;     // -ExploreWedgeShot=<path prefix>
 	double WedgeDropAt = -1.0;

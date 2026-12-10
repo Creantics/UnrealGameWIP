@@ -1,5 +1,7 @@
 #include "ftcore/WaterBodies.h"
 
+#include "ftcore/MassingDress.h"
+#include "ftcore/MassingPlan.h"
 #include "ftcore/Roads.h"
 #include "ftcore/SeaWaves.h"
 #include "ftcore/Terrain.h"
@@ -10,6 +12,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
 
 using namespace ftcore;
 
@@ -652,4 +658,327 @@ TEST_CASE("water ripples, stir and wetness: no heap") {
     const auto after = ftcore_test::allocStats();
     CHECK(after.count == before.count);
     CHECK(sum > 0.f);
+}
+
+namespace {
+
+// The swim strip against bedAt itself: across the canal, every point is in the strip exactly when its bed lies more
+// than kWaterSwimDepth under the level (keyed on the ground's height, not a volume from the surface).
+void checkStripMatchesBed(const WaterBody& b, const WaterSwimStrip& s) {
+    const float halfShort = s.acrossIsY ? b.half.y : b.half.x;
+    for (int i = 1; i < 400; ++i) {
+        const float across = -halfShort + 2.f * halfShort * static_cast<float>(i) / 400.f;
+        // 2 cm either side of the strip's edge is the sampling's, not the rule's.
+        if (std::fabs(std::fabs(across) - s.halfAcross) < 0.02f) continue;
+        const float lx = s.acrossIsY ? 0.f : across, ly = s.acrossIsY ? across : 0.f;
+        const Vec2 p{b.centre.x + b.cosYaw * lx - b.sinYaw * ly, b.centre.y + b.sinYaw * lx + b.cosYaw * ly};
+        const float column = b.level - b.bedAt(p);
+        const bool inStrip = std::fabs(across) < s.halfAcross;
+        CHECK(inStrip == (column > kWaterSwimDepth));
+    }
+}
+
+} // namespace
+
+TEST_CASE("swim strip: a shelf of 1.00 m at water 2.50 stays; the channel past its lip is cut") {
+    RoadWater w = northCanal();
+    w.sx = 9.0;
+    w.halfWidth = 4.5;
+    w.shelf = 1.5;
+    w.batter = 2.0;
+    w.deep = 3.0;
+    w.lip = static_cast<double>(kWaterLipDepth) - 1.0; // the shelf's lip drops the bed to 1.48 m of water
+    const WaterBody b = waterBodyFromCanal(w);
+    REQUIRE(b.lip > 0.f);
+    WaterSwimStrip s;
+    REQUIRE(waterSwimStrip(b, kWaterSwimDepth, s));
+    CHECK(s.fromWall == doctest::Approx(1.5f)); // the lip's foot is already deeper than 1.20
+    CHECK(s.halfAcross == doctest::Approx(4.5f - 1.5f));
+    CHECK(s.halfAlong == doctest::Approx(74.f));
+    checkStripMatchesBed(b, s);
+}
+
+TEST_CASE("swim strip: no lip, the batter crosses 1.20 m part way down") {
+    RoadWater w = northCanal();
+    w.sx = 9.0;
+    w.halfWidth = 4.5;
+    w.shelf = 1.5;
+    w.batter = 2.0;
+    w.deep = 3.0;
+    const WaterBody b = waterBodyFromCanal(w);
+    WaterSwimStrip s;
+    REQUIRE(waterSwimStrip(b, kWaterSwimDepth, s));
+    CHECK(s.fromWall == doctest::Approx(1.5f + 2.f * (0.2f / 2.f))); // 1.00 at the shelf, 3.00 at 3.5 m in
+    checkStripMatchesBed(b, s);
+}
+
+TEST_CASE("swim strip: a flat bed is all or none; a sea is never cut by its body") {
+    WaterSwimStrip s;
+    const WaterBody shallow = waterBodyFromCanal(northCanal()); // 1.00 m of water, flat
+    CHECK_FALSE(waterSwimStrip(shallow, kWaterSwimDepth, s));
+    RoadWater deepW = northCanal();
+    deepW.depth = 2.0;
+    const WaterBody deep = waterBodyFromCanal(deepW);
+    REQUIRE(waterSwimStrip(deep, kWaterSwimDepth, s));
+    CHECK(s.fromWall == 0.f);
+    CHECK(s.halfAcross == doctest::Approx(3.5f));
+    checkStripMatchesBed(deep, s);
+    // Under 1.20 m the column is a deep wade (WaterBodies.h :15): not cut.
+    RoadWater edgeW = northCanal();
+    edgeW.depth = 1.19;
+    CHECK_FALSE(waterSwimStrip(waterBodyFromCanal(edgeW), kWaterSwimDepth, s));
+    CHECK_FALSE(waterSwimStrip(waterSea(900.f, 0.f, -10.f), kWaterSwimDepth, s));
+}
+
+TEST_CASE("a grey water row as a body: level its top, bed as given, turned with the row; a deep one is cut whole") {
+    MassingBox row;
+    row.id = "WAT-T";
+    row.kind = "water";
+    row.cx = 100.0;
+    row.cy = 50.0;
+    row.sx = 20.0;
+    row.sy = 8.0;
+    row.rot = 90.0; // its long side runs north
+    row.z0 = -4.6; // a 0.6 m slab at the surface, as the Lattice's reservoir rows: its base is not the bed
+    row.z1 = -4.0;
+    const WaterBody b = waterBodyFromRow(row, -32.f);
+    CHECK(b.kind == WaterKind::Pool);
+    CHECK(b.level == doctest::Approx(-4.f));
+    CHECK(b.bed == doctest::Approx(-32.f));
+    CHECK(b.covers({100.f, 59.f}));        // 9 m north: inside the 10 m half length
+    CHECK_FALSE(b.covers({105.f, 50.f})); // 5 m east: past the 4 m half width
+    CHECK(b.bedAt({100.f, 50.f}) == doctest::Approx(-32.f));
+    WaterSwimStrip s;
+    REQUIRE(waterSwimStrip(b, kWaterSwimDepth, s));
+    CHECK(s.fromWall == 0.f);
+    CHECK(s.halfAcross == doctest::Approx(4.f));
+    CHECK(s.halfAlong == doctest::Approx(10.f));
+    CHECK_FALSE(waterSwimStrip(waterBodyFromRow(row, -5.f), kWaterSwimDepth, s)); // 1.00 m of water: a wade, not cut
+}
+
+TEST_CASE("swim-out rule: the escape run's two flights, by their lowest treads") {
+    // Feet 1.28 under the surface, step 0.45: a step-out top lies from 1.28 to 0.83 under it.
+    const float level = 0.f, step = 0.45f;
+    // A tread 1.00 m under the surface (SC-CUT100R's rows): 0.28 over the feet, a step-out.
+    CHECK(waterStepOutOf(level, level - 1.00f, step) == WaterStepOut::StepOut);
+    // A tread 0.55 m under the surface: 0.73 over the feet, too high.
+    CHECK(waterStepOutOf(level, level - kWaterSwimDraft + 0.73f, step) == WaterStepOut::High);
+    CHECK(waterStepOutOf(level, level - kWaterSwimDraft - 0.01f, step) == WaterStepOut::Under);
+    CHECK(waterStepOutOf(level, level - 0.83f, step) == WaterStepOut::StepOut); // the reach's own edge
+    CHECK(std::string(waterStepOutName(WaterStepOut::High)) == "too high");
+}
+
+TEST_CASE("swim-out rule: which rows stand at the water") {
+    const WaterBody sea = waterSea(400.f, 0.f, -10.f); // the sea over x >= 400
+    MassingBox flight;
+    flight.cx = 399.f;
+    flight.cy = 100.f;
+    flight.sx = 1.f;
+    flight.sy = 2.f;
+    flight.rot = 0.0;
+    CHECK(waterRowTouches(sea, flight, 0.6f));        // its east face at 399.5, grown to 400.1
+    CHECK_FALSE(waterRowTouches(sea, flight, 0.4f));  // grown only to 399.9
+    flight.rot = 90.0;                                // turned: its long side now runs along x, to 400.0
+    CHECK(waterRowTouches(sea, flight, 0.05f));
+    flight.cx = 380.f;
+    CHECK_FALSE(waterRowTouches(sea, flight, 0.5f));
+}
+
+namespace {
+
+// A height field for the cell cut's tests: `nx` by `ny` samples 1 m apart from (0, 0), each from h(x, y) in metres
+// (heights a multiple of 1/128 m, so the encoding holds them exactly).
+template <class H>
+std::vector<std::uint16_t> cellField(std::size_t nx, std::size_t ny, H&& h) {
+    std::vector<std::uint16_t> g(nx * ny);
+    for (std::size_t r = 0; r < ny; ++r) {
+        for (std::size_t c = 0; c < nx; ++c) {
+            g[r * nx + c] = static_cast<std::uint16_t>(32768.0 + h(static_cast<double>(c), static_cast<double>(r)) * 128.0);
+        }
+    }
+    return g;
+}
+
+MassingBox waterRow(double cx, double cy, double sx, double sy, double rot, double level) {
+    MassingBox row;
+    row.id = "WAT-C";
+    row.kind = "water";
+    row.cx = cx;
+    row.cy = cy;
+    row.sx = sx;
+    row.sy = sy;
+    row.rot = rot;
+    row.z0 = level - 0.6;
+    row.z1 = level;
+    return row;
+}
+
+} // namespace
+
+TEST_CASE("cell cut: a rim strip: the deep line of cells is cut, the wade rim beside it kept") {
+    // A reservoir strip 20 by 6 m at water -4.00: the ground -10 along its south metre, -4.50 (a 0.50 m wade) from 2 m
+    // north of its edge on, sloping between.
+    const auto g = cellField(22, 8, [](double, double y) { return y <= 1.0 ? -10.0 : -4.5; });
+    const MassingGround ground{g.data(), 22, 8, 1.0, 0.0, 0.0};
+    const MassingBox row = waterRow(10.0, 3.0, 20.0, 6.0, 0.0, -4.0);
+    WaterCellRun runs[8];
+    WaterCellStats st;
+    const auto before = ftcore_test::allocStats();
+    const std::size_t n = waterCellRuns(row, ground, kWaterSwimDepth, 1.f, runs, 8, st);
+    const auto after = ftcore_test::allocStats();
+    CHECK(after.count == before.count);
+    CHECK(st.cells == 120);
+    CHECK(st.swimCells == 20); // the south line only: the line from 1 to 2 m north touches the rim at its north corners
+    REQUIRE(n == 1);
+    CHECK(st.runs == 1);
+    CHECK(st.runsDropped == 0);
+    CHECK(runs[0].u0 == doctest::Approx(-10.f));
+    CHECK(runs[0].u1 == doctest::Approx(10.f));
+    CHECK(runs[0].w0 == doctest::Approx(-3.f));
+    CHECK(runs[0].w1 == doctest::Approx(-2.f));
+    CHECK(runs[0].groundLow == doctest::Approx(-10.f));
+    CHECK(runs[0].groundHigh == doctest::Approx(-10.f));
+    CHECK(st.groundMin == doctest::Approx(-10.f));
+    CHECK(st.groundMax == doctest::Approx(-4.5f));
+    // The withdrawn rule (the footprint's highest ground as the bed) would have cut nothing here: -4.50 is a wade.
+    CHECK_FALSE(-4.0 - static_cast<double>(st.groundMax) > static_cast<double>(kWaterSwimDepth));
+}
+
+TEST_CASE("cell cut: a pond: the deep middle is cut line by line, the wade rim kept; turned alike; the cap holds") {
+    // A pond 10 by 10 m at water 0: -3.00 over the 4 by 4 m middle (x and y 3 to 7), -0.25 round it.
+    const auto g = cellField(12, 12, [](double x, double y) { return x >= 3.0 && x <= 7.0 && y >= 3.0 && y <= 7.0 ? -3.0 : -0.25; });
+    const MassingGround ground{g.data(), 12, 12, 1.0, 0.0, 0.0};
+    WaterCellRun runs[8];
+    WaterCellStats st;
+    const std::size_t n = waterCellRuns(waterRow(5.0, 5.0, 10.0, 10.0, 0.0, 0.0), ground, kWaterSwimDepth, 1.f, runs, 8, st);
+    CHECK(st.cells == 100);
+    CHECK(st.swimCells == 16);
+    REQUIRE(n == 4);
+    for (std::size_t i = 0; i < n; ++i) {
+        CHECK(runs[i].u0 == doctest::Approx(-2.f));
+        CHECK(runs[i].u1 == doctest::Approx(2.f));
+        CHECK(runs[i].w0 == doctest::Approx(-2.f + static_cast<float>(i)));
+        CHECK(runs[i].groundHigh == doctest::Approx(-3.f));
+    }
+    // Turned a quarter: the same pond, the same cells.
+    WaterCellStats turned;
+    CHECK(waterCellRuns(waterRow(5.0, 5.0, 10.0, 10.0, 90.0, 0.0), ground, kWaterSwimDepth, 1.f, runs, 8, turned) == 4);
+    CHECK(turned.swimCells == 16);
+    // Past the cap: two written, two counted as dropped.
+    WaterCellStats capped;
+    CHECK(waterCellRuns(waterRow(5.0, 5.0, 10.0, 10.0, 0.0, 0.0), ground, kWaterSwimDepth, 1.f, runs, 2, capped) == 2);
+    CHECK(capped.runs == 4);
+    CHECK(capped.runsDropped == 2);
+}
+
+TEST_CASE("cell cut: the depth itself is no swim; no ground or no area cuts nothing") {
+    WaterCellRun runs[4];
+    WaterCellStats st;
+    const auto at = cellField(6, 6, [](double, double) { return -1.25; });
+    const MassingGround atGround{at.data(), 6, 6, 1.0, 0.0, 0.0};
+    CHECK(waterCellRuns(waterRow(2.5, 2.5, 4.0, 4.0, 0.0, 0.0), atGround, 1.25f, 1.f, runs, 4, st) == 0);
+    CHECK(st.cells == 16);
+    CHECK(st.swimCells == 0);
+    const auto past = cellField(6, 6, [](double, double) { return -1.25 - 1.0 / 128.0; });
+    const MassingGround pastGround{past.data(), 6, 6, 1.0, 0.0, 0.0};
+    CHECK(waterCellRuns(waterRow(2.5, 2.5, 4.0, 4.0, 0.0, 0.0), pastGround, 1.25f, 1.f, runs, 4, st) == 4);
+    CHECK(st.swimCells == 16);
+    CHECK(waterCellRuns(waterRow(2.5, 2.5, 4.0, 4.0, 0.0, 0.0), MassingGround{}, 1.25f, 1.f, runs, 4, st) == 0);
+    CHECK(st.cells == 0);
+    CHECK(waterCellRuns(waterRow(2.5, 2.5, 0.0, 4.0, 0.0, 0.0), pastGround, 1.25f, 1.f, runs, 4, st) == 0);
+    CHECK(waterCellRuns(waterRow(2.5, 2.5, 4.0, 4.0, 0.0, 0.0), pastGround, 1.25f, 0.f, runs, 4, st) == 0);
+}
+
+TEST_CASE("cell cut: a cell off the field's grid reads the sample inside it") {
+    // One 1 m cell from (1.3, 1.3) to (2.3, 2.3) at water 0, the ground -5 but for one shoal sample at (2, 2), -0.50.
+    // Its corners and middle read -2.12 to -3.88 (all swim); the sample inside it is a wade, so the cell is kept.
+    WaterCellRun runs[2];
+    WaterCellStats st;
+    const auto shoal = cellField(5, 5, [](double x, double y) { return x == 2.0 && y == 2.0 ? -0.5 : -5.0; });
+    const MassingGround shoalGround{shoal.data(), 5, 5, 1.0, 0.0, 0.0};
+    CHECK(waterCellRuns(waterRow(1.8, 1.8, 1.0, 1.0, 0.0, 0.0), shoalGround, kWaterSwimDepth, 1.f, runs, 2, st) == 0);
+    CHECK(st.cells == 1);
+    CHECK(st.swimCells == 0);
+    CHECK(st.groundMax == doctest::Approx(-0.5f));
+    // Turned a quarter about the same middle: the same cell, the same sample.
+    CHECK(waterCellRuns(waterRow(1.8, 1.8, 1.0, 1.0, 90.0, 0.0), shoalGround, kWaterSwimDepth, 1.f, runs, 2, st) == 0);
+    CHECK(st.swimCells == 0);
+    // Without the shoal the cell is a swim cell.
+    const auto deep = cellField(5, 5, [](double, double) { return -5.0; });
+    const MassingGround deepGround{deep.data(), 5, 5, 1.0, 0.0, 0.0};
+    CHECK(waterCellRuns(waterRow(1.8, 1.8, 1.0, 1.0, 0.0, 0.0), deepGround, kWaterSwimDepth, 1.f, runs, 2, st) == 1);
+    CHECK(st.swimCells == 1);
+}
+
+TEST_CASE("massingHasWater: a built water row, a sea or a canal row; not a hidden, wall or other row") {
+    MassingBox row = waterRow(5.0, 5.0, 10.0, 10.0, 0.0, 0.0);
+    CHECK(massingHasWater(&row, 1, false, false));
+    MassingBox zone = row;
+    zone.source = MassingSource::Zone;
+    CHECK_FALSE(massingHasWater(&zone, 1, false, false));
+    MassingBox wall = row;
+    wall.source = MassingSource::Wall;
+    CHECK_FALSE(massingHasWater(&wall, 1, false, false));
+    MassingBox deck = row;
+    deck.kind = "deck";
+    CHECK_FALSE(massingHasWater(&deck, 1, false, false));
+    const MassingBox mixed[3] = {deck, wall, row};
+    CHECK(massingHasWater(mixed, 3, false, false));
+    CHECK(massingHasWater(nullptr, 0, true, false));
+    CHECK(massingHasWater(nullptr, 0, false, true));
+    CHECK_FALSE(massingHasWater(nullptr, 0, false, false));
+    CHECK_FALSE(massingHasWater(nullptr, 5, false, false)); // no rows given: none read
+}
+
+TEST_CASE("swim-out rule on the shelf: the feet stand on the floor over the draft; the compare is whole centimetres") {
+    const float level = 2.5f, step = 0.45f;
+    const float none = -std::numeric_limits<float>::infinity();
+    // A canal at 2.50 with its shelf at 1.50: the feet on the shelf, 1.50 (over the draft's 1.22).
+    CHECK(waterStepOutFeet(level, 1.5f) == doctest::Approx(1.5f));
+    CHECK(waterStepOutFeet(level, none) == doctest::Approx(level - kWaterSwimDraft));
+    CHECK(waterStepOutOf(level, 1.95f, step, 1.5f) == WaterStepOut::StepOut);
+    CHECK(waterStepOutOf(level, 1.96f, step, 1.5f) == WaterStepOut::High);
+    CHECK(waterStepOutOf(level, 1.40f, step, 1.5f) == WaterStepOut::Under);
+    // Slice 1's canal flights: a top 1.67 stands 0.45 over the draft's feet, at the edge; from the shelf
+    // it is 0.17 over the feet, well inside the step.
+    CHECK(waterStepOutOf(level, 1.67f, step, 1.5f) == WaterStepOut::StepOut);
+    // No floor: the draft's feet, and the edge judged on whole centimetres both ways (CN-01-STEP-127 and -161 both
+    // printed "0.45 over the feet").
+    CHECK(waterStepOutOf(level, 1.67f, step, none) == WaterStepOut::StepOut);
+    CHECK(waterStepOutOf(level, 1.6749f, step, none) == WaterStepOut::StepOut);
+    CHECK(waterStepOutOf(level, 1.6751f, step, none) == WaterStepOut::High); // 1.6751 rounds to 1.68
+    CHECK(waterStepOutOf(level, 1.67f, step) == waterStepOutOf(level, 1.67f, step, none));
+    // A floor under the draft changes nothing.
+    for (const float top : {1.0f, 1.21f, 1.22f, 1.5f, 1.67f, 1.68f, 2.4f})
+        CHECK(waterStepOutOf(level, top, step, 0.9f) == waterStepOutOf(level, top, step));
+    CHECK(waterCm(1.6749f) == 167);
+    CHECK(waterCm(1.6751f) == 168);
+    CHECK(waterCm(-0.83f) == -83);
+}
+
+TEST_CASE("the climb-out pair is the game's own figures; the way out adds climb-out over the surface") {
+    // Pinned to FTExploreCharacter::TryWaterClimb's figures: 90 cm ahead, 330 cm over the feet.
+    CHECK(kWaterClimbReachCm == 90.0);
+    CHECK(kWaterClimbTopMostCm == 330.0);
+    CHECK(kWaterClimbTopLeastCm == 20.0);
+    // The floor: a top over the surface but under 20 cm over the feet is no climb; past the 45 cm step it can't arise
+    // (a top within 20 cm of the feet is a step), so the floor is checked with a step of 0.
+    CHECK(waterExitClassOf(2.5f, 2.55f, 0.f, 2.4f) == WaterExitClass::High);     // 15 cm over the feet on a 2.40 shelf
+    CHECK(waterExitClassOf(2.5f, 2.60f, 0.f, 2.4f) == WaterExitClass::ClimbOut); // 20 cm: the floor itself
+    const float level = 2.5f, step = 0.45f;
+    const float none = -std::numeric_limits<float>::infinity();
+    // No floor: the feet at 1.22. Under, step-out and the under-surface too-high are the step-out rule's.
+    CHECK(waterExitClassOf(level, 1.0f, step, none) == WaterExitClass::Under);
+    CHECK(waterExitClassOf(level, 1.67f, step, none) == WaterExitClass::StepOut);
+    CHECK(waterExitClassOf(level, 2.4f, step, none) == WaterExitClass::High);   // under the surface, over the step
+    CHECK(waterExitClassOf(level, 2.5f, step, none) == WaterExitClass::High);   // at the surface: not over it
+    CHECK(waterExitClassOf(level, 2.51f, step, none) == WaterExitClass::ClimbOut);
+    CHECK(waterExitClassOf(level, 4.52f, step, none) == WaterExitClass::ClimbOut); // 1.22 + 3.30, the edge
+    CHECK(waterExitClassOf(level, 4.53f, step, none) == WaterExitClass::High);
+    // On a shelf at 2.40 the feet are 2.40: a top at 2.80 is a step; at 5.70 the edge of the climb; at 5.71 too high.
+    CHECK(waterExitClassOf(level, 2.8f, step, 2.4f) == WaterExitClass::StepOut);
+    CHECK(waterExitClassOf(level, 5.7f, step, 2.4f) == WaterExitClass::ClimbOut);
+    CHECK(waterExitClassOf(level, 5.71f, step, 2.4f) == WaterExitClass::High);
+    CHECK(std::string(waterExitClassName(WaterExitClass::ClimbOut)) == "climb-out");
+    CHECK(std::string(waterExitClassName(WaterExitClass::High)) == waterStepOutName(WaterStepOut::High));
 }

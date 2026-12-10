@@ -59,15 +59,27 @@ void FieldUnstick::reset() {
     hasLast_ = false;
 }
 
-void FieldUnstick::push(Vec2 at, float z) {
-    if (count_ > 0) {
-        const UnstickPoint& last = ring_[(head_ + kRing - 1) % kRing];
-        const float dx = at.x - last.at.x, dy = at.y - last.at.y, dz = z - last.z;
-        if (dx * dx + dy * dy + dz * dz < rules_.ringSpacing * rules_.ringSpacing) return;
+bool FieldUnstick::pushDue(Vec2 at, float z) const {
+    if (count_ == 0) return true;
+    const UnstickPoint& last = ring_[(head_ + kRing - 1) % kRing];
+    const float dx = at.x - last.at.x, dy = at.y - last.at.y, dz = z - last.z;
+    return dx * dx + dy * dy + dz * dz >= rules_.ringSpacing * rules_.ringSpacing;
+}
+
+void FieldUnstick::push(Vec2 at, float z, float axisDrop) {
+    if (!pushDue(at, z)) return;
+    if (rules_.axisDropMax > 0.f) {
+        // The perch rule: the ground under the axis must be within a step of the feet. Not measured counts as no.
+        if (!(axisDrop >= 0.f && axisDrop <= rules_.axisDropMax)) {
+            ++refusals_;
+            return;
+        }
     }
     ring_[head_] = UnstickPoint{at, z};
     head_ = static_cast<std::uint8_t>((head_ + 1) % kRing);
     if (count_ < kRing) ++count_;
+    ++pushes_;
+    newestDrop_ = rules_.axisDropMax > 0.f ? axisDrop : -1.f;
 }
 
 bool FieldUnstick::rescue(Vec2 at) {
@@ -94,7 +106,7 @@ bool FieldUnstick::rescue(Vec2 at) {
 }
 
 bool FieldUnstick::tick(float dt, Vec2 at, float z, bool onGround, Vec2 floorNormalXY, float floorNormalZ, bool inAir,
-                        int floorWalkable) {
+                        int floorWalkable, float axisDrop) {
     if (!(dt > 0.f) || !std::isfinite(dt)) return false; // a paused or zero frame: nothing moves, nothing counts
     if (hasLast_) {
         const float jx = at.x - lastAt_.x, jy = at.y - lastAt_.y, jz = z - lastZ_;
@@ -115,7 +127,7 @@ bool FieldUnstick::tick(float dt, Vec2 at, float z, bool onGround, Vec2 floorNor
     slideDir_ = sliding_ ? Vec2{floorNormalXY.x / nl, floorNormalXY.y / nl} : Vec2{};
 
     if (walkable) {
-        push(at, z);
+        push(at, z, axisDrop);
         stuckFor_ = 0.f;
         fallFor_ = 0.f;
         anchored_ = false;

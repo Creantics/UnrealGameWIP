@@ -842,3 +842,47 @@ TEST_CASE("grey room o: an id the pieces would take twice, or one a row already 
     CHECK(contains(error, "not a row"));
     CHECK(boxes.size() == world().size());
 }
+
+namespace {
+
+double thinnest(const greyroom_detail::Aabb& a) { return std::min({a.x1 - a.x0, a.y1 - a.y0, a.z1 - a.z0}); }
+
+} // namespace
+
+TEST_CASE("subtract leaves no slab thinner than kGreyRoomEps, and keeps one just thicker") {
+    using greyroom_detail::Aabb;
+    const Aabb solid{-5.4, 5.4, -5.4, 5.4, 0.0, 3.0};
+    // A door's cut through the +y wall whose outer edge stands 3.6e-15 m inside the solid's face, by rounding.
+    const Aabb rounded{-0.5, 0.5, 5.0, 5.4 - 3.6e-15, 0.882, 2.982};
+    REQUIRE(5.4 - rounded.y1 > 0.0);
+    std::vector<Aabb> out;
+    greyroom_detail::subtract(solid, rounded, out);
+    CHECK(out.size() == 5); // the x slabs, the -y slab, the slabs under and over: no sheet at +y
+    for (const Aabb& a : out) CHECK(thinnest(a) >= kGreyRoomEps);
+    // 2e-6 m inside: a real slab, kept.
+    const Aabb inside{-0.5, 0.5, 5.0, 5.4 - 2e-6, 0.882, 2.982};
+    out.clear();
+    greyroom_detail::subtract(solid, inside, out);
+    REQUIRE(out.size() == 6);
+    int thin = 0;
+    for (const Aabb& a : out) thin += thinnest(a) < 1e-5 ? 1 : 0;
+    CHECK(thin == 1);
+    // The edge exactly on the face: no slab, as before.
+    out.clear();
+    greyroom_detail::subtract(solid, Aabb{-0.5, 0.5, 5.0, 5.4, 0.882, 2.982}, out);
+    CHECK(out.size() == 5);
+}
+
+TEST_CASE("a narrow door through a turned host leaves no sheet across it") {
+    // A 17 x 14 m host turned 238.41 degrees, an 8 x 10 m room in it, a 1.00 m door on W1 through 0.400 m of the host's
+    // wall: a real build's figures, where the passage's depth read from the turned corners differed from the host's own
+    // face by rounding and left a piece 1.000 x 3.6e-15 m across the door, the host's full height.
+    const std::vector<MassingBox> boxes = {box("HOST-L", "slab", 1697.26, 1507.63, 17.0, 14.0, -0.46, 33.09, 238.41)};
+    const GreyRooms r = build("RM-01,-,HOST-L,-,-,-,8.00,10.00,2.80,0.00,1.60,host+1.342,door:W1:4.00:1.00:2.10:0:out,-,box,-,yes\n", boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE_FALSE(r.pieces.empty());
+    for (const GreyPiece& p : r.pieces) {
+        INFO(p.box.id);
+        CHECK(std::min({p.box.sx, p.box.sy, p.box.z1 - p.box.z0}) >= 0.001);
+    }
+}

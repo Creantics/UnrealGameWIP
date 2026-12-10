@@ -181,6 +181,25 @@ inline constexpr FLookScalarParameter EnvScalarParameters[] = {
 	{TEXT("SeaFoam"), &ftcore::SceneLook::seaFoam},
 	{TEXT("SeaFoamBandCm"), &ftcore::SceneLook::seaFoamBandCm},
 };
+// The storm flash's glow inside the cloud (Env/Clouds.ush, FTEnvCloudFlash's Flash inputs). Not look fields: the
+// flash (UFTStormFlashSubsystem) writes them each frame and ApplyLookParameters leaves them alone. The collection's
+// defaults leave the cloud unlit by any flash.
+struct FEnvFlashParameter
+{
+	const TCHAR* Name;
+	float Default;
+};
+inline constexpr FEnvFlashParameter EnvFlashParameters[] = {
+	{TEXT("StormFlashLum"), 0.f},      // the glow at the centre now, luminance at the scene scale
+	{TEXT("StormFlashKelvin"), 6500.f},
+	{TEXT("StormFlashXCm"), 0.f},      // the centre across the deck, engine world cm
+	{TEXT("StormFlashYCm"), 0.f},
+	{TEXT("StormFlashHalfCm"), 0.f},   // the glow's half, tenth and end across the deck, cm
+	{TEXT("StormFlashTenthCm"), 0.f},
+	{TEXT("StormFlashNoneCm"), 0.f},
+};
+inline constexpr int32 EnvFlashLum = 0, EnvFlashKelvin = 1, EnvFlashXCm = 2, EnvFlashYCm = 3, EnvFlashHalfCm = 4,
+	EnvFlashTenthCm = 5, EnvFlashNoneCm = 6;
 // The sea's waves aren't fields: ApplyLookParameters builds them from the look's swell, wind and fetch
 // (ftcore::seaWaves) and writes each wave's packed vector (ftcore::packSeaWave) and the shared steepness.
 inline constexpr const TCHAR* SeaWaveParameters[] = {

@@ -30,10 +30,15 @@ struct UnstickRules {
     float fadeTime = 0.35f;
     float slideAccel = 8.f;    // 1/s, how fast the slide's pace is reached (share of the shortfall per second)
     float teleportJump = 3.f;  // m moved in one frame that counts as a teleport: the ring starts over
+    // The perch rule: a safe point is kept only if a line straight down from the body's axis meets walkable
+    // ground within axisDropMax m under the feet, so a body perched on a lip with its axis past the edge never enters
+    // the ring. 0 turns the rule off. Not read from unstick.json: the host sets it from the body's own step height, so
+    // there is one copy of that figure, the movement's.
+    float axisDropMax = 0.f;
 };
 
-// Reads Data/Movement/unstick.json (the tunables above by name). Absent keys keep `out`'s values; false and `out`
-// unchanged on a parse error, an unknown key or a value out of range.
+// Reads Data/Movement/unstick.json (the tunables above by name; axisDropMax is not one of them). Absent keys keep
+// `out`'s values; false and `out` unchanged on a parse error, an unknown key or a value out of range.
 FTCORE_API bool importUnstickRules(std::string_view json, UnstickRules& out, std::string* error = nullptr);
 
 struct UnstickPoint {
@@ -56,8 +61,21 @@ public:
     // floorWalkable: the host's own verdict on the floor (1 walkable, 0 not, -1 none: the normal decides). A floor the
     // host calls unwalkable stays so whatever its normal (a ledge's lip can show an upward normal). dt <= 0 changes
     // nothing. A move over teleportJump in one frame starts the ring over.
+    // axisDrop: how far (m) under the feet a line straight down from the axis met walkable ground; negative when the
+    // host did not measure it this frame, a large value when the line met none. With axisDropMax over 0 a walkable
+    // frame enters the ring only with 0 <= axisDrop <= axisDropMax (it still counts as safe ground for the timers).
     bool tick(float dt, Vec2 at, float z, bool onGround, Vec2 floorNormalXY, float floorNormalZ, bool inAir,
-              int floorWalkable = -1);
+              int floorWalkable = -1, float axisDrop = -1.f);
+    // True when a walkable frame at (at, z) would add a ring point (it is ringSpacing from the newest one, or the
+    // ring is empty): the host measures axisDrop only then, so the line runs about once a metre, not every frame.
+    bool pushDue(Vec2 at, float z) const;
+    // Every point the ring has taken since the start (never reset), the newest one and the drop it was kept with
+    // (negative with the rule off): the host's switched print of each push.
+    std::uint32_t pushCount() const { return pushes_; }
+    const UnstickPoint& newestPoint() const { return ring_[(head_ + kRing - 1) % kRing]; }
+    float newestDrop() const { return newestDrop_; }
+    // Walkable frames whose due point the perch rule refused, since the start (never reset).
+    std::uint32_t perchRefusals() const { return refusals_; }
     // While sliding: the ground velocity (m/s) pushed downhill toward slideSpeed by slideAccel; otherwise `vel`.
     Vec2 slideVelocity(Vec2 vel, float dt) const;
 
@@ -73,7 +91,7 @@ public:
     float fallingFor() const { return fallFor_; }
 
 private:
-    void push(Vec2 at, float z);
+    void push(Vec2 at, float z, float axisDrop);
     bool rescue(Vec2 at);
 
     UnstickRules rules_{};
@@ -92,6 +110,9 @@ private:
     Vec2 lastAt_{};
     float lastZ_ = 0.f;
     bool hasLast_ = false;
+    std::uint32_t pushes_ = 0;
+    std::uint32_t refusals_ = 0;
+    float newestDrop_ = -1.f;
 };
 
 } // namespace ftcore

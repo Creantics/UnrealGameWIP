@@ -47,9 +47,12 @@ const TCHAR* const kSkyCode = TEXT(R"HLSL(return FTEnvSky(-Parameters.CameraVect
 
 // The clouds' include (Env/Clouds.ush): the full sample, and the cheap bound the engine marches by.
 const TCHAR* const kCloudsInclude = TEXT("/Plugin/FTLook/Private/Env/Clouds.ush");
-const TCHAR* const kCloudCode = TEXT(R"HLSL(return FTEnvCloudExtinction(Position, H, Altitude, Time,
+// The storm flash's glow (FTEnvCloudFlash) goes on after the extinction, which keeps the extinction's own call as it was.
+const TCHAR* const kCloudCode = TEXT(R"HLSL(const float3 Extinction = FTEnvCloudExtinction(Position, H, Altitude, Time,
 	Cover, Type, Density, WindDeg, WindMps, Drift, Underglow, UnderglowKelvin,
 	Shape, ShapeSampler, Erosion, ErosionSampler, Glow);
+Glow += FTEnvCloudFlash(Position, Extinction.x, FlashLum, FlashKelvin, FlashXCm, FlashYCm, FlashHalfCm, FlashTenthCm, FlashNoneCm);
+return Extinction;
 )HLSL");
 const TCHAR* const kCloudCoverCode = TEXT(R"HLSL(return FTEnvCloudCover(Position, H, Time, Cover, Type, WindDeg, WindMps, Drift);
 )HLSL");
@@ -214,6 +217,10 @@ UMaterialParameterCollection* BuildCollection()
 	{
 		AddScalarParameter(Parameter.Name, Default.*(Parameter.Field));
 	}
+	for (const FTScene::FEnvFlashParameter& Parameter : FTScene::EnvFlashParameters)
+	{
+		AddScalarParameter(Parameter.Name, Parameter.Default);
+	}
 	const ftcore::SeaWaves Sea = ftcore::seaWaves(Default);
 	AddScalarParameter(FTScene::SeaSteepnessParameter, Sea.q);
 	for (int32 I = 0; I < ftcore::kSeaWaveCount; ++I)
@@ -322,6 +329,14 @@ UMaterial* BuildClouds(UMaterialParameterCollection* Env)
 	AddInput(Cloud, TEXT("Drift"), Drift);
 	AddInput(Cloud, TEXT("Underglow"), AddEnv(Material, Env, TEXT("CloudUnderglow"), 300));
 	AddInput(Cloud, TEXT("UnderglowKelvin"), AddEnv(Material, Env, TEXT("CloudUnderglowKelvin"), 400));
+	// The storm flash's glow inside the cloud (FTScene::EnvFlashParameters, written by UFTStormFlashSubsystem).
+	const TCHAR* const FlashInputs[] = {TEXT("FlashLum"), TEXT("FlashKelvin"), TEXT("FlashXCm"), TEXT("FlashYCm"),
+		TEXT("FlashHalfCm"), TEXT("FlashTenthCm"), TEXT("FlashNoneCm")};
+	static_assert(UE_ARRAY_COUNT(FlashInputs) == UE_ARRAY_COUNT(FTScene::EnvFlashParameters), "one input a flash parameter");
+	for (int32 I = 0; I < UE_ARRAY_COUNT(FlashInputs); ++I)
+	{
+		AddInput(Cloud, FlashInputs[I], AddEnv(Material, Env, FTScene::EnvFlashParameters[I].Name, 1000 + 100 * I));
+	}
 	AddInput(Cloud, TEXT("Shape"), AddTextureObject(Material, ShapeNoise, 500));
 	AddInput(Cloud, TEXT("Erosion"), AddTextureObject(Material, ErosionNoise, 600));
 	Cloud->RebuildOutputs();

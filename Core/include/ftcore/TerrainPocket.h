@@ -24,7 +24,11 @@
 //           `band` deep, a piece wherever the ground in it is steeper than walkable, or dips at the wall (the ground at
 //           the wall more than maxStep under the ground further out), and nothing taller already stands there. Its top is
 //           level at the highest ground in it, its bottom `sink` under the lowest: a retaining plinth with no gap between
-//           the building's base and the bank. Runs of pieces whose tops are within kPocketSkirtMerge join.
+//           the building's base and the bank. Where the ground falls away from the wall, the top stands no more than
+//           `outerRise` over the lowest ground at the piece's outer edge, so the walk beside it steps up onto it rather
+//           than meeting a ledge (a shelf at the highest ground once stood 0.74 m over the lane beside it);
+//           PlinthSpec::skirtCap off drops that cap. Runs of pieces whose tops are within
+//           kPocketSkirtMerge join; each such run is recorded in PlinthStats::skirtRuns before the join below.
 //           So do the skirts of different buildings standing in one line, end to end (PlinthSpec::joinSkirts).
 //   fills   then, up to fillPasses times, the check on the boxes and the plinths so far: each pocket no wider than
 //           narrowWidth (Pocket::width) whose spill level, the lowest floor of a cell next to it that still reaches a way
@@ -119,6 +123,17 @@ struct PlinthSpec {
     double band = 2.0;     // m, a skirt piece's depth out from the wall
     double segment = 1.0;  // m, a skirt piece's length along the wall
     double sink = 0.3;     // m, a plinth's bottom under the lowest ground it covers
+    // m: a skirt piece's top over the lowest ground at its outer edge and one coarse navmesh cell (0.38 m) past it, at most
+    // (slice 1's #3514 falls 1.8 m per m past its edge). The navmesh joins a 0.30 m ledge and
+    // not a 0.40 m one (step 25 cm, cell height 10 cm); the cap keeps 0.10 m under that join.
+    double outerRise = 0.2;
+    // The outerRise cap. Off, a piece's top is the highest ground in its band and no piece is dropped as
+    // upside down: the skirts the build made before the cap.
+    bool skirtCap = true;
+    // m: with the cap on, a stretch of a face's wanted pieces side by side is capped only where its largest uncapped ledge
+    // (the band's highest ground less the open ground beside it) is at most this; a taller stretch keeps its tops at the
+    // highest ground (read per stretch, not per piece). The default caps every piece.
+    double capMaxLedge = 1.0e9;
     double fillMaxRise = 8.0; // m: a pocket whose spill stands higher over its floor isn't filled
     double stairRise = 0.3;   // m, a stair's riser (under maxStep)
     int fillPasses = 16;      // passes of fills and stairs
@@ -128,7 +143,21 @@ struct PlinthSpec {
     bool stairs = true;
 };
 
+// One run of a face's skirt pieces as skirtsOf lays it, before skirts of different buildings join.
+// `ledge` is its largest, over its pieces, of the top less the open ground beside it: the lowest ground at the
+// piece's outer edge and, where walkable, one coarse navmesh cell (0.38 m) past it. With the cap on it is at most
+// outerRise; negative where that ground stands over the top. `id` is the box's id as laid; a run that joins another
+// building's (PlinthSpec::joinSkirts) is kept in the first box of the joined run, so its id may not be in the output.
+struct SkirtRun {
+    std::size_t building = 0; // index into the boxes planPlinths was given
+    int face = 0;             // 0, 1: -u, +u; 2, 3: -w, +w (the building's own frame)
+    std::string id;
+    double length = 0.0, top = 0.0, bottom = 0.0, ledge = 0.0;
+    std::size_t pieces = 0, capped = 0; // its pieces, and of them those whose top the cap lowered
+};
+
 struct PlinthStats {
+    std::vector<SkirtRun> skirtRuns; // every face run, before the join (allocates: build time only)
     std::size_t slopedBuildings = 0; // buildings on sloping ground
     std::size_t skirts = 0;          // skirt boxes (after joining)
     std::size_t fills = 0;           // fill boxes
