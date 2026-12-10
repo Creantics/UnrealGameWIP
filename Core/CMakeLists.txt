@@ -642,6 +642,19 @@ if(FTCORE_BUILD_TESTS)
         --summary ${CMAKE_CURRENT_BINARY_DIR}/place_example_summary.txt)
     set_tests_properties(place_example PROPERTIES PASS_REGULAR_EXPRESSION "PLACE OK")
 
+    # The rooms check with a height field: a street+1 floor at the room's centre (0,0) on a 2 x 2 grid of 1, 2, 3, 4 m
+    # stands at the bilinear 2.5 + 1; with no height field the same room is refused.
+    set(FTCORE_ROOMS_H ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/greyrooms_height)
+    add_test(NAME greyrooms_height COMMAND ftcore_greyrooms --boxes ${FTCORE_ROOMS_H}/boxes.csv --rooms ${FTCORE_ROOMS_H}/rooms.csv
+        --height ${FTCORE_ROOMS_H}/height.json)
+    set_tests_properties(greyrooms_height PROPERTIES PASS_REGULAR_EXPRESSION
+        "height 2 x 2 spacing 100[.]0000 origin -50[.]0000,-50[.]0000\r?\n.*floor 3[.]50,.*SUMMARY carved 1 shells 0 refused 0 skipped 0")
+    add_test(NAME greyrooms_no_height COMMAND ftcore_greyrooms --boxes ${FTCORE_ROOMS_H}/boxes.csv --rooms ${FTCORE_ROOMS_H}/rooms.csv)
+    set_tests_properties(greyrooms_no_height PROPERTIES PASS_REGULAR_EXPRESSION "no ground given.*SUMMARY carved 0 shells 0 refused 1")
+    add_test(NAME greyrooms_height_wrong_size COMMAND ftcore_greyrooms --boxes ${FTCORE_ROOMS_H}/boxes.csv --rooms ${FTCORE_ROOMS_H}/rooms.csv
+        --height ${FTCORE_ROOMS_H}/height_wrong_size.json)
+    set_tests_properties(greyrooms_height_wrong_size PROPERTIES PASS_REGULAR_EXPRESSION "the height grid holds 8 bytes, not 12")
+
     # The story walker on a small story: a given result, a stub, and a refused write.
     set(FTCORE_WALK_DATA ${CMAKE_CURRENT_SOURCE_DIR}/tests/data/storywalk)
     add_test(NAME storywalk_result COMMAND ftcore_storywalk ${FTCORE_WALK_DATA} ${FTCORE_WALK_DATA} --result sf.f_pick=2)

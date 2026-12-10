@@ -2,9 +2,14 @@
 // make of it: carved into its host, drawn as a shell, refused (with the rule) or skipped. An offline check of a rooms
 // table against the layout, not the game.
 //
-//   ftcore_greyrooms --boxes <boxes csv> --rooms <rooms csv> [--pieces-out <csv>]
+//   ftcore_greyrooms --boxes <boxes csv> --rooms <rooms csv> [--height <json>] [--pieces-out <csv>]
+//
+// --height gives the ground for 'street+' floors, as the grey build has it: the height field's json (samples_x,
+// samples_y, spacing_m, origin_of_sample_0_0_m [x, y], file: the raw grid beside the json, 16-bit little-endian, south-west
+// sample first, rows running north), sampled by massingGroundAt. With no --height a 'street+' floor is refused.
 //
 // Output, one record per line:
+//   height SX x SY spacing S origin X,Y   when --height is given
 //   room ...              greyRoomLine for each row, in the table's order
 //   burial ROOM KIND      for each room that stands: open, part or buried, from the ground range (the boxes table's
 //                         terr_min and terr_max columns) of its anchor's row, else its host's, against its clear volume
@@ -19,8 +24,11 @@
 #endif
 
 #include "ftcore/GreyRoom.h"
+#include "ftcore/Json.h"
 #include "ftcore/MassingPlan.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <string_view>
@@ -39,8 +47,60 @@ bool readFile(const std::string& path, std::string& out) {
 }
 
 int usage(const char* why) {
-    std::fprintf(stderr, "ftcore_greyrooms: %s\nusage: ftcore_greyrooms --boxes <csv> --rooms <csv> [--pieces-out <csv>]\n", why);
+    std::fprintf(stderr, "ftcore_greyrooms: %s\nusage: ftcore_greyrooms --boxes <csv> --rooms <csv> [--height <json>] [--pieces-out <csv>]\n",
+                 why);
     return 2;
+}
+
+// The height field as the grey build reads it (FTBuildMassingWorldCommandlet LoadHeightField): the json's samples_x,
+// samples_y, spacing_m, origin_of_sample_0_0_m and file, the file beside the json.
+constexpr std::int64_t kMaxSamples = 65536; // a side; caps the grid's size so a bad json cannot overflow it
+
+struct HeightField {
+    std::size_t samplesX = 0, samplesY = 0;
+    double spacing = 0.0, originX = 0.0, originY = 0.0;
+    std::vector<std::uint16_t> grid;
+};
+
+bool fail(std::string& why, const std::string& text) {
+    why = text;
+    return false;
+}
+
+bool loadHeight(const std::string& jsonPath, HeightField& out, std::string& why) {
+    std::string text;
+    if (!readFile(jsonPath, text)) return fail(why, "can't read the height json");
+    ftcore::JsonDocument doc;
+    std::string error;
+    if (!doc.parse(text, &error)) return fail(why, "the height json: " + error);
+    const ftcore::JsonValue root = doc.root();
+    const std::int64_t sx = root["samples_x"].integer(0), sy = root["samples_y"].integer(0);
+    out.spacing = root["spacing_m"].number(0.0);
+    out.originX = root["origin_of_sample_0_0_m"][0u].number(0.0);
+    out.originY = root["origin_of_sample_0_0_m"][1u].number(0.0);
+    const std::string name(root["file"].string());
+    if (sx < 2 || sy < 2 || !(out.spacing > 0.0) || name.empty())
+        return fail(why, "the height json needs samples_x, samples_y, spacing_m and file");
+    if (sx > kMaxSamples || sy > kMaxSamples) return fail(why, "the height json's samples_x or samples_y is over 65536");
+    out.samplesX = static_cast<std::size_t>(sx);
+    out.samplesY = static_cast<std::size_t>(sy);
+    const std::size_t slash = jsonPath.find_last_of("/\\");
+    const std::string rawPath = (slash == std::string::npos ? std::string() : jsonPath.substr(0, slash + 1)) + name;
+    std::string raw;
+    if (!readFile(rawPath, raw)) return fail(why, "can't read the height grid " + rawPath);
+    const std::size_t count = out.samplesX * out.samplesY;
+    if (raw.size() != count * 2)
+        return fail(why, "the height grid holds " + std::to_string(raw.size()) + " bytes, not " + std::to_string(count * 2));
+    out.grid.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+        out.grid[i] = static_cast<std::uint16_t>(static_cast<unsigned char>(raw[2 * i]) |
+                                                 (static_cast<unsigned>(static_cast<unsigned char>(raw[2 * i + 1])) << 8)); // little-endian
+    return true;
+}
+
+double groundAt(const void* ctx, double x, double y) {
+    const HeightField& f = *static_cast<const HeightField*>(ctx);
+    return ftcore::massingGroundAt(f.grid.data(), f.samplesX, f.samplesY, f.spacing, f.originX, f.originY, x, y);
 }
 
 // One CSV line's fields (RFC 4180 quotes: "" inside a quoted field is one quote).
@@ -122,12 +182,13 @@ const char* pieceKindText(ftcore::GreyPieceKind k) {
 } // namespace
 
 int main(int argc, char** argv) {
-    std::string boxesPath, roomsPath, piecesPath;
+    std::string boxesPath, roomsPath, piecesPath, heightPath;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (i + 1 >= argc) return usage("each flag takes a value");
         if (a == "--boxes") boxesPath = argv[++i];
         else if (a == "--rooms") roomsPath = argv[++i];
+        else if (a == "--height") heightPath = argv[++i];
         else if (a == "--pieces-out") piecesPath = argv[++i];
         else return usage("unknown flag");
     }
@@ -149,8 +210,21 @@ int main(int argc, char** argv) {
     std::vector<GroundRange> ranges;
     groundRanges(boxesText, ranges);
 
+    HeightField field;
+    ftcore::GreyGround ground;
+    if (!heightPath.empty()) {
+        std::string why;
+        if (!loadHeight(heightPath, field, why)) {
+            std::fprintf(stderr, "ftcore_greyrooms: %s\n", why.c_str());
+            return 2;
+        }
+        ground = ftcore::GreyGround{&groundAt, &field};
+        std::printf("height %zu x %zu spacing %.4f origin %.4f,%.4f\n", field.samplesX, field.samplesY, field.spacing, field.originX,
+                    field.originY);
+    }
+
     ftcore::GreyRooms out;
-    ftcore::greyRoomsBuild(rows, boxes, nullptr, out);
+    ftcore::greyRoomsBuild(rows, boxes, heightPath.empty() ? nullptr : &ground, out);
 
     for (std::size_t i = 0; i < rows.size(); ++i) std::printf("%s\n", ftcore::greyRoomLine(rows[i], out.plans[i], boxes).c_str());
     for (std::size_t i = 0; i < rows.size(); ++i) {

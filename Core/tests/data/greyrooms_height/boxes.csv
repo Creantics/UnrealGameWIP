@@ -1,0 +1,2 @@
+id,src,kind,cx,cy,sx,sy,rot,z0,z1,ground,cover,slope
+HOST-A,BLD,slab,0,0,20,30,0,0,10,4,True,

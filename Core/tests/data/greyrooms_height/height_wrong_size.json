@@ -1,0 +1,7 @@
+{
+  "samples_x": 3,
+  "samples_y": 2,
+  "spacing_m": 100.0,
+  "origin_of_sample_0_0_m": [-50.0, -50.0],
+  "file": "height.r16"
+}
