@@ -26,10 +26,10 @@ TEST_CASE("looks: Data/Look/looks.json loads clean with solhaven, lattice and un
     std::vector<std::string> warnings;
     REQUIRE_MESSAGE(importLookTable(text, t, &error, &warnings), error);
     CHECK(warnings.empty());
-    CHECK(t.worlds.size() == 9);
+    CHECK(t.worlds.size() == 10);
     const char* ids[] = {"solhaven",           "solhaven_rain",     "lattice",           "lattice_overcast",
                          "lattice_after",      "unwritten",         "unwritten_overcast", "unwritten_proof_l",
-                         "unwritten_proof_2l"};
+                         "unwritten_proof_2l", "lattice_storm"};
     for (const char* id : ids) {
         CAPTURE(id);
         const SceneLook* look = t.find(id);
