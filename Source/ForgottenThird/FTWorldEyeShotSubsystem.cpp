@@ -710,6 +710,15 @@ bool UFTWorldEyeShotSubsystem::StartNextEye()
 		{
 			Camera->SetFieldOfView(static_cast<float>(FMath::RadiansToDegrees(2.0 * FMath::Atan(18.0 / Next.Lens))));
 		}
+		// Item 5 of the look compile (OR:73898 D): each listed eye prints its pose and lens as the first eye does, the lens
+		// and the degrees read back from the camera itself (not the list's number), so the print proves what was set.
+		const UCineCameraComponent* SetCine = Cast<UCineCameraComponent>(Camera);
+		const double SetLens = SetCine ? static_cast<double>(SetCine->CurrentFocalLength) : Next.Lens;
+		const double SetFov = SetCine ? static_cast<double>(SetCine->GetHorizontalFieldOfView()) : static_cast<double>(Camera->FieldOfView);
+		const auto PlanOf = [this](const FVector& At) { return FVector(At.X / 100.0 + SideM * 0.5, SideM * 0.5 - At.Y / 100.0, At.Z / 100.0); };
+		const FVector EyePlan = PlanOf(Next.From), AtPlan = PlanOf(Next.To);
+		UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: eye %s (%.2f, %.2f, %.2f) to (%.2f, %.2f, %.2f) in the plan frame, %.1f mm (%.1f degrees "
+			"across); %s to %s."), *Next.Name, EyePlan.X, EyePlan.Y, EyePlan.Z, AtPlan.X, AtPlan.Y, AtPlan.Z, SetLens, SetFov, *Size, *File);
 	}
 	if (Next.bLead)
 	{

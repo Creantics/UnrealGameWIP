@@ -134,4 +134,45 @@ inline bool parseReachSearchNodes(std::string_view text, std::uint32_t& out, std
     return true;
 }
 
+// The reach both ways (OR:74071 A). One path search from the entry to a goal answers full (reached), or partial or none
+// with its node pool emptied (the whole component the entry stands on was searched: unreached), or partial or none with
+// the pool spent before that (the search ran out: nothing is known). For that last case the reach asks a second search
+// from the goal's own projected point back toward the entry, with the same budget: a goal on a small island empties its
+// pool there. Read back:
+//  - the reverse full: a walk joins them; on a mesh whose links all run both ways the entry reaches the goal (reached);
+//  - the reverse partial, its pool emptied: the goal's component holds no entry (unreached), on such a mesh;
+//  - the reverse none, its pool not spent: undecided (OR:74189 (2)): no path at all says the search found nothing to
+//    walk (a start off the mesh, a filtered start poly), not that it searched the goal's component through;
+//  - the reverse spent too: undecided.
+// A one-way link (an off-mesh link not marked both ways, such as a generated jump-down) breaks the symmetry: a path from
+// the goal to the entry then says nothing of the way back, so with oneWayLinks every reverse answer is undecided. The
+// forward answers stand either way: that search walks the links as the lead would.
+enum class ReachWay : std::uint8_t { Full, Partial, None };
+struct ReachQuery {
+    ReachWay way = ReachWay::None;
+    bool limitHit = false; // the search spent its node pool before it emptied its open list
+};
+enum class ReachDecision : std::uint8_t { Reached, Unreached, Undecided };
+
+// Whether the reverse search is asked for at all: only when the forward one ran out of nodes short of the goal.
+inline bool reachWantsReverse(ReachQuery forward) { return forward.way != ReachWay::Full && forward.limitHit; }
+
+inline ReachDecision reachBothWays(ReachQuery forward, bool reverseRan, ReachQuery reverse, bool oneWayLinks) {
+    if (forward.way == ReachWay::Full) return ReachDecision::Reached;
+    if (!forward.limitHit) return ReachDecision::Unreached;
+    if (!reverseRan || oneWayLinks) return ReachDecision::Undecided;
+    if (reverse.way == ReachWay::Full) return ReachDecision::Reached;
+    if (reverse.way == ReachWay::Partial && !reverse.limitHit) return ReachDecision::Unreached;
+    return ReachDecision::Undecided;
+}
+
+inline const char* reachDecisionName(ReachDecision d) {
+    switch (d) {
+    case ReachDecision::Reached: return "reached";
+    case ReachDecision::Unreached: return "unreached";
+    case ReachDecision::Undecided: return "undecided";
+    }
+    return "undecided";
+}
+
 } // namespace ftcore

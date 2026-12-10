@@ -470,6 +470,95 @@ TEST_CASE("unstick: the ring keeps the newest 8 safe points and a rescue goes to
     CHECK(u.rescueTo().at.x == doctest::Approx(10.f)); // 12, 11 too near; the older ones (4 m and back) never matter
 }
 
+namespace {
+// SC-F2B's case in one line (OR:72392): flat top to 2.3 m (ground under the axis at the feet), then one frame perched on
+// the lip at 3.33 m with the feet 0.26 m low and the ground under the axis 3.7 m down, then stuck on the tower's steep
+// face at 4.9 m. Returns where the rescue put the feet; `u` keeps the ring for the caller's checks.
+float perchThenStuck(FieldUnstick& u, float axisDropMax) {
+    UnstickRules r;
+    r.axisDropMax = axisDropMax;
+    u.setRules(r);
+    for (int i = 0; i <= 23; ++i) {
+        const Vec2 at{i * 0.1f, 0.f};
+        u.tick(kDt, at, 0.f, true, Vec2{}, 1.f, false, 1, u.pushDue(at, 0.f) ? 0.f : -1.f);
+    }
+    const Vec2 lip{3.33f, 0.f};
+    REQUIRE(u.pushDue(lip, -0.26f));
+    u.tick(kDt, lip, -0.26f, true, Vec2{}, 1.f, false, 1, 3.7f); // the movement calls the lip walkable
+    for (int i = 0; i <= 15; ++i) u.tick(kDt, Vec2{3.4f + i * 0.1f, 0.f}, -0.3f, true, Vec2{0.9f, 0.f}, 0.3f, false, 0);
+    bool fired = false;
+    for (int i = 0; i < 200 && !fired; ++i) fired = u.tick(kDt, Vec2{4.9f, 0.f}, -0.3f, true, Vec2{0.9f, 0.f}, 0.3f, false, 0);
+    REQUIRE(fired);
+    return u.rescueTo().at.x;
+}
+} // namespace
+
+TEST_CASE("unstick: with the perch rule off, a lip the movement calls walkable enters the ring and a rescue can go there") {
+    FieldUnstick u;
+    CHECK(perchThenStuck(u, 0.f) == doctest::Approx(3.33f)); // the newest point 1.5 m away is the perch
+    CHECK(u.pushCount() == 4);                                // 0, 1, 2 and the lip
+    CHECK(u.perchRefusals() == 0);
+    CHECK(u.newestDrop() < 0.f);                              // no drop is kept with the rule off
+}
+
+TEST_CASE("unstick: with the perch rule on, the lip with no ground under the axis is refused and the rescue goes to the top") {
+    FieldUnstick u;
+    CHECK(perchThenStuck(u, 0.45f) == doctest::Approx(2.f));
+    CHECK(u.pushCount() == 3);
+    CHECK(u.perchRefusals() == 1);
+    CHECK(u.newestPoint().at.x == doctest::Approx(2.f));
+    CHECK(u.newestDrop() == doctest::Approx(0.f));
+}
+
+TEST_CASE("unstick: the perch rule keeps every due point on a stair and a ramp, where the axis stands over ground") {
+    UnstickRules r;
+    r.axisDropMax = 0.45f;
+    // A flight of 0.28 m treads and 0.175 m risers: the axis is over a tread a riser or less under the feet.
+    FieldUnstick on, off;
+    on.setRules(r);
+    for (int i = 0; i <= 812; ++i) {
+        const float x = i * 0.01f;
+        const float z = std::floor(x / 0.28f) * 0.175f;
+        const float drop = std::fmod(x, 0.28f) < 0.14f ? 0.175f : 0.f; // the nose ahead or the tread itself
+        on.tick(kDt, Vec2{x, 0.f}, z, true, Vec2{}, 1.f, false, 1, on.pushDue(Vec2{x, 0.f}, z) ? drop : -1.f);
+        off.tick(kDt, Vec2{x, 0.f}, z, true, Vec2{}, 1.f, false, 1);
+    }
+    CHECK(on.perchRefusals() == 0);
+    CHECK(on.pushCount() == off.pushCount());
+    CHECK(on.pushCount() >= 8);
+    // A 36 degree ramp: the sphere rests 0.20 m off the axis, the ground under the axis 0.08 m under the feet.
+    FieldUnstick ramp, rampOff;
+    ramp.setRules(r);
+    const float t = std::tan(36.f * 3.14159265f / 180.f);
+    for (int i = 0; i <= 400; ++i) {
+        const float x = i * 0.01f;
+        ramp.tick(kDt, Vec2{x, 0.f}, x * t, true, Vec2{-0.588f, 0.f}, 0.809f, false, 1, ramp.pushDue(Vec2{x, 0.f}, x * t) ? 0.08f : -1.f);
+        rampOff.tick(kDt, Vec2{x, 0.f}, x * t, true, Vec2{-0.588f, 0.f}, 0.809f, false, 1);
+    }
+    CHECK(ramp.perchRefusals() == 0);
+    CHECK(ramp.pushCount() == rampOff.pushCount());
+}
+
+TEST_CASE("unstick: a step-high drop is kept, one over it or not measured is refused; the rule is not read from the file") {
+    UnstickRules r;
+    r.axisDropMax = 0.45f;
+    FieldUnstick u;
+    u.setRules(r);
+    CHECK(u.pushDue(Vec2{}, 0.f)); // an empty ring always takes the first point
+    u.tick(kDt, Vec2{0.f, 0.f}, 0.f, true, Vec2{}, 1.f, false, 1, 0.45f);
+    CHECK(u.pushCount() == 1);     // a perch a step high is kept: the body steps it
+    CHECK_FALSE(u.pushDue(Vec2{0.5f, 0.f}, 0.f));
+    u.tick(kDt, Vec2{1.f, 0.f}, 0.f, true, Vec2{}, 1.f, false, 1, 0.46f);
+    u.tick(kDt, Vec2{1.1f, 0.f}, 0.f, true, Vec2{}, 1.f, false, 1, -1.f);
+    CHECK(u.pushCount() == 1);
+    CHECK(u.perchRefusals() == 2);
+    CHECK(u.stuckFor() == 0.f);    // a refused frame is still walkable ground for the timers
+    UnstickRules fromFile;
+    std::string err;
+    CHECK_FALSE(importUnstickRules(R"({"axisDropMax": 0.45})", fromFile, &err)); // one copy: the movement's step
+    CHECK(fromFile.axisDropMax == 0.f);
+}
+
 TEST_CASE("unstick: reset and a teleport forget the safe points; a zero frame counts nothing") {
     FieldUnstick u;
     for (int i = 0; i <= 30; ++i) u.tick(kDt, Vec2{i * 0.1f, 0.f}, 0.f, true, Vec2{}, 1.f, false);

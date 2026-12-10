@@ -4,6 +4,7 @@
 #include "FTExploreDirector.h"
 #include "FTSceneLook.h"
 #include "FTVfxComponent.h"
+#include "FTWaterHolder.h"
 #include "ForgottenThird.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -159,24 +160,33 @@ void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Water = MakeUnique<ftcore::WaterBodies>();
 	}
 	Water->reset(); // in place: a set is about 143 KB, too big for a temporary on the stack
-	for (TActorIterator<AFTExploreDirector> It(&InWorld); It; ++It)
+	// A director's water, and a water holder's (FTWaterHolder.h, OR:74071 B: a map built with no world entry), alike.
+	const auto AddFrom = [this](const AActor& From, const TArray<FFTWaterExitRow>& Exits, const TArray<FFTWaterBodyRow>& BodyRows)
 	{
-		for (const FFTWaterExitRow& Row : It->WaterExits)
+		for (const FFTWaterExitRow& Row : Exits)
 		{
 			if (!Water->addExit(Row.ToExit()))
 			{
-				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a way out of %s was refused (no direction, or more than %d)."), *It->GetName(),
+				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a way out of %s was refused (no direction, or more than %d)."), *From.GetName(),
 					static_cast<int32>(ftcore::kWaterMaxExits));
 			}
 		}
-		for (const FFTWaterBodyRow& Row : It->WaterBodies)
+		for (const FFTWaterBodyRow& Row : BodyRows)
 		{
 			if (!Water->add(Row.ToBody()))
 			{
-				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a body of %s was refused (no footprint, or more than %d)."), *It->GetName(),
+				UE_LOG(LogForgottenThird, Warning, TEXT("Water: a body of %s was refused (no footprint, or more than %d)."), *From.GetName(),
 					static_cast<int32>(ftcore::kWaterMaxBodies));
 			}
 		}
+	};
+	for (TActorIterator<AFTExploreDirector> It(&InWorld); It; ++It)
+	{
+		AddFrom(**It, It->WaterExits, It->WaterBodies);
+	}
+	for (TActorIterator<AFTWaterHolder> It(&InWorld); It; ++It)
+	{
+		AddFrom(**It, It->WaterExits, It->WaterBodies);
 	}
 	bHasBodies = Water->count() > 0;
 	if (bHasBodies)

@@ -185,6 +185,7 @@ struct NavIsland {
     double area = 0.0;           // m², plan
     double cx = 0.0, cy = 0.0;   // plan frame, area-weighted
     double zMin = 0.0, zMax = 0.0;
+    double xMin = 0.0, xMax = 0.0, yMin = 0.0, yMax = 0.0; // plan extent of its polys' corners (0 with no corner read)
     std::size_t polys = 0;
     std::size_t firstPoly = 0;   // its lowest poly index
 };
@@ -195,7 +196,8 @@ struct NavIslandSet {
 };
 
 // The navmesh's connected parts (union-find over `links`; a link naming a poly past the end is skipped), each with
-// its area, centroid and z range. A poly whose corners run past `corners` counts with no area. Allocates: build time
+// its area, centroid, z range and plan extent. A poly whose corners run past `corners` counts with no area and no
+// extent. Allocates: build time
 // only.
 FTCORE_API void navIslands(const std::vector<MassingVec>& corners, const std::vector<NavPolyRef>& polys,
                            const std::vector<NavLink>& links, NavIslandSet& out);

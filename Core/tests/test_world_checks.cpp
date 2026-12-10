@@ -374,9 +374,19 @@ TEST_CASE("world checks: navmesh islands by their links, largest first") {
     CHECK(near(set.islands[0].cy, 5.0));
     CHECK(near(set.islands[0].zMin, 0.0));
     CHECK(near(set.islands[0].zMax, 4.0));
+    // The plan extent (OR:71392 B 4): island Y's three squares run x 0 to 30, y 0 to 10.
+    CHECK(near(set.islands[0].xMin, 0.0));
+    CHECK(near(set.islands[0].xMax, 30.0));
+    CHECK(near(set.islands[0].yMin, 0.0));
+    CHECK(near(set.islands[0].yMax, 10.0));
     CHECK(near(set.islands[1].area, 50.0));
     CHECK(near(set.islands[1].cx, 105.0));
     CHECK(near(set.islands[1].cy, 102.5));
+    // Island Z's two squares, joined by the link: x 100 to 110, y 100 to 105.
+    CHECK(near(set.islands[1].xMin, 100.0));
+    CHECK(near(set.islands[1].xMax, 110.0));
+    CHECK(near(set.islands[1].yMin, 100.0));
+    CHECK(near(set.islands[1].yMax, 105.0));
     CHECK(near(set.islands[2].area, 4.0));
     REQUIRE(set.islandOf.size() == 6);
     CHECK(set.islandOf[0] == 2);

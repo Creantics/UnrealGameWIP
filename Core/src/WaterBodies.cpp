@@ -1,10 +1,13 @@
 #include "ftcore/WaterBodies.h"
 
+#include "ftcore/MassingDress.h"
+#include "ftcore/MassingPlan.h"
 #include "ftcore/Roads.h"
 #include "ftcore/SeaWaves.h"
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace ftcore {
 
@@ -93,6 +96,88 @@ float WaterBody::bedAt(Vec2 p) const {
     return level - waterSectionDepth(fromWall, level - shelfBed, shelf, batter, level - bed, lip);
 }
 
+bool waterSwimStrip(const WaterBody& body, float swimDepth, WaterSwimStrip& out) {
+    out = WaterSwimStrip{};
+    if (body.shape != WaterShape::Box || !(swimDepth > 0.f)) return false;
+    const bool acrossIsY = body.half.y <= body.half.x;
+    const float halfShort = acrossIsY ? body.half.y : body.half.x;
+    const float halfLong = acrossIsY ? body.half.x : body.half.y;
+    const float deep = body.level - body.bed;
+    float fromWall = 0.f;
+    if (!(body.batter > 0.f) || !(body.shelfBed > body.bed)) {
+        // A flat bed (bedAt gives `bed` everywhere): all of it or none.
+        if (!(deep > swimDepth)) return false;
+    } else {
+        // As waterSectionDepth: the shelf's depth out to `shelf`, then from `top` (the lip's foot) down to `deep`.
+        const float shelfDepth = body.level - body.shelfBed;
+        const float top = body.lip > 0.f ? (shelfDepth + body.lip < deep ? shelfDepth + body.lip : deep) : shelfDepth;
+        if (shelfDepth > swimDepth) {
+            fromWall = 0.f;
+        } else if (top > swimDepth) {
+            fromWall = body.shelf;
+        } else if (deep > swimDepth) {
+            fromWall = body.shelf + body.batter * ((swimDepth - top) / (deep - top));
+        } else {
+            return false;
+        }
+    }
+    if (!(fromWall < halfShort)) return false;
+    out.fromWall = fromWall;
+    out.halfAcross = halfShort - fromWall;
+    out.halfAlong = halfLong;
+    out.acrossIsY = acrossIsY;
+    return true;
+}
+
+const char* waterStepOutName(WaterStepOut s) {
+    switch (s) {
+    case WaterStepOut::Under: return "under";
+    case WaterStepOut::StepOut: return "step-out";
+    case WaterStepOut::High: return "too high";
+    }
+    return "?";
+}
+
+const char* waterExitClassName(WaterExitClass w) {
+    switch (w) {
+    case WaterExitClass::Under: return "under";
+    case WaterExitClass::StepOut: return "step-out";
+    case WaterExitClass::High: return "too high";
+    case WaterExitClass::ClimbOut: return "climb-out";
+    }
+    return "?";
+}
+
+bool massingHasWater(const MassingBox* rows, std::size_t n, bool sea, bool canals) {
+    if (sea || canals) return true;
+    for (std::size_t i = 0; rows && i < n; ++i) {
+        const MassingRole role = massingRole(rows[i]);
+        if (rows[i].kind == "water" && massingBuilt(role) && role != MassingRole::Wall) return true;
+    }
+    return false;
+}
+
+bool waterRowTouches(const WaterBody& body, const MassingBox& box, float reach) {
+    const double hx = 0.5 * box.sx + static_cast<double>(reach), hy = 0.5 * box.sy + static_cast<double>(reach);
+    if (!(hx > 0.0) || !(hy > 0.0)) return false;
+    const double a = box.rot * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    auto at = [&](double u, double w) {
+        return Vec2{static_cast<float>(box.cx + c * u - s * w), static_cast<float>(box.cy + s * u + c * w)};
+    };
+    if (body.covers(at(0.0, 0.0))) return true;
+    const int nu = static_cast<int>(std::ceil(2.0 * hx / 0.25)), nw = static_cast<int>(std::ceil(2.0 * hy / 0.25));
+    for (int i = 0; i <= nu; ++i) {
+        const double u = -hx + 2.0 * hx * i / nu;
+        if (body.covers(at(u, -hy)) || body.covers(at(u, hy))) return true;
+    }
+    for (int j = 0; j <= nw; ++j) {
+        const double w = -hy + 2.0 * hy * j / nw;
+        if (body.covers(at(-hx, w)) || body.covers(at(hx, w))) return true;
+    }
+    return false;
+}
+
 bool WaterBody::divesAt(Vec2 p) const {
     if (!swimDeep || !covers(p)) return false;
     if (!hasDiveArea) return true;
@@ -114,6 +199,116 @@ WaterBody waterBodyFromCanal(const RoadWater& canal) {
     body.half = {static_cast<float>(canal.sx * 0.5), static_cast<float>(canal.sy * 0.5)};
     body.flow = {static_cast<float>(canal.flowX * canal.flow), static_cast<float>(canal.flowY * canal.flow)};
     return body;
+}
+
+WaterBody waterBodyFromRow(const MassingBox& row, float bed) {
+    WaterBody body;
+    body.kind = WaterKind::Pool;
+    body.shape = WaterShape::Box;
+    body.level = static_cast<float>(row.z1);
+    body.bed = bed;
+    body.shelfBed = body.bed;
+    body.centre = {static_cast<float>(row.cx), static_cast<float>(row.cy)};
+    body.half = {static_cast<float>(row.sx * 0.5), static_cast<float>(row.sy * 0.5)};
+    const double a = row.rot * 3.14159265358979323846 / 180.0;
+    body.cosYaw = static_cast<float>(std::cos(a));
+    body.sinYaw = static_cast<float>(std::sin(a));
+    return body;
+}
+
+std::size_t waterCellRuns(const MassingBox& row, const MassingGround& ground, float swimDepth, float cell,
+                          WaterCellRun* out, std::size_t cap, WaterCellStats& stats) {
+    stats = WaterCellStats{};
+    if (!(row.sx > 0.0) || !(row.sy > 0.0) || !(cell > 0.f) || !ground.grid || ground.samplesX == 0 || ground.samplesY == 0 ||
+        !(ground.spacing > 0.0)) {
+        return 0;
+    }
+    const double a = row.rot * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    const auto at = [&](double u, double w) {
+        return massingGroundAt(ground.grid, ground.samplesX, ground.samplesY, ground.spacing, ground.originX, ground.originY,
+                               row.cx + c * u - s * w, row.cy + s * u + c * w);
+    };
+    const double step = static_cast<double>(cell);
+    const std::size_t nu = static_cast<std::size_t>(std::ceil(row.sx / step - 1e-9));
+    const std::size_t nw = static_cast<std::size_t>(std::ceil(row.sy / step - 1e-9));
+    const double level = row.z1;
+    double gMin = std::numeric_limits<double>::max(), gMax = std::numeric_limits<double>::lowest();
+    std::size_t written = 0;
+    for (std::size_t j = 0; j < nw; ++j) {
+        const double w0 = -0.5 * row.sy + step * static_cast<double>(j);
+        const double w1 = std::min(w0 + step, 0.5 * row.sy);
+        bool open = false;
+        WaterCellRun run;
+        const auto close = [&]() {
+            if (!open) return;
+            open = false;
+            ++stats.runs;
+            if (out && written < cap) out[written++] = run;
+            else ++stats.runsDropped;
+        };
+        for (std::size_t i = 0; i < nu; ++i) {
+            const double u0 = -0.5 * row.sx + step * static_cast<double>(i);
+            const double u1 = std::min(u0 + step, 0.5 * row.sx);
+            const double z[5] = {at(u0, w0), at(u1, w0), at(u0, w1), at(u1, w1), at(0.5 * (u0 + u1), 0.5 * (w0 + w1))};
+            double hi = z[0], lo = z[0];
+            for (const double v : z) {
+                hi = std::max(hi, v);
+                lo = std::min(lo, v);
+            }
+            // The field's own samples inside the cell: a cell off the field's grid can hold a sample higher than its
+            // corners and middle read (the ground is bilinear between samples, so its highest lies on one).
+            {
+                double xMin = std::numeric_limits<double>::max(), xMax = std::numeric_limits<double>::lowest();
+                double yMin = xMin, yMax = xMax;
+                const double cu[4] = {u0, u1, u0, u1}, cw[4] = {w0, w0, w1, w1};
+                for (int k = 0; k < 4; ++k) {
+                    const double x = row.cx + c * cu[k] - s * cw[k], y = row.cy + s * cu[k] + c * cw[k];
+                    xMin = std::min(xMin, x);
+                    xMax = std::max(xMax, x);
+                    yMin = std::min(yMin, y);
+                    yMax = std::max(yMax, y);
+                }
+                const double last = 1e-9;
+                const double fx0 = std::max(std::ceil((xMin - ground.originX) / ground.spacing - last), 0.0);
+                const double fx1 = std::min(std::floor((xMax - ground.originX) / ground.spacing + last), static_cast<double>(ground.samplesX - 1));
+                const double fy0 = std::max(std::ceil((yMin - ground.originY) / ground.spacing - last), 0.0);
+                const double fy1 = std::min(std::floor((yMax - ground.originY) / ground.spacing + last), static_cast<double>(ground.samplesY - 1));
+                for (double fy = fy0; fy <= fy1; fy += 1.0) {
+                    for (double fx = fx0; fx <= fx1; fx += 1.0) {
+                        const double dx = ground.originX + fx * ground.spacing - row.cx, dy = ground.originY + fy * ground.spacing - row.cy;
+                        const double u = c * dx + s * dy, w = -s * dx + c * dy;
+                        if (u < u0 - last || u > u1 + last || w < w0 - last || w > w1 + last) continue;
+                        const double v = massingHeightFromValue(
+                            ground.grid[static_cast<std::size_t>(fy) * ground.samplesX + static_cast<std::size_t>(fx)]);
+                        hi = std::max(hi, v);
+                        lo = std::min(lo, v);
+                    }
+                }
+            }
+            gMin = std::min(gMin, lo);
+            gMax = std::max(gMax, hi);
+            ++stats.cells;
+            if (!(level - hi > static_cast<double>(swimDepth))) {
+                close();
+                continue;
+            }
+            ++stats.swimCells;
+            if (!open) {
+                open = true;
+                run = WaterCellRun{static_cast<float>(u0), static_cast<float>(u1), static_cast<float>(w0), static_cast<float>(w1),
+                                   static_cast<float>(lo), static_cast<float>(hi)};
+            } else {
+                run.u1 = static_cast<float>(u1);
+                run.groundLow = std::min(run.groundLow, static_cast<float>(lo));
+                run.groundHigh = std::max(run.groundHigh, static_cast<float>(hi));
+            }
+        }
+        close();
+    }
+    stats.groundMin = static_cast<float>(gMin);
+    stats.groundMax = static_cast<float>(gMax);
+    return written;
 }
 
 WaterBody waterSea(float edgeX, float level, float bed, float buoyLine) {

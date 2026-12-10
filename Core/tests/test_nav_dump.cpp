@@ -154,3 +154,40 @@ TEST_CASE("reach nodes: a whole number from 1 to the engine's 65535; anything el
     CHECK(parseReachSearchNodes("12", n)); // no error string asked for
     CHECK(n == 12u);
 }
+
+TEST_CASE("reach both ways: a forward answer that ran its course stands; a spent one asks the goal") {
+    const ReachQuery full{ReachWay::Full, false}, fullAtLimit{ReachWay::Full, true};
+    const ReachQuery partial{ReachWay::Partial, false}, partialSpent{ReachWay::Partial, true};
+    const ReachQuery none{ReachWay::None, false}, noneSpent{ReachWay::None, true};
+    // The forward search decides alone: full, or emptied short of the goal. No reverse is asked, and none is read.
+    for (const bool oneWay : {false, true}) {
+        CAPTURE(oneWay);
+        CHECK(reachBothWays(full, false, none, oneWay) == ReachDecision::Reached);
+        CHECK(reachBothWays(fullAtLimit, false, none, oneWay) == ReachDecision::Reached);
+        CHECK(reachBothWays(partial, false, none, oneWay) == ReachDecision::Unreached);
+        CHECK(reachBothWays(none, false, none, oneWay) == ReachDecision::Unreached);
+        CHECK(reachBothWays(partial, true, full, oneWay) == ReachDecision::Unreached); // a stray reverse changes nothing
+        CHECK_FALSE(reachWantsReverse(full));
+        CHECK_FALSE(reachWantsReverse(fullAtLimit));
+        CHECK_FALSE(reachWantsReverse(partial));
+        CHECK_FALSE(reachWantsReverse(none));
+        CHECK(reachWantsReverse(partialSpent));
+        CHECK(reachWantsReverse(noneSpent));
+    }
+    // Spent forward, links both ways: the reverse decides.
+    for (const ReachQuery spent : {partialSpent, noneSpent}) {
+        CHECK(reachBothWays(spent, false, none, false) == ReachDecision::Undecided); // the reverse never ran
+        CHECK(reachBothWays(spent, true, full, false) == ReachDecision::Reached);
+        CHECK(reachBothWays(spent, true, fullAtLimit, false) == ReachDecision::Reached);
+        CHECK(reachBothWays(spent, true, partial, false) == ReachDecision::Unreached); // the goal's island emptied: a miss
+        CHECK(reachBothWays(spent, true, none, false) == ReachDecision::Undecided); // no path, pool not spent: proves nothing
+        CHECK(reachBothWays(spent, true, partialSpent, false) == ReachDecision::Undecided);
+        CHECK(reachBothWays(spent, true, noneSpent, false) == ReachDecision::Undecided);
+    }
+    // Spent forward on a mesh with a one-way link: no reverse answer is sound.
+    for (const ReachQuery reverse : {full, fullAtLimit, partial, none, partialSpent, noneSpent})
+        CHECK(reachBothWays(partialSpent, true, reverse, true) == ReachDecision::Undecided);
+    CHECK(std::string(reachDecisionName(ReachDecision::Reached)) == "reached");
+    CHECK(std::string(reachDecisionName(ReachDecision::Unreached)) == "unreached");
+    CHECK(std::string(reachDecisionName(ReachDecision::Undecided)) == "undecided");
+}
