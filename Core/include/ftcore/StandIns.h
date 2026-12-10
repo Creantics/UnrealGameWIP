@@ -5,7 +5,7 @@
 // one canopy a tree), until kit meshes replace them: street and park trees, park shrubs, quay
 // railing spans, lamp masts, footbridges (whole, or as their deck, landing, stair and pier pieces), pitched house roofs
 // (a simpler one for back houses no street sees; standInGableMesh closes their gables, and nothing of a roof reaches
-// under its eaves), glass towers and the landmark tower. standInCorridorCheck is the build's reject for a stand-in
+// under its eaves), glass towers, the landmark tower and a twin-head street lamp. standInCorridorCheck is the build's reject for a stand-in
 // standing in a street's or an alley's way. The build instances each part per 250 m cell (FTBuildStandIns.h).
 //
 // Frame: the plan's (x east, y north, z up, metres, right-handed; rot counter-clockwise from +x, degrees);
@@ -40,6 +40,8 @@ enum class StandInKind : std::uint8_t {
     HouseBack,  // the same roof for a back house no street sees: one gable prism, its ridge along the longer side
     GlassTower, // a glass tower: len x wid footprint, floors (30-50) or h
     Landmark,   // the landmark tower: h (250-300) tall, slender
+    TwinLamp,   // a twin-head street lamp, 8 m (or h): a tapered round pole on a square footing, two arms along rot,
+                // a flat slim head with its lit lens at each arm's end (StandInTwinLampFigures below)
     Count
 };
 constexpr std::size_t kStandInKinds = static_cast<std::size_t>(StandInKind::Count);
@@ -67,9 +69,35 @@ enum class StandInPaint : std::uint8_t {
     Shell,   // the landmark's pale skin
     Lantern,  // the landmark's warm lantern
     LeafWarm, // a yellow-olive leaf, the fourth of the leaf greens
+    Galvanised, // the twin lamp's pole, arms and heads: worn galvanised grey steel
+    Rust,       // the twin lamp's collar: rust-brown
     Count
 };
 constexpr std::size_t kStandInPaints = static_cast<std::size_t>(StandInPaint::Count);
+
+// The twin lamp's figures at its census height (kStandInTwinLampH), metres, from the dimension table read off its sheet
+// (886 px tall, 1 px = 9.03 mm), with two changes: the pole thinner than the sheet's (0.22 at the base to 0.13 at the
+// top, against its 0.33 to 0.195), its footing's and collar's widths scaled by the same 2/3; and the heads' outer ends
+// 3.83 apart, the census width (the table's rounded parts sum to 3.86), so each arm ends at 1.915 - the head's length.
+// A lamp of another height (the point's h, or top - z) scales every figure by h / kStandInTwinLampH, since the table
+// gives each as a share of height. Origin: the ground at the pole's centre.
+struct StandInTwinLampFigures {
+    double footingW = 0.407, footingH = 0.43;         // a square block (the sheet's 0.61 x 2/3)
+    double collarD = 0.227, collarH = 0.09;           // a ring on the footing (the sheet's 0.34 x 2/3)
+    double poleBaseD = 0.22, poleTopD = 0.13;         // straight taper, the footing's top to the cap
+    double poleTopZ = 7.93;                           // where the pole meets its cap
+    double capH = 0.05;                               // the domed cap over the pole's top (its top 7.98)
+    double armZ = 7.77;                               // each arm's centre line at the pole
+    double armRise = 0.08;                            // up over its run, to the head
+    double armInX = 0.065, armOutX = 1.025;           // from the pole's centre: the arm's root (the pole's face) and the head's inner end
+    double armD = 0.09;                               // its section
+    double bracketLen = 0.80, bracketDepth = 0.10, bracketT = 0.04; // the flare under each arm, out from the pole's face
+    double headLen = 0.89, headW = 0.52, headBody = 0.14, headTopZ = 8.00;
+    double lensLen = 0.85, lensW = 0.48, lensDepth = 0.09; // the lit lens under the head body (0.52 tapering to 0.43: its mean)
+};
+inline constexpr double kStandInTwinLampH = 8.0;
+inline constexpr std::size_t kStandInTwinLampParts = 14; // footing, collar, 3 pole steps, cap, 2 arms, 2 brackets, 2 heads, 2 lenses
+inline constexpr int kStandInTwinLampPoleSteps = 3;
 
 enum class StandInCollide : std::uint8_t { None, Solid, Walk };
 
@@ -142,7 +170,7 @@ FTCORE_API std::size_t standInParts(const StandInPoint& p, StandInPart* out);
 // The kind of a table's kind text (case-insensitive): tree / street_tree / street, park_tree / park / forecourt /
 // precinct, shrub / planting, railing / rail / railing_span, mast / lamp / lamp_mast, footbridge / bridge, bridge_deck,
 // bridge_landing, bridge_stair, bridge_pier, house / house_roof, house_back / back_house, tower / glass_tower / glass,
-// landmark. False for anything else.
+// landmark, twin_lamp / lamp_twin. False for anything else.
 FTCORE_API bool parseStandInKind(std::string_view text, StandInKind& out);
 
 struct StandInImportStats {

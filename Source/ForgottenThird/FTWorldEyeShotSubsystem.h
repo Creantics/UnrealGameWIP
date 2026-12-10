@@ -48,6 +48,15 @@
 // point from <s> seconds before the wait ends, so a still from the eye catches it moving.
 // -WorldEyeLeadRoute=<x,y>;<x,y>...: further points the lead walks at in turn after -WorldEyeLeadGo's.
 // -WorldEyeList=<file>: more eyes in the same run, each shot like the first (the .cpp's note has the line's form).
+// -WorldEyeNear=<m>[,<n>]: at each still's settled frame, the mesh pieces of the map's own actors (placed in the level,
+// not spawned in play: the ones LISTSPAWNEDACTORS leaves out) whose bounds come within m metres of the eye, nearest
+// first, at most n (40 by default). A piece is a static mesh component, or one instance of an instanced one (the
+// build lays the table's level rows as instances in its cells, so the figures, not a name, match a row). One line each:
+//   "WorldEyeShot: near <still> <i>/<count>: <label>[/<component>#<instance>] mesh <mesh> at <d> m, centre (x, y, z)
+//   size (sx, sy, sz) rot <deg> (pitch <p>, roll <r>) in the plan frame, <a> degrees off the view's axis, in view|out of view"
+// (size along the piece's own axes; rot counter-clockwise from east, as the table's), then
+// "WorldEyeShot: near <still>: <count> within <m> m (<shown> shown) of <pieces> pieces in <actors> map actors". In
+// view: the centre within half the lens's degrees across of the axis (a cone, so the frame's corners read out of view).
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
@@ -130,6 +139,8 @@ private:
 	void PlaceLead(const FVector& At);
 	// The next eye of the list, if any: the still's name, the eye, the lead, the wait and the frame time begun again.
 	bool StartNextEye();
+	// -WorldEyeNear: the map's own actors near the eye at the shot (the header's note). Once a still, not every frame.
+	void LogNearActors(const UWorld& World) const;
 	TArray<FNextEye> NextEyes;
 	int32 NextEye = 0;
 	double SideM = 1000.0;

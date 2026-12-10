@@ -24,6 +24,13 @@
 // reducedScale. The spacing rules keep any 1 s at 3 flashes or fewer (1 with reduce). The host adds the flash after the
 // night lift and keeps it out of exposure metering.
 //
+// The flash's light. The host lights the cloud itself (no light is placed, so nothing under the deck takes it).
+// stormFlashLight gives that glow now: its level (stormFlash), its luminance at the centre (level x flashCloudLum), its
+// colour (flashKelvin) and how far it reaches across the deck at the flash's distance from the eye. The glow, as the eye
+// sees it, falls off the flash's centre by stormFlashGlow: a half at flashHalfDeg, a tenth at flashTenthDeg and nothing
+// from flashNoneDeg (a hot core with a broad shoulder; no single 1/(1 + r^2) or exp(-r) curve through the half also
+// meets the tenth, so the rule runs through the three figures).
+//
 // Plain C++20, no allocation; all state is in StormState.
 
 #include "ftcore/Api.h"
@@ -59,6 +66,14 @@ struct StormSpec {
     float reducedRiseS = 0.4f;
     float reducedFallS = 0.9f;
     float reducedScale = 0.4f;
+    // The flash's light.
+    float flashKelvin = 6500.f;  // its colour temperature (neutral white)
+    float flashHalfDeg = 1.3f;   // the glow falls to a half this far off the flash's centre (degrees at the eye) ...
+    float flashTenthDeg = 6.5f;  // ... to a tenth here ...
+    float flashNoneDeg = 16.f;   // ... and to nothing from here
+    float flashBaseM = 900.f;    // a live strike's centre sits this far over the eye, in the cloud deck's base
+    float flashCloudLum = 30.f;  // the cloud's glow at a full flash's centre, luminance at the scene scale (as the look's
+                                 // cloudUnderglow, which runs to 10); a starting figure for the stills
 };
 
 struct StormSky {
@@ -123,5 +138,27 @@ FTCORE_API StormState stormStart(std::uint32_t seed);
 FTCORE_API void stormStep(const StormSpec& spec, StormState& state, float dtS, float rainIntensity, bool held, StormEvents& out);
 // The flash's added light now, 0..1 (0 while held). reduce: the "Reduce flashes" setting.
 FTCORE_API float stormFlash(const StormSpec& spec, const StormState& state, bool reduce, bool held = false);
+
+// The flash's glow at offDeg off its centre as the eye sees it, 0..1: 1 at the centre, a half at flashHalfDeg, a tenth
+// at flashTenthDeg, 0 from flashNoneDeg. From the centre to the tenth it falls by a constant ratio per degree within each
+// stretch (through 1, a half and a tenth); from the tenth to nothing, in a straight line. offDeg is taken by its size;
+// not finite: 0. Figures out of order are set in order (each at least 0.001 degrees past the one before).
+FTCORE_API float stormFlashGlow(const StormSpec& spec, float offDeg);
+// How far across an angle of offDeg reaches at distanceM from the eye: distanceM x tan(offDeg), offDeg at most 89.
+// 0 for a negative, zero or not finite input.
+FTCORE_API float stormFlashReachM(float offDeg, float distanceM);
+
+struct StormFlashLight {
+    float level = 0.f;       // 0..1: stormFlash now
+    float luminance = 0.f;   // level x flashCloudLum: the cloud's glow at the centre now (a negative figure counts as 0)
+    float kelvin = 6500.f;   // flashKelvin
+    float halfM = 0.f;       // the glow's half, tenth and end as distances across the deck at the flash's distance from the eye
+    float tenthM = 0.f;
+    float noneM = 0.f;       // the glow's reach: nothing of it past here
+};
+
+// The flash's glow now, for a flash centre distanceM from the eye (a live strike's, or a still's pinned point). reduce
+// and held as stormFlash.
+FTCORE_API StormFlashLight stormFlashLight(const StormSpec& spec, const StormState& state, bool reduce, bool held, float distanceM);
 
 } // namespace ftcore

@@ -616,6 +616,10 @@ void UFTWorldEyeShotSubsystem::Tick(float DeltaTime)
 			Wave->LogBodyBoundary(*LeadPawn);
 		}
 	}
+	if (World)
+	{
+		LogNearActors(*World);
+	}
 	// -WorldEyeExecAtShot="cmd;cmd": console commands run on the settled frame of every still (a one-frame diagnostic
 	// such as r.LumenScene.DumpStats, which -ExecCmds would fire on the first frame after the map's load).
 	{
@@ -643,6 +647,119 @@ void UFTWorldEyeShotSubsystem::Tick(float DeltaTime)
 	Viewport->Exec(World, *FString::Printf(TEXT("HighResShot %s filename=\"%s\""), *Size, *File), *GLog);
 	UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: shooting after %.1f s settled."), Waited);
 	bShot = true;
+}
+
+void UFTWorldEyeShotSubsystem::LogNearActors(const UWorld& World) const
+{
+	FString Arg;
+	if (!Eye || !FParse::Value(FCommandLine::Get(), TEXT("WorldEyeNear="), Arg, false))
+	{
+		return;
+	}
+	TArray<FString> Parts;
+	Arg.ParseIntoArray(Parts, TEXT(","));
+	const double RangeM = Parts.Num() > 0 ? FCString::Atod(*Parts[0]) : 0.0;
+	const int32 MaxShown = Parts.Num() > 1 ? FMath::Max(FCString::Atoi(*Parts[1]), 0) : 40;
+	const FString Still = FPaths::GetBaseFilename(File);
+	if (!FMath::IsFinite(RangeM) || RangeM <= 0.0)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("WorldEyeShot: near %s: -WorldEyeNear='%s' is not a distance over 0 m; nothing listed."), *Still, *Arg);
+		return;
+	}
+	const FVector From = Eye->GetActorLocation();
+	const FVector Axis = Eye->GetActorForwardVector();
+	double HalfFovDeg = 30.0;
+	if (const UCameraComponent* Camera = Eye->GetCameraComponent())
+	{
+		const UCineCameraComponent* Cine = Cast<UCineCameraComponent>(Camera);
+		HalfFovDeg = 0.5 * (Cine ? static_cast<double>(Cine->GetHorizontalFieldOfView()) : static_cast<double>(Camera->FieldOfView));
+	}
+	const double RangeSq = FMath::Square(RangeM * 100.0);
+	// One piece: a placed mesh (a static mesh component) or one instance of an instanced component, the way the build
+	// lays the table's level rows (in the cells' instanced components) and its sloped rows (one actor each).
+	struct FNear
+	{
+		const AActor* Actor;
+		const UStaticMeshComponent* Comp;
+		int32 Instance; // -1: the component itself
+		FTransform Xf;  // the piece's world transform
+		FBox Local;     // the mesh's own bounds
+		double DistCm;
+	};
+	TArray<FNear> Near;
+	int32 MapActors = 0;
+	int32 Pieces = 0;
+	const auto Consider = [&](const AActor* Actor, const UStaticMeshComponent* Comp, int32 Instance, const FTransform& Xf)
+	{
+		++Pieces;
+		const FBox Local = Comp->GetStaticMesh()->GetBoundingBox();
+		const FBox WorldBox = Local.TransformBy(Xf);
+		const double DistSq = WorldBox.ComputeSquaredDistanceToPoint(From);
+		if (DistSq <= RangeSq)
+		{
+			Near.Add({Actor, Comp, Instance, Xf, Local, FMath::Sqrt(DistSq)});
+		}
+	};
+	for (TActorIterator<AActor> It(const_cast<UWorld*>(&World)); It; ++It)
+	{
+		const AActor* Actor = *It;
+		// The map's own actors: LISTSPAWNEDACTORS lists the others (UEngine::HandleListSpawnedActorsCommand skips the
+		// net startup actors, those placed in the level).
+		if (!Actor || !Actor->IsNetStartupActor() || Actor == Eye)
+		{
+			continue;
+		}
+		++MapActors;
+		TInlineComponentArray<UStaticMeshComponent*> Comps(Actor);
+		for (const UStaticMeshComponent* Comp : Comps)
+		{
+			if (!Comp || !Comp->GetStaticMesh() || !Comp->IsVisible())
+			{
+				continue;
+			}
+			if (const UInstancedStaticMeshComponent* Inst = Cast<UInstancedStaticMeshComponent>(Comp))
+			{
+				const int32 Count = Inst->GetInstanceCount();
+				for (int32 I = 0; I < Count; ++I)
+				{
+					FTransform Xf;
+					if (Inst->GetInstanceTransform(I, Xf, true))
+					{
+						Consider(Actor, Comp, I, Xf);
+					}
+				}
+			}
+			else
+			{
+				Consider(Actor, Comp, -1, Comp->GetComponentTransform());
+			}
+		}
+	}
+	Near.Sort([](const FNear& A, const FNear& B) { return A.DistCm < B.DistCm; });
+	const auto PlanOf = [this](const FVector& At) { return FVector(At.X / 100.0 + SideM * 0.5, SideM * 0.5 - At.Y / 100.0, At.Z / 100.0); };
+	const int32 Shown = FMath::Min(Near.Num(), MaxShown);
+	for (int32 I = 0; I < Shown; ++I)
+	{
+		const FNear& N = Near[I];
+#if WITH_EDITOR
+		const FString Label = N.Actor->GetActorLabel();
+#else
+		const FString Label = N.Actor->GetName();
+#endif
+		const FString Piece = N.Instance >= 0 ? FString::Printf(TEXT("%s/%s#%d"), *Label, *N.Comp->GetName(), N.Instance) : Label;
+		const FVector Centre = N.Xf.TransformPosition(N.Local.GetCenter());
+		const FVector PlanCentre = PlanOf(Centre);
+		// Along the piece's own axes, in metres; its yaw as the plan reads it (counter-clockwise from east).
+		const FVector SizeM = N.Local.GetSize() * N.Xf.GetScale3D().GetAbs() / 100.0;
+		const FRotator Rot = N.Xf.Rotator();
+		const FVector To = (Centre - From).GetSafeNormal();
+		const double OffDeg = To.IsNearlyZero() ? 0.0 : FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(To, Axis), -1.0, 1.0)));
+		UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: near %s %d/%d: %s mesh %s at %.2f m, centre (%.2f, %.2f, %.2f) size (%.2f, %.2f, %.2f) rot %.1f (pitch %.1f, roll %.1f) in the plan frame, %.1f degrees off the view's axis, %s"),
+			*Still, I + 1, Near.Num(), *Piece, *N.Comp->GetStaticMesh()->GetName(), N.DistCm / 100.0, PlanCentre.X, PlanCentre.Y, PlanCentre.Z,
+			SizeM.X, SizeM.Y, SizeM.Z, -Rot.Yaw, Rot.Pitch, Rot.Roll, OffDeg, OffDeg <= HalfFovDeg ? TEXT("in view") : TEXT("out of view"));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("WorldEyeShot: near %s: %d within %.1f m (%d shown) of %d pieces in %d map actors"), *Still, Near.Num(), RangeM,
+		Shown, Pieces, MapActors);
 }
 
 void UFTWorldEyeShotSubsystem::PlaceLead(const FVector& At)

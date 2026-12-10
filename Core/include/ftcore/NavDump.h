@@ -175,4 +175,30 @@ inline const char* reachDecisionName(ReachDecision d) {
     return "undecided";
 }
 
+// The walk judge: a goal's want against its both-ways answer (reachBothWays), so a want is judged reached or unreached
+// where the forward search ran out and the reverse settled it. onMesh: the goal projects onto the navmesh (a search
+// ran); a goal off it is never reached, so a Reached want fails and a Miss want stays undecided (no search says
+// whether the place is cut off or only drawn off the mesh).
+//  - Reached: passes on reached, fails on unreached, undecided on undecided.
+//  - Miss: passes on unreached, fails on reached, undecided on undecided.
+// A forward answer the reverse did not ask (full, or a partial or none with the pool emptied) decides as before.
+enum class ReachWant : std::uint8_t { Reached, Miss };
+enum class ReachVerdict : std::uint8_t { Pass, Fail, Undecided };
+
+inline ReachVerdict reachJudge(ReachWant want, bool onMesh, ReachDecision both) {
+    if (!onMesh) return want == ReachWant::Reached ? ReachVerdict::Fail : ReachVerdict::Undecided;
+    if (both == ReachDecision::Undecided) return ReachVerdict::Undecided;
+    const bool reached = both == ReachDecision::Reached;
+    return (reached == (want == ReachWant::Reached)) ? ReachVerdict::Pass : ReachVerdict::Fail;
+}
+
+inline const char* reachVerdictName(ReachVerdict v) {
+    switch (v) {
+    case ReachVerdict::Pass: return "pass";
+    case ReachVerdict::Fail: return "fail";
+    case ReachVerdict::Undecided: return "undecided";
+    }
+    return "undecided";
+}
+
 } // namespace ftcore

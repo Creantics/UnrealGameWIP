@@ -72,6 +72,10 @@ const FPaint kPaintLook[] = {
 	{TEXT("MI_StandIn_Shell"), FLinearColor(0.55f, 0.55f, 0.53f), 0.35f},
 	{TEXT("MI_StandIn_Lantern"), FLinearColor(0.75f, 0.45f, 0.15f), 0.4f},
 	{TEXT("MI_StandIn_LeafWarm"), FLinearColor(0.15f, 0.17f, 0.05f), 0.8f},
+	// The twin lamp's worn galvanised steel (its sheet reads 130-150 of 255) and its collar's rust. Flat colours, as every
+	// stand-in's: the galvanised surface of record goes on with its kit mesh.
+	{TEXT("MI_StandIn_Galvanised"), FLinearColor(0.25f, 0.26f, 0.27f), 0.5f},
+	{TEXT("MI_StandIn_Rust"), FLinearColor(0.13f, 0.06f, 0.03f), 0.8f},
 };
 static_assert(UE_ARRAY_COUNT(kPaintLook) == static_cast<SIZE_T>(kPaints), "a look for every stand-in paint");
 
@@ -177,6 +181,7 @@ EFTCellCull CullOf(ftcore::StandInKind Kind)
 	case ftcore::StandInKind::Shrub:
 	case ftcore::StandInKind::Railing:
 	case ftcore::StandInKind::LampMast:
+	case ftcore::StandInKind::TwinLamp:
 		return EFTCellCull::Prop;
 	default:
 		return EFTCellCull::None;

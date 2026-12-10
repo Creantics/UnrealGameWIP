@@ -712,3 +712,86 @@ TEST_CASE("stand-ins: round 9's tables: trees, houses, towers (G) and the quay p
     CHECK(parts[0].collide == StandInCollide::Solid);
     CHECK(parts[0].sz == doctest::Approx(5.1));
 }
+
+TEST_CASE("stand-ins: the twin lamp, from its dimension table") {
+    StandInPart parts[kStandInPartsMax];
+    const StandInPoint p = at(StandInKind::TwinLamp, 10.0, 20.0);
+    REQUIRE(standInParts(p, parts) == kStandInTwinLampParts);
+    // The footing: the sheet's 0.61 m square scaled with the thinner pole (x 2/3), 0.43 tall, standing on the ground;
+    // solid, with the pole's foot.
+    CHECK(parts[0].shape == StandInShape::Cube);
+    CHECK(parts[0].paint == StandInPaint::Concrete);
+    CHECK(parts[0].collide == StandInCollide::Solid);
+    CHECK(parts[0].sx == doctest::Approx(0.61 * 2.0 / 3.0).epsilon(0.002));
+    CHECK(parts[1].sx == doctest::Approx(0.34 * 2.0 / 3.0).epsilon(0.002));
+    CHECK(parts[0].dz - 0.5 * parts[0].sz == doctest::Approx(0.0));
+    CHECK(parts[0].dz + 0.5 * parts[0].sz == doctest::Approx(0.43));
+    // The collar, rust, on the footing.
+    CHECK(parts[1].paint == StandInPaint::Rust);
+    CHECK(parts[1].dz - 0.5 * parts[1].sz == doctest::Approx(0.43));
+    // The pole: three galvanised steps from the footing's top to 7.93, each thinner than the one below, the lowest solid,
+    // their middles on the 0.22 to 0.13 taper.
+    double z = 0.43;
+    for (int i = 2; i < 5; ++i) {
+        CAPTURE(i);
+        CHECK(parts[i].shape == StandInShape::Cylinder);
+        CHECK(parts[i].paint == StandInPaint::Galvanised);
+        CHECK(parts[i].dz - 0.5 * parts[i].sz == doctest::Approx(z));
+        z = parts[i].dz + 0.5 * parts[i].sz;
+        if (i > 2) CHECK(parts[i].sx < parts[i - 1].sx);
+    }
+    CHECK(z == doctest::Approx(7.93));
+    CHECK(parts[2].collide == StandInCollide::Solid);
+    CHECK(parts[3].collide == StandInCollide::None);
+    CHECK(parts[2].sx == doctest::Approx(0.22 + (0.13 - 0.22) / 6.0));
+    CHECK(parts[4].sx == doctest::Approx(0.22 + (0.13 - 0.22) * 5.0 / 6.0));
+    // The cap's dome tops out at 7.98.
+    CHECK(parts[5].shape == StandInShape::Sphere);
+    CHECK(parts[5].dz + 0.5 * parts[5].sz == doctest::Approx(7.98));
+    // The two sides mirror: arm, bracket, head, lens.
+    for (int j = 0; j < 4; ++j) {
+        CAPTURE(j);
+        CHECK(parts[10 + j].dx == doctest::Approx(-parts[6 + j].dx));
+        CHECK(parts[10 + j].dz == doctest::Approx(parts[6 + j].dz));
+        CHECK(parts[10 + j].dy == doctest::Approx(0.0));
+    }
+    // Each arm runs from the thinner pole's face (0.065) to the head (1.025), rising 0.08: about 4.8 degrees, its outer
+    // end up.
+    const double armPitch = std::atan2(0.08, 0.96) / kDeg;
+    CHECK(parts[6].pitch == doctest::Approx(armPitch));
+    CHECK(parts[10].pitch == doctest::Approx(-armPitch));
+    CHECK(parts[6].dx == doctest::Approx(0.545));
+    CHECK(parts[6].sx == doctest::Approx(std::sqrt(0.96 * 0.96 + 0.08 * 0.08)));
+    CHECK(parts[6].dz == doctest::Approx(7.81));
+    // The heads: 0.89 long, 0.52 wide, their tops at 8.00, their outer ends 3.83 apart: the census size.
+    CHECK(parts[8].paint == StandInPaint::Galvanised);
+    CHECK(parts[8].sx == doctest::Approx(0.89));
+    CHECK(parts[8].sy == doctest::Approx(0.52));
+    CHECK(parts[8].dz + 0.5 * parts[8].sz == doctest::Approx(8.0));
+    CHECK(2.0 * (parts[8].dx + 0.5 * parts[8].sx) == doctest::Approx(3.83));
+    // The lit lens under each head; its rim at 7.77, the arm's height at the pole (the table's 0.23 total depth).
+    CHECK(parts[9].paint == StandInPaint::LampHead);
+    CHECK(parts[9].dz + 0.5 * parts[9].sz == doctest::Approx(8.0 - 0.14));
+    CHECK(parts[9].dz - 0.5 * parts[9].sz == doctest::Approx(7.77));
+    // Another height scales every figure by its share.
+    StandInPoint half = at(StandInKind::TwinLamp, 0.0, 0.0);
+    half.h = 4.0;
+    REQUIRE(standInParts(half, parts) == kStandInTwinLampParts);
+    CHECK(parts[0].sx == doctest::Approx(0.2035));
+    CHECK(parts[8].dz + 0.5 * parts[8].sz == doctest::Approx(4.0));
+    CHECK(parts[8].dx + 0.5 * parts[8].sx == doctest::Approx(0.9575));
+    // The arms run along rot.
+    StandInPoint turned = at(StandInKind::TwinLamp, 0.0, 0.0);
+    turned.rot = 90.0;
+    REQUIRE(standInParts(turned, parts) == kStandInTwinLampParts);
+    CHECK(parts[8].dx == doctest::Approx(0.0).epsilon(1e-6));
+    CHECK(parts[8].dy == doctest::Approx(1.47));
+    CHECK(parts[8].yaw == doctest::Approx(90.0));
+    // Its names.
+    StandInKind kind = StandInKind::Count;
+    CHECK(parseStandInKind("twin_lamp", kind));
+    CHECK(kind == StandInKind::TwinLamp);
+    CHECK(parseStandInKind("Lamp_Twin", kind));
+    CHECK(kind == StandInKind::TwinLamp);
+    CHECK(std::string(standInKindName(StandInKind::TwinLamp)) == "twin_lamp");
+}

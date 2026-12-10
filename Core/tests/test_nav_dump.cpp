@@ -191,3 +191,33 @@ TEST_CASE("reach both ways: a forward answer that ran its course stands; a spent
     CHECK(std::string(reachDecisionName(ReachDecision::Unreached)) == "unreached");
     CHECK(std::string(reachDecisionName(ReachDecision::Undecided)) == "undecided");
 }
+
+TEST_CASE("reachJudge: a want against the both-ways answer") {
+    using ftcore::ReachDecision;
+    using ftcore::ReachVerdict;
+    using ftcore::ReachWant;
+    using ftcore::reachJudge;
+    // Reached wants.
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Reached) == ReachVerdict::Pass);
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Unreached) == ReachVerdict::Fail);
+    CHECK(reachJudge(ReachWant::Reached, true, ReachDecision::Undecided) == ReachVerdict::Undecided);
+    // Miss wants.
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Unreached) == ReachVerdict::Pass);
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Reached) == ReachVerdict::Fail);
+    CHECK(reachJudge(ReachWant::Miss, true, ReachDecision::Undecided) == ReachVerdict::Undecided);
+    // Off the navmesh: no search ran.
+    for (const ReachDecision d : {ReachDecision::Reached, ReachDecision::Unreached, ReachDecision::Undecided}) {
+        CHECK(reachJudge(ReachWant::Reached, false, d) == ReachVerdict::Fail);
+        CHECK(reachJudge(ReachWant::Miss, false, d) == ReachVerdict::Undecided);
+    }
+    // The case the both-ways answer was built for: a MISS want whose forward search ran out (partial, limit hit) and
+    // whose reverse came back full is judged reached, so the want fails rather than staying undecided.
+    const ftcore::ReachQuery spent{ftcore::ReachWay::Partial, true};
+    const ftcore::ReachQuery backFull{ftcore::ReachWay::Full, false};
+    CHECK(reachJudge(ReachWant::Miss, true, ftcore::reachBothWays(spent, true, backFull, false)) == ReachVerdict::Fail);
+    const ftcore::ReachQuery backIsland{ftcore::ReachWay::Partial, false};
+    CHECK(reachJudge(ReachWant::Miss, true, ftcore::reachBothWays(spent, true, backIsland, false)) == ReachVerdict::Pass);
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Pass)) == "pass");
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Fail)) == "fail");
+    CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Undecided)) == "undecided");
+}

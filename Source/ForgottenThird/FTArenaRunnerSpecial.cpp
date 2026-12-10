@@ -36,6 +36,7 @@
 #include "FTPauseSubsystem.h"
 #include "FTRainSubsystem.h"
 #include "FTSpecialCine.h"
+#include "FTStormFlashSubsystem.h"
 #include "ForgottenThird.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
@@ -827,6 +828,11 @@ bool UFTArenaRunner::BeginSpecial()
 		{
 			Rain->SetTimeScale(kSpecialRain);
 		}
+		// The storm holds with it: no flash during the special (ftcore/Storm.h, "Hold").
+		if (UFTStormFlashSubsystem* Storm = World->GetSubsystem<UFTStormFlashSubsystem>())
+		{
+			Storm->SetHeld(true);
+		}
 	}
 	APlayerController* PC = GetPC();
 	if (APlayerCameraManager* Camera = PC ? PC->PlayerCameraManager.Get() : nullptr; Camera && !SpecialCamera)
@@ -1080,6 +1086,10 @@ void UFTArenaRunner::EndSpecial(const TCHAR* Why)
 		if (UFTRainSubsystem* Rain = World->GetSubsystem<UFTRainSubsystem>())
 		{
 			Rain->SetTimeScale(1.f);
+		}
+		if (UFTStormFlashSubsystem* Storm = World->GetSubsystem<UFTStormFlashSubsystem>())
+		{
+			Storm->SetHeld(false);
 		}
 	}
 	if (SpecialCamera)

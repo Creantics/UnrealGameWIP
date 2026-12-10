@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace ftcore;
@@ -209,4 +210,96 @@ TEST_CASE("stormStep: bad steps move nothing; a full thunder queue drops the far
     bool kept = false;
     for (int i = 0; i < q.thunderCount; ++i) kept = kept || q.thunder[i].atS == doctest::Approx(0.1);
     CHECK(kept == (ev.strikes[0].distanceM < 6000.f + static_cast<float>(kStormMaxThunder - 1)));
+}
+
+TEST_CASE("stormFlashGlow: a half at 1.3 degrees, a tenth at 6.5, nothing from 16") {
+    const StormSpec spec;
+    CHECK(stormFlashGlow(spec, 0.f) == doctest::Approx(1.f));
+    CHECK(stormFlashGlow(spec, 1.3f) == doctest::Approx(0.5f));
+    CHECK(stormFlashGlow(spec, 6.5f) == doctest::Approx(0.1f));
+    CHECK(stormFlashGlow(spec, 16.f) == 0.f);
+    CHECK(stormFlashGlow(spec, 40.f) == 0.f);
+    // Between the figures: a constant ratio per degree to the tenth, then a straight line to nothing.
+    CHECK(stormFlashGlow(spec, 0.65f) == doctest::Approx(0.70711f).epsilon(1e-4));
+    CHECK(stormFlashGlow(spec, 1.9f) == doctest::Approx(0.41526f).epsilon(1e-4));
+    CHECK(stormFlashGlow(spec, 5.f) == doctest::Approx(0.15908f).epsilon(1e-4));
+    CHECK(stormFlashGlow(spec, 11.25f) == doctest::Approx(0.05f));
+    // Falls all the way out, with no step at a figure; a side is a side; not finite is no glow.
+    float last = 2.f;
+    for (int i = 0; i <= 200; ++i) {
+        const float g = stormFlashGlow(spec, i * 0.1f);
+        CHECK(g <= last);
+        CHECK(g >= 0.f);
+        last = g;
+    }
+    CHECK(stormFlashGlow(spec, 6.4999f) == doctest::Approx(stormFlashGlow(spec, 6.5001f)).epsilon(1e-3));
+    CHECK(stormFlashGlow(spec, -1.3f) == doctest::Approx(0.5f));
+    CHECK(stormFlashGlow(spec, std::nanf("")) == 0.f);
+    // Figures out of order are set in order: still 1 at the centre and 0 far out.
+    StormSpec odd;
+    odd.flashHalfDeg = 5.f;
+    odd.flashTenthDeg = 2.f;
+    odd.flashNoneDeg = -1.f;
+    CHECK(stormFlashGlow(odd, 0.f) == doctest::Approx(1.f));
+    CHECK(stormFlashGlow(odd, 5.f) == doctest::Approx(0.5f));
+    CHECK(stormFlashGlow(odd, 6.f) == 0.f);
+}
+
+TEST_CASE("stormFlashReachM: an angle as a distance across") {
+    CHECK(stormFlashReachM(6.5f, 1000.f) == doctest::Approx(113.936f).epsilon(1e-4));
+    CHECK(stormFlashReachM(16.f, 1000.f) == doctest::Approx(286.745f).epsilon(1e-4));
+    CHECK(stormFlashReachM(1.3f, 2000.f) == doctest::Approx(45.386f).epsilon(1e-4));
+    CHECK(stormFlashReachM(0.f, 1000.f) == 0.f);
+    CHECK(stormFlashReachM(-3.f, 1000.f) == 0.f);
+    CHECK(stormFlashReachM(6.5f, 0.f) == 0.f);
+    CHECK(stormFlashReachM(std::nanf(""), 1000.f) == 0.f);
+    CHECK(std::isfinite(stormFlashReachM(90.f, 1000.f)));
+}
+
+TEST_CASE("stormFlashLight: the flash's level and colour, and its reach at the flash's distance") {
+    const StormSpec spec;
+    StormState s = stormStart(3u);
+    // No strike yet: no glow, the reach still given.
+    StormFlashLight none = stormFlashLight(spec, s, false, false, 1000.f);
+    CHECK(none.level == 0.f);
+    CHECK(none.kelvin == doctest::Approx(6500.f));
+    CHECK(none.noneM == doctest::Approx(286.745f).epsilon(1e-4));
+    // A full strike at the top of its 30 ms rise.
+    s.clockS = 10.03;
+    s.lastFlashS = 10.0;
+    s.lastFlash = 1.f;
+    const StormFlashLight peak = stormFlashLight(spec, s, false, false, 1000.f);
+    CHECK(peak.level == doctest::Approx(1.f));
+    CHECK(peak.halfM == doctest::Approx(22.693f).epsilon(1e-4));
+    CHECK(peak.tenthM == doctest::Approx(113.936f).epsilon(1e-4));
+    CHECK(peak.noneM == doctest::Approx(286.745f).epsilon(1e-4));
+    // Held: dark; the level is stormFlash's own.
+    CHECK(stormFlashLight(spec, s, false, true, 1000.f).level == 0.f);
+    CHECK(peak.level == doctest::Approx(stormFlash(spec, s, false)));
+}
+
+TEST_CASE("stormFlashLight: the cloud's glow at the centre is the level times flashCloudLum") {
+    const StormSpec spec;
+    StormState s = stormStart(3u);
+    CHECK(stormFlashLight(spec, s, false, false, 1000.f).luminance == 0.f);
+    s.clockS = 10.03;
+    s.lastFlashS = 10.0;
+    s.lastFlash = 1.f;
+    const StormFlashLight peak = stormFlashLight(spec, s, false, false, 1000.f);
+    CHECK(peak.luminance == doctest::Approx(spec.flashCloudLum));
+    CHECK(peak.luminance == doctest::Approx(peak.level * spec.flashCloudLum));
+    // Reduced: the slow swell's level (the strike as a cluster's head), so the glow scales with it.
+    s.lastHeadS = 10.0;
+    s.lastHead = 1.f;
+    CHECK(stormFlash(spec, s, true) > 0.f);
+    const StormFlashLight reduced = stormFlashLight(spec, s, true, false, 1000.f);
+    CHECK(reduced.luminance == doctest::Approx(reduced.level * spec.flashCloudLum));
+    // Held: dark.
+    CHECK(stormFlashLight(spec, s, false, true, 1000.f).luminance == 0.f);
+    // A negative or not finite figure gives no glow.
+    StormSpec dark;
+    dark.flashCloudLum = -1.f;
+    CHECK(stormFlashLight(dark, s, false, false, 1000.f).luminance == 0.f);
+    dark.flashCloudLum = std::numeric_limits<float>::infinity();
+    CHECK(stormFlashLight(dark, s, false, false, 1000.f).luminance == 0.f);
 }
