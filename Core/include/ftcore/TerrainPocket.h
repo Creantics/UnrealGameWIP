@@ -26,8 +26,8 @@
 //           level at the highest ground in it, its bottom `sink` under the lowest: a retaining plinth with no gap between
 //           the building's base and the bank. Where the ground falls away from the wall, the top stands no more than
 //           `outerRise` over the lowest ground at the piece's outer edge, so the walk beside it steps up onto it rather
-//           than meeting a ledge (OR:71392 B 4: the shelf at the highest ground stood 0.74 m over the lane beside it);
-//           PlinthSpec::skirtCap off drops that cap (OR:73132 C 1). Runs of pieces whose tops are within
+//           than meeting a ledge (a shelf at the highest ground once stood 0.74 m over the lane beside it);
+//           PlinthSpec::skirtCap off drops that cap. Runs of pieces whose tops are within
 //           kPocketSkirtMerge join; each such run is recorded in PlinthStats::skirtRuns before the join below.
 //           So do the skirts of different buildings standing in one line, end to end (PlinthSpec::joinSkirts).
 //   fills   then, up to fillPasses times, the check on the boxes and the plinths so far: each pocket no wider than
@@ -124,15 +124,15 @@ struct PlinthSpec {
     double segment = 1.0;  // m, a skirt piece's length along the wall
     double sink = 0.3;     // m, a plinth's bottom under the lowest ground it covers
     // m: a skirt piece's top over the lowest ground at its outer edge and one coarse navmesh cell (0.38 m) past it, at most
-    // (OR:71437 C 2, OR:71475 D 2: slice 1's #3514 falls 1.8 m per m past its edge). The navmesh joins a 0.30 m ledge and
+    // (slice 1's #3514 falls 1.8 m per m past its edge). The navmesh joins a 0.30 m ledge and
     // not a 0.40 m one (step 25 cm, cell height 10 cm); the cap keeps 0.10 m under that join.
     double outerRise = 0.2;
-    // The outerRise cap (OR:73132 C 1). Off, a piece's top is the highest ground in its band and no piece is dropped as
+    // The outerRise cap. Off, a piece's top is the highest ground in its band and no piece is dropped as
     // upside down: the skirts the build made before the cap.
     bool skirtCap = true;
     // m: with the cap on, a stretch of a face's wanted pieces side by side is capped only where its largest uncapped ledge
     // (the band's highest ground less the open ground beside it) is at most this; a taller stretch keeps its tops at the
-    // highest ground (OR:73152 C 2; read per stretch, not per piece, OR:73222 C). The default caps every piece.
+    // highest ground (read per stretch, not per piece). The default caps every piece.
     double capMaxLedge = 1.0e9;
     double fillMaxRise = 8.0; // m: a pocket whose spill stands higher over its floor isn't filled
     double stairRise = 0.3;   // m, a stair's riser (under maxStep)
@@ -143,8 +143,8 @@ struct PlinthSpec {
     bool stairs = true;
 };
 
-// One run of a face's skirt pieces as skirtsOf lays it, before skirts of different buildings join (OR:73092 B, OR:73132
-// C 2). `ledge` is its largest, over its pieces, of the top less the open ground beside it: the lowest ground at the
+// One run of a face's skirt pieces as skirtsOf lays it, before skirts of different buildings join.
+// `ledge` is its largest, over its pieces, of the top less the open ground beside it: the lowest ground at the
 // piece's outer edge and, where walkable, one coarse navmesh cell (0.38 m) past it. With the cap on it is at most
 // outerRise; negative where that ground stands over the top. `id` is the box's id as laid; a run that joins another
 // building's (PlinthSpec::joinSkirts) is kept in the first box of the joined run, so its id may not be in the output.

@@ -160,7 +160,7 @@ void UFTWaterSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Water = MakeUnique<ftcore::WaterBodies>();
 	}
 	Water->reset(); // in place: a set is about 143 KB, too big for a temporary on the stack
-	// A director's water, and a water holder's (FTWaterHolder.h, OR:74071 B: a map built with no world entry), alike.
+	// A director's water, and a water holder's (FTWaterHolder.h: a map built with no world entry), alike.
 	const auto AddFrom = [this](const AActor& From, const TArray<FFTWaterExitRow>& Exits, const TArray<FFTWaterBodyRow>& BodyRows)
 	{
 		for (const FFTWaterExitRow& Row : Exits)

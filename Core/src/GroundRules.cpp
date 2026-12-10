@@ -213,7 +213,7 @@ GroundWeights groundWeights(const GroundRules& rules, const GroundSample& sample
     for (const GroundRule& rule : rules.rules) {
         if (rule.states != 0xFF && (state < 0 || !(rule.states & (1u << state)))) continue;
         if (rule.district != GroundRule::kAnyDistrict && rule.district != sample.district) continue;
-        // A slope edge at its axis limit (0 or 90) is not an edge: nothing lies past it (OR:49093 A.1).
+        // A slope edge at its axis limit (0 or 90) is not an edge: nothing lies past it.
         const double wgt = groundRamp(h, rule.heightLo, rule.heightHi, rule.blendM) *
                            groundRamp(sample.slopeDeg, rule.slopeLo, rule.slopeHi, rule.blendDeg, rule.slopeLo <= 0.0,
                                       rule.slopeHi >= 90.0);
@@ -221,7 +221,7 @@ GroundWeights groundWeights(const GroundRules& rules, const GroundSample& sample
     }
     double total = 0.0;
     for (const double a : acc) total += a;
-    // The rest under a total of 1 is the fallback's (OR:49093 A.2): whole where no rule reaches, none where covered.
+    // The rest under a total of 1 is the fallback's: whole where no rule reaches, none where covered.
     if (total < 1.0) acc[static_cast<std::size_t>(rules.fallback)] += 1.0 - total;
     GroundWeights w = topFour(acc);
     w.uncovered = total <= 0.0;

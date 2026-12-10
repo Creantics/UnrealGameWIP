@@ -471,7 +471,7 @@ TEST_CASE("unstick: the ring keeps the newest 8 safe points and a rescue goes to
 }
 
 namespace {
-// SC-F2B's case in one line (OR:72392): flat top to 2.3 m (ground under the axis at the feet), then one frame perched on
+// SC-F2B's case in one line: flat top to 2.3 m (ground under the axis at the feet), then one frame perched on
 // the lip at 3.33 m with the feet 0.26 m low and the ground under the axis 3.7 m down, then stuck on the tower's steep
 // face at 4.9 m. Returns where the rescue put the feet; `u` keeps the ring for the caller's checks.
 float perchThenStuck(FieldUnstick& u, float axisDropMax) {

@@ -245,7 +245,7 @@ TEST_CASE("a skirt reaches the lowest ground under it where the ground climbs st
 }
 
 TEST_CASE("a skirt where the ground falls away from the wall stands a step over the lower ground, not at the bank") {
-    // A wall's foot at x 20 on ground at 12 that drops 2 m in the first metre out to a lane at 10 (OR:71392 B 4: the
+    // A wall's foot at x 20 on ground at 12 that drops 2 m in the first metre out to a lane at 10 (the
     // shelf at the highest ground stood 0.74 m over the lane beside it, an island of its own on the navmesh).
     const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
     const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
@@ -277,7 +277,7 @@ TEST_CASE("a skirt where the ground falls away from the wall stands a step over 
 }
 
 TEST_CASE("with the skirt cap switched off the skirts are the ones laid before the cap, and their runs show the ledge") {
-    // The falling ground above (OR:73132 C 1): off, whatever outerRise says, the skirts are those of a cap that never
+    // The falling ground above: off, whatever outerRise says, the skirts are those of a cap that never
     // bites (the top the highest ground sampled), box for box.
     const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
     const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
@@ -322,7 +322,7 @@ TEST_CASE("with the skirt cap switched off the skirts are the ones laid before t
 }
 
 TEST_CASE("a skirt cap limited to small ledges leaves a taller bank's skirt at the highest ground") {
-    // The falling ground above (OR:73152 C 2): the east face's uncapped ledge is about 1.8 m (the bank's side of the drop
+    // The falling ground above: the east face's uncapped ledge is about 1.8 m (the bank's side of the drop
     // over the 10 m lane). Limited to 1 m the cap leaves it as the cap off does; limited to 3 m it caps it as the default.
     const Field f([](double x, double) { return x < 20.5 ? 12.0 : 10.0; });
     const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
@@ -358,7 +358,7 @@ TEST_CASE("a skirt cap limited to small ledges leaves a taller bank's skirt at t
 }
 
 TEST_CASE("a skirt cap limit is read over a face's stretch, so its pieces never flip between a low top and a high one") {
-    // The lane beside the east face falls from 10 m (y under 30) to 8 m (y from 30) (OR:73222 C): the stretch's uncapped
+    // The lane beside the east face falls from 10 m (y under 30) to 8 m (y from 30): the stretch's uncapped
     // ledges run from about 1.8 m to about 3.8 m. Capped (the default), the tops follow the lane in two steps; limited to
     // 3 m, the stretch's largest ledge is over it, so no piece of it is capped (no 10.2 next to an 11.8).
     const Field f([](double x, double y) { return x < 20.5 ? 12.0 : (y < 30.0 ? 10.0 : 8.0); });
@@ -388,7 +388,7 @@ TEST_CASE("a skirt cap limit is read over a face's stretch, so its pieces never 
 }
 
 TEST_CASE("each skirt run recorded is a skirt box laid, with its top and length") {
-    // The join off, so no run is kept in another's box (OR:73132 C 2: the print names the boxes the build lays; with the
+    // The join off, so no run is kept in another's box (the print names the boxes the build lays; with the
     // join on, a joined run's id is the first box's of its line).
     const Field f([](double x, double y) { return x < 20.5 ? 12.0 - 0.05 * y : 10.0 - 0.05 * y; });
     const std::vector<MassingBox> boxes = {building("BLD", 5, 15, 20, 45, 11.5, 20.0)};
@@ -415,7 +415,7 @@ TEST_CASE("each skirt run recorded is a skirt box laid, with its top and length"
 }
 
 TEST_CASE("a skirt beside a lane that keeps falling past its outer edge stays a join over the lane one cell further out") {
-    // OR:71437 C 2, OR:71475 D 2: the lane falls 1 in 4 away from the wall (nodes 21 at 9.875, 22 at 9.625, 23 at 9.375:
+    // The lane falls 1 in 4 away from the wall (nodes 21 at 9.875, 22 at 9.625, 23 at 9.375:
     // exact in the field's 1/128 m). The outer edge (2.0 m out, x 22) is at 9.625; one coarse navmesh cell further (0.38 m)
     // the lane is at 9.53. The cap is set over that cell's ground, so the top stands outerRise (0.20) over the lane there,
     // under the navmesh's 0.30 m join (step 25 cm, cell height 10 cm); set over the edge alone it stood 0.295.
@@ -449,7 +449,7 @@ TEST_CASE("a skirt beside a lane that keeps falling past its outer edge stays a 
 }
 
 TEST_CASE("a skirt over a bank falling 1.8 m per m from the wall stands over its own bottom") {
-    // OR:71514 B 5, slice 1's #3514 by form (BLD-025_1's south face: 26.92 at the wall to 23.50 at the band's edge, 22.82
+    // Slice 1's #3514 by form (BLD-025_1's south face: 26.92 at the wall to 23.50 at the band's edge, 22.82
     // one cell past). The ground falls 1.8 m per m east of the wall at x 20: nodes 20 at 30.0, 21 at 28.2, 22 at 26.4,
     // 23 at 24.6 (to the field's 1/128 m). One cell past the edge (x 22.38) the bank is too steep to hold navmesh, so
     // the cap is set over the edge's own ground (26.4 + 0.20), over the bottom (26.4 - 0.3); with that past sample
@@ -472,7 +472,7 @@ TEST_CASE("a skirt over a bank falling 1.8 m per m from the wall stands over its
 }
 
 TEST_CASE("a skirt whose walkable ground one cell past the edge lies in a ditch is not made upside down") {
-    // OR:71592 B 4: the guard's own case. The wall stands at x 20.3, so the band's edge is x 22.3 and the sample past it
+    // The guard's own case. The wall stands at x 20.3, so the band's edge is x 22.3 and the sample past it
     // x 22.68. The ground is 12.0 but for a ditch along node x 23 at 10.5. The edge reads 11.55 (the band's lowest, and
     // steep there: the 1 m read gives 1.2 per m); past it 10.98, whose 1 m read (22.18 to 23.18) gives 0.96 per m, normal z
     // 0.7215, walkable. So the cap would be 10.98 + 0.20 = 11.18, under the bottom 11.55 - 0.30 = 11.25: the guard skips

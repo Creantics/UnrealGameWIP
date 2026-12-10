@@ -19,7 +19,7 @@ namespace FTPlinths::Impl
 // Pockets left after the plinths that the log names one by one.
 constexpr size_t kPocketsShown = 20;
 // m: the ledge the navmesh joins (step 25 cm in 10 cm cells: a 0.30 m ledge joins, a 0.40 m one never). A skirt run with
-// a larger ledge gets its own log line (OR:73132 C 2).
+// a larger ledge gets its own log line.
 constexpr double kSkirtJoin = 0.30;
 } // namespace FTPlinths::Impl
 
@@ -40,9 +40,9 @@ bool FTPlinths::Plan(const ftcore::MassingGround& Ground, const std::vector<ftco
 		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: plinths: -PlinthExempt is X0,Y0,X1,Y1[;X0,Y0,X1,Y1] (plan m), not %s"), *ExemptText);
 		return false;
 	}
-	// -SkirtCapOff (OR:73132 C 1): skirt tops at the highest ground in their band, as before the outerRise cap.
+	// -SkirtCapOff: skirt tops at the highest ground in their band, as before the outerRise cap.
 	Spec.skirtCap = !FParse::Param(FCommandLine::Get(), TEXT("SkirtCapOff"));
-	// -SkirtCapMax=N (OR:73152 C 2): cap only where the uncapped ledge is at most N m; unset, every piece is capped.
+	// -SkirtCapMax=N: cap only where the uncapped ledge is at most N m; unset, every piece is capped.
 	double CapMax = 0.0;
 	if (FParse::Value(FCommandLine::Get(), TEXT("SkirtCapMax="), CapMax))
 	{
@@ -71,7 +71,7 @@ bool FTPlinths::Plan(const ftcore::MassingGround& Ground, const std::vector<ftco
 		static_cast<int32>(Stats.pocketsAfter), static_cast<int32>(Stats.pocketCellsAfter),
 		static_cast<int32>(Stats.narrowLeft), Spec.pocket.narrowWidth, static_cast<int32>(Stats.wideLeft),
 		static_cast<int32>(Stats.after.exempted));
-	// The skirt runs as laid, before skirts of different buildings join (OR:73092 B, OR:73132 C 2): a total, then a line for
+	// The skirt runs as laid, before skirts of different buildings join: a total, then a line for
 	// each run whose ledge over the open ground beside it is over the navmesh's join; -PlinthRuns names every run.
 	{
 		const bool bAllRuns = FParse::Param(FCommandLine::Get(), TEXT("PlinthRuns"));

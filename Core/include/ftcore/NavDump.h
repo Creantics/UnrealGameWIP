@@ -134,14 +134,14 @@ inline bool parseReachSearchNodes(std::string_view text, std::uint32_t& out, std
     return true;
 }
 
-// The reach both ways (OR:74071 A). One path search from the entry to a goal answers full (reached), or partial or none
+// The reach both ways. One path search from the entry to a goal answers full (reached), or partial or none
 // with its node pool emptied (the whole component the entry stands on was searched: unreached), or partial or none with
 // the pool spent before that (the search ran out: nothing is known). For that last case the reach asks a second search
 // from the goal's own projected point back toward the entry, with the same budget: a goal on a small island empties its
 // pool there. Read back:
 //  - the reverse full: a walk joins them; on a mesh whose links all run both ways the entry reaches the goal (reached);
 //  - the reverse partial, its pool emptied: the goal's component holds no entry (unreached), on such a mesh;
-//  - the reverse none, its pool not spent: undecided (OR:74189 (2)): no path at all says the search found nothing to
+//  - the reverse none, its pool not spent: undecided: no path at all says the search found nothing to
 //    walk (a start off the mesh, a filtered start poly), not that it searched the goal's component through;
 //  - the reverse spent too: undecided.
 // A one-way link (an off-mesh link not marked both ways, such as a generated jump-down) breaks the symmetry: a path from

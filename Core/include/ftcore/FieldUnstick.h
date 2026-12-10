@@ -30,7 +30,7 @@ struct UnstickRules {
     float fadeTime = 0.35f;
     float slideAccel = 8.f;    // 1/s, how fast the slide's pace is reached (share of the shortfall per second)
     float teleportJump = 3.f;  // m moved in one frame that counts as a teleport: the ring starts over
-    // The perch rule (OR:72392): a safe point is kept only if a line straight down from the body's axis meets walkable
+    // The perch rule: a safe point is kept only if a line straight down from the body's axis meets walkable
     // ground within axisDropMax m under the feet, so a body perched on a lip with its axis past the edge never enters
     // the ring. 0 turns the rule off. Not read from unstick.json: the host sets it from the body's own step height, so
     // there is one copy of that figure, the movement's.

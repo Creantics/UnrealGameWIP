@@ -2063,7 +2063,7 @@ void AFTExploreCharacter::TickUnstick(float DeltaSeconds)
 	const FVector At = GetActorLocation();
 	const ftcore::Vec2 AtM{float(At.X / 100.0), float(At.Y / 100.0)};
 	const double FeetZ = At.Z - HalfHeight;
-	// The perch rule (OR:72392): only on a frame that would add a ring point, one line straight down from the capsule's
+	// The perch rule: only on a frame that would add a ring point, one line straight down from the capsule's
 	// centre (on its axis, inside the body's own capsule, which the query ignores; a line that starts inside another
 	// collider finds nothing there, and a hit that reports starting inside one counts as none, so a body pushed into
 	// geometry measures no ground and keeps no point). It uses the

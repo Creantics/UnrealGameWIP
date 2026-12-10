@@ -710,7 +710,7 @@ bool UFTWorldEyeShotSubsystem::StartNextEye()
 		{
 			Camera->SetFieldOfView(static_cast<float>(FMath::RadiansToDegrees(2.0 * FMath::Atan(18.0 / Next.Lens))));
 		}
-		// Item 5 of the look compile (OR:73898 D): each listed eye prints its pose and lens as the first eye does, the lens
+		// Item 5 of the look compile: each listed eye prints its pose and lens as the first eye does, the lens
 		// and the degrees read back from the camera itself (not the list's number), so the print proves what was set.
 		const UCineCameraComponent* SetCine = Cast<UCineCameraComponent>(Camera);
 		const double SetLens = SetCine ? static_cast<double>(SetCine->CurrentFocalLength) : Next.Lens;

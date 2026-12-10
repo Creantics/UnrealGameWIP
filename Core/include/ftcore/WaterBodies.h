@@ -161,13 +161,13 @@ FTCORE_API WaterExit waterExitToEngine(const WaterExit& planExit, float side);
 // A canal's water (the road net's row) as a body in the plan frame.
 FTCORE_API WaterBody waterBodyFromCanal(const RoadWater& canal);
 
-// A grey table row of kind "water" as a body in the plan frame (OR:72748 C 2): a pool, a box over the row's footprint
+// A grey table row of kind "water" as a body in the plan frame: a pool, a box over the row's footprint
 // at its rotation, its level the row's top (z1) and its bed, flat, at `bed` (no deeper than given; the caller reads it
 // from the ground under the row: a water row is a thin slab drawn with no collision, so its own base is not the bed);
 // no flow.
 FTCORE_API WaterBody waterBodyFromRow(const MassingBox& row, float bed);
 
-// A grey water row cut cell by cell (OR:72941 C 1, in place of the footprint's highest ground as its bed): the row has
+// A grey water row cut cell by cell (in place of the footprint's highest ground as its bed): the row has
 // one level (its top, z1), and each cell under it holds water, its bed the ground in that cell. The row's footprint, in
 // its own frame, is cut into cells `cell` m square from its south-west corner (the last in each direction takes what is
 // left); a cell's ground is the highest of its four corners, its middle (massingGroundAt) and the field's own samples
@@ -195,7 +195,7 @@ struct MassingGround; // ftcore/MassingDress.h
 FTCORE_API std::size_t waterCellRuns(const MassingBox& row, const MassingGround& ground, float swimDepth, float cell,
                                      WaterCellRun* out, std::size_t cap, WaterCellStats& stats);
 
-// The swim strip of a box body (OR:72195 B 1, OR:72645 B 1): the part of its footprint whose bed (bedAt) lies more
+// The swim strip of a box body: the part of its footprint whose bed (bedAt) lies more
 // than `swimDepth` under its level, so a walk path there would run under swim water. It is the body's whole length
 // and, across the shorter side, everything more than `fromWall` m in from each long wall: a box in the body's own
 // frame, |across| < halfAcross and |along| <= halfAlong. Keyed on the body's one level (the director's, as the game's
@@ -210,11 +210,11 @@ struct WaterSwimStrip {
 };
 FTCORE_API bool waterSwimStrip(const WaterBody& body, float swimDepth, WaterSwimStrip& out);
 
-// The swim-out rule (OR:72321 B 3, a print by OR:72645 B 3): a swimmer's feet hang kWaterSwimDraft under the surface
+// The swim-out rule (a print): a swimmer's feet hang kWaterSwimDraft under the surface
 // and it steps up at most `step` m (the lead's own step), so a top it can step out onto lies between the feet and the
 // feet plus the step: with the draft 1.28 and the step 0.45, from 1.28 to 0.83 m under the surface. Under: below the
 // feet (it swims over it); High: over the reach (it is held at its face).
-// OR:74071 C (item 3 of the look compile): the feet stand on the floor under the flight where it lies over the draft
+// Item 3 of the look compile: the feet stand on the floor under the flight where it lies over the draft
 // (a canal's shelf: WaterBody::shelfBed, filled by waterBodyFromCanal as the canal's z - depth), as the played swimmer's
 // do: a flight under the surface is the movement's own step up from the capsule's real feet (FTExploreCharacter's
 // TryWaterClimb is for a top over the surface; the step-out print judges tops under it). The compare is made on whole
@@ -236,7 +236,7 @@ inline WaterStepOut waterStepOutOf(float level, float top, float step) {
 }
 FTCORE_API const char* waterStepOutName(WaterStepOut s);
 
-// The played swimmer's climb out (OR:74171 C): FTExploreCharacter::TryWaterClimb takes a wall within kWaterClimbReachCm
+// The played swimmer's climb out: FTExploreCharacter::TryWaterClimb takes a wall within kWaterClimbReachCm
 // of the body, ahead, whose dry, walkable top lies over the surface and no more than kWaterClimbTopMostCm over the
 // capsule's feet, its top trace stopping kWaterClimbTopLeastCm over them (the floor of the climb). ONE pair with its
 // floor, read by the game's climb and by the build's swim-out print.
@@ -259,7 +259,7 @@ inline WaterExitClass waterExitClassOf(float level, float top, float step, float
     return WaterExitClass::High;
 }
 FTCORE_API const char* waterExitClassName(WaterExitClass w);
-// Whether this build carries water to write (OR:74071 B, item 1): any built row of kind "water" that is not an added
+// Whether this build carries water to write (item 1 of the look compile): any built row of kind "water" that is not an added
 // wall, or a sea, or a canal row. True: the build writes its water, with or without a world entry.
 FTCORE_API bool massingHasWater(const MassingBox* rows, std::size_t n, bool sea, bool canals);
 // Whether a table row stands at a body's water: some point of its footprint grown by `reach` m (its edge and centre,

@@ -663,7 +663,7 @@ TEST_CASE("water ripples, stir and wetness: no heap") {
 namespace {
 
 // The swim strip against bedAt itself: across the canal, every point is in the strip exactly when its bed lies more
-// than kWaterSwimDepth under the level (OR:72645 B 1: keyed on the ground's height, not a volume from the surface).
+// than kWaterSwimDepth under the level (keyed on the ground's height, not a volume from the surface).
 void checkStripMatchesBed(const WaterBody& b, const WaterSwimStrip& s) {
     const float halfShort = s.acrossIsY ? b.half.y : b.half.x;
     for (int i = 1; i < 400; ++i) {
@@ -759,7 +759,7 @@ TEST_CASE("a grey water row as a body: level its top, bed as given, turned with 
 TEST_CASE("swim-out rule: the escape run's two flights, by their lowest treads") {
     // Feet 1.28 under the surface, step 0.45: a step-out top lies from 1.28 to 0.83 under it.
     const float level = 0.f, step = 0.45f;
-    // A tread 1.00 m under the surface (SC-CUT100R's rows, OR:72690 B 4): 0.28 over the feet, a step-out.
+    // A tread 1.00 m under the surface (SC-CUT100R's rows): 0.28 over the feet, a step-out.
     CHECK(waterStepOutOf(level, level - 1.00f, step) == WaterStepOut::StepOut);
     // A tread 0.55 m under the surface: 0.73 over the feet, too high.
     CHECK(waterStepOutOf(level, level - kWaterSwimDraft + 0.73f, step) == WaterStepOut::High);
@@ -939,7 +939,7 @@ TEST_CASE("swim-out rule on the shelf: the feet stand on the floor over the draf
     CHECK(waterStepOutOf(level, 1.95f, step, 1.5f) == WaterStepOut::StepOut);
     CHECK(waterStepOutOf(level, 1.96f, step, 1.5f) == WaterStepOut::High);
     CHECK(waterStepOutOf(level, 1.40f, step, 1.5f) == WaterStepOut::Under);
-    // Slice 1's canal flights (OR:73926 C): a top 1.67 stands 0.45 over the draft's feet, at the edge; from the shelf
+    // Slice 1's canal flights: a top 1.67 stands 0.45 over the draft's feet, at the edge; from the shelf
     // it is 0.17 over the feet, well inside the step.
     CHECK(waterStepOutOf(level, 1.67f, step, 1.5f) == WaterStepOut::StepOut);
     // No floor: the draft's feet, and the edge judged on whole centimetres both ways (CN-01-STEP-127 and -161 both
@@ -956,7 +956,7 @@ TEST_CASE("swim-out rule on the shelf: the feet stand on the floor over the draf
     CHECK(waterCm(-0.83f) == -83);
 }
 
-TEST_CASE("the climb-out pair is the game's own figures; the way out adds climb-out over the surface (OR:74171 C)") {
+TEST_CASE("the climb-out pair is the game's own figures; the way out adds climb-out over the surface") {
     // Pinned to FTExploreCharacter::TryWaterClimb's figures: 90 cm ahead, 330 cm over the feet.
     CHECK(kWaterClimbReachCm == 90.0);
     CHECK(kWaterClimbTopMostCm == 330.0);

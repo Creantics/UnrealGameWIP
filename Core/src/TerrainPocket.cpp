@@ -600,9 +600,9 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
                     }
                     if (slopeNz(ground, x, y) < spec.pocket.walkableZ) steep = true;
                 }
-                // One coarse navmesh cell past the outer edge (OR:71475 D 2): where a walkable lane keeps falling there, the
+                // One coarse navmesh cell past the outer edge: where a walkable lane keeps falling there, the
                 // first navmesh column beyond stands lower than the edge, and the cap is set over it. Only the cap reads
-                // it, and only where that ground is walkable (OR:71514 B 5): too steep, it holds no navmesh to join, and
+                // it, and only where that ground is walkable: too steep, it holds no navmesh to join, and
                 // a bank falling 1.8 m per m would put the top under the bottom. The slope is read over 1 m about the
                 // sample, so a walkable read can still sit in a ditch more than 0.5 m under the band's lowest ground; the
                 // guard below skips such a piece.
@@ -624,8 +624,8 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
         }
         // Ground falling away from the wall: the top stands at most outerRise over the lowest ground at the outer edge and
         // one coarse cell past it, so the walk beside the piece steps onto it (a bank higher at the wall stands over the
-        // top: it is ground). With the cap off (OR:73132 C 1) the top is the highest ground, which never stands under the
-        // bottom. capMaxLedge is read per stretch (OR:73222 C): a stretch of wanted pieces side by side is capped only when
+        // top: it is ground). With the cap off the top is the highest ground, which never stands under the
+        // bottom. capMaxLedge is read per stretch: a stretch of wanted pieces side by side is capped only when
         // the largest uncapped ledge in it (the highest ground less the open ground beside it) is at most capMaxLedge, so a
         // face's neighbouring pieces don't flip between a low top and a high one. With the default (every piece) it is the
         // same as reading it piece by piece.
@@ -645,7 +645,7 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
             for (int k = k0; k < k1; ++k) {
                 const Wanted& wk = want[static_cast<std::size_t>(k)];
                 const double top = cap ? std::min(wk.gmax, wk.farMin + spec.outerRise) : wk.gmax;
-                if (top <= wk.gmin - spec.sink) continue; // never a piece upside down (OR:71514 B 5, OR:71592 B 4: a ditch past the edge)
+                if (top <= wk.gmin - spec.sink) continue; // never a piece upside down (a ditch past the edge)
                 if (taken(wk.x, wk.y, top)) continue;
                 row[static_cast<std::size_t>(k)] = Piece{true, top, wk.gmin - spec.sink, top - wk.farMin, top < wk.gmax};
             }
@@ -671,7 +671,7 @@ void skirtsOf(const MassingGround& ground, const std::vector<MassingBox>& boxes,
                 ++k;
             }
             top = hi;
-            // The run as laid (OR:73132 C 2): its largest ledge is read at the run's top, which the merge may lift by up
+            // The run as laid: its largest ledge is read at the run's top, which the merge may lift by up
             // to kPocketSkirtMerge over a piece's own.
             SkirtRun run;
             run.building = self;

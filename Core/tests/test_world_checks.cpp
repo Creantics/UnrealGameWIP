@@ -374,7 +374,7 @@ TEST_CASE("world checks: navmesh islands by their links, largest first") {
     CHECK(near(set.islands[0].cy, 5.0));
     CHECK(near(set.islands[0].zMin, 0.0));
     CHECK(near(set.islands[0].zMax, 4.0));
-    // The plan extent (OR:71392 B 4): island Y's three squares run x 0 to 30, y 0 to 10.
+    // The plan extent: island Y's three squares run x 0 to 30, y 0 to 10.
     CHECK(near(set.islands[0].xMin, 0.0));
     CHECK(near(set.islands[0].xMax, 30.0));
     CHECK(near(set.islands[0].yMin, 0.0));
