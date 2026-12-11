@@ -910,3 +910,75 @@ TEST_CASE("every staged encounter names a stage in arenas.json and arena kinds i
     }
     CHECK(staged >= 2); // p04's two stages
 }
+
+TEST_CASE("a row keyed by its fight id is found by that id, whatever the scene's beats") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    EncounterTable table;
+    std::string err;
+    std::vector<std::string> warnings;
+    REQUIRE_MESSAGE(importEncounterTable(R"({"default": {"enemies": ["brute"]}, "encounters": [
+        {"scene": "t03", "fight": "t03_f1", "combat": "arena", "enemies": ["brute"]},
+        {"scene": "t03", "beat": 0, "enemies": ["shade"]}]})",
+                                         roster, table, &err, &warnings),
+                    err);
+    CHECK(warnings.empty()); // `fight` is a known key
+    const EncounterEntry* byId = table.findFight("t03_f1");
+    REQUIRE(byId);
+    CHECK(byId->combat == CombatKind::Arena);
+    CHECK(byId->fight == "t03_f1");
+    CHECK(table.findFight("t03_f2") == nullptr);
+    CHECK(table.findFight("") == nullptr);
+    // The id wins wherever the beat moved to; with no id the old key is read, and a fight row is never one.
+    for (const std::uint32_t beat : {0u, 1u, 4u, 9u}) {
+        CAPTURE(beat);
+        CHECK(table.findFor("t03_f1", "t03", beat, 0) == byId);
+    }
+    REQUIRE(table.findEntry("t03", 0, 0));
+    CHECK(table.findEntry("t03", 0, 0)->fight.empty());
+    CHECK(table.findFor("", "t03", 0, 0) == table.findEntry("t03", 0, 0));
+    CHECK(table.findFor("t03_f9", "t03", 0, 0) == table.findEntry("t03", 0, 0)); // an unknown id: the old key
+    CHECK(table.findFor("", "t03", 1, 0) == nullptr);
+    CHECK(table.combatFor("t03", 1, 0) == CombatKind::Rhythm); // the fight row is not on (t03, 1, 0)
+}
+
+TEST_CASE("fight ids are refused when duplicated, malformed or given with a beat or a step") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    EncounterTable table;
+    std::string err;
+    const auto load = [&](const char* rows) {
+        return importEncounterTable(std::string(R"({"default": {"enemies": ["brute"]}, "encounters": [)") + rows + "]}",
+                                    roster, table, &err);
+    };
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "enemies": ["brute"]}, {"scene": "t", "fight": "t_f1", "enemies": ["shade"]})"));
+    CHECK(err.find("encounters[1].fight: duplicate fight id \"t_f1\"") != std::string::npos);
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "beat": 2, "enemies": ["brute"]})"));
+    CHECK(err.find("encounters[0].beat: a row keyed by its fight id takes no beat") != std::string::npos);
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "step": 1, "enemies": ["brute"]})"));
+    CHECK(err.find("encounters[0].step") != std::string::npos);
+    for (const char* bad : {R"("T_F1")", R"("")", "3", R"("t f1")"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(load((std::string(R"({"scene": "t", "fight": )") + bad + R"(, "enemies": ["brute"]})").c_str()));
+        CHECK(err.find("encounters[0].fight: expected a fight id") != std::string::npos);
+    }
+    // Two fight rows of one scene, and a fight row beside an old row on beat 0: no clash.
+    CHECK(load(R"({"scene": "t", "fight": "t_f1", "enemies": ["brute"]}, {"scene": "t", "fight": "t_f2", "enemies": ["brute"]},
+                  {"scene": "t", "beat": 0, "enemies": ["brute"]})"));
+    CHECK(table.entries.size() == 3);
+}
+
+TEST_CASE("a beat's fight param gives each battle step its id in order") {
+    CHECK(fightIdAt("p03_f1", 0) == "p03_f1");
+    CHECK(fightIdAt("p03_f1", 1).empty());
+    CHECK(fightIdAt("p09_f1, p09_f2", 0) == "p09_f1");
+    CHECK(fightIdAt("p09_f1, p09_f2", 1) == "p09_f2");
+    CHECK(fightIdAt(" a ,b,  c ", 2) == "c");
+    CHECK(fightIdAt("a,,c", 1).empty());
+    CHECK(fightIdAt("", 0).empty());
+    if (!ftcore_test::allocHookInstalled()) return;
+    const auto before = ftcore_test::allocStats().count;
+    const std::string_view id = fightIdAt("p09_f1, p09_f2", 1);
+    CHECK(ftcore_test::allocStats().count == before);
+    CHECK(id == "p09_f2");
+}

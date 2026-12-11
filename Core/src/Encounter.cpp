@@ -258,8 +258,21 @@ int EnemyRoster::find(std::string_view id) const {
 
 const EncounterEntry* EncounterTable::findEntry(std::string_view scene, std::uint32_t beat, std::uint32_t step) const {
     for (const EncounterEntry& e : entries)
-        if (e.beat == beat && e.step == step && e.scene == scene) return &e;
+        if (e.fight.empty() && e.beat == beat && e.step == step && e.scene == scene) return &e;
     return nullptr;
+}
+
+const EncounterEntry* EncounterTable::findFight(std::string_view fight) const {
+    if (fight.empty()) return nullptr;
+    for (const EncounterEntry& e : entries)
+        if (e.fight == fight) return &e;
+    return nullptr;
+}
+
+const EncounterEntry* EncounterTable::findFor(std::string_view fight, std::string_view scene, std::uint32_t beat,
+                                              std::uint32_t step) const {
+    if (const EncounterEntry* e = findFight(fight)) return e;
+    return findEntry(scene, beat, step);
 }
 
 const EncounterLineup* EncounterTable::findDemo(std::string_view id) const {
@@ -414,14 +427,26 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "beat", "step", "tier", "enemies", "combat", "stage"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage"}, warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
         int beat = -1, step = 0;
-        if (!j.has("beat")) errors.push_back(path + ".beat: expected an integer in 0..1000000");
-        encInt(j, "beat", beat, 0, 1000000, path, errors);
-        encInt(j, "step", step, 0, 1000, path, errors);
+        const JsonValue fight = j["fight"];
+        if (!fight.isAbsent()) {
+            // Keyed by its fight id: no beat or step to go stale when the scene's beats shift.
+            e.fight = encStr(fight.string());
+            if (!fight.isString() || !encId(e.fight))
+                errors.push_back(path + ".fight: expected a fight id (lower-case letters, digits and _)");
+            else if (table.findFight(e.fight))
+                errors.push_back(path + ".fight: duplicate fight id \"" + e.fight + "\"");
+            if (j.has("beat")) errors.push_back(path + ".beat: a row keyed by its fight id takes no beat");
+            if (j.has("step")) errors.push_back(path + ".step: a row keyed by its fight id takes no step");
+        } else {
+            if (!j.has("beat")) errors.push_back(path + ".beat: expected an integer in 0..1000000");
+            encInt(j, "beat", beat, 0, 1000000, path, errors);
+            encInt(j, "step", step, 0, 1000, path, errors);
+        }
         e.beat = beat < 0 ? 0u : static_cast<std::uint32_t>(beat);
         e.step = static_cast<std::uint32_t>(step);
         encLineup(j["enemies"], roster, path + ".enemies", e.lineup, errors);
@@ -498,6 +523,25 @@ bool lineupIds(const EnemyRoster& roster, const EncounterLineup& lineup, std::st
         out += roster.enemies[index].id;
     }
     return !out.empty();
+}
+
+std::string_view fightIdAt(std::string_view fightParam, std::uint32_t ordinal) {
+    const auto trim = [](std::string_view s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+        return s;
+    };
+    std::uint32_t index = 0;
+    std::size_t start = 0;
+    while (start <= fightParam.size()) {
+        const std::size_t comma = fightParam.find(',', start);
+        const std::size_t end = comma == std::string_view::npos ? fightParam.size() : comma;
+        if (index == ordinal) return trim(fightParam.substr(start, end - start));
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+        ++index;
+    }
+    return {};
 }
 
 } // namespace ftcore
