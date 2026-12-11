@@ -93,4 +93,12 @@ struct WorldTable;
 FTCORE_API bool checkStoryFights(const StoryDatabase& db, const EncounterTable& encounters, const WorldTable& worlds,
                                  std::string& report);
 
+struct FactRegistry;
+
+// The story folder's own registry (story_facts.csv and story_tuning.json beside story.json) against its scenes: the
+// story state opens only scenes the registry lists, and a fight in a scene it cannot open plays unbound (its result
+// neither retries nor sets a flag). Every scene of `db` must be in the registry's scene list; an empty registry (none
+// in the folder) fails for every scene. One line per problem, ids only, is appended to `report`. Allocates.
+FTCORE_API bool checkStoryRegistry(const StoryDatabase& db, const FactRegistry& registry, std::string& report);
+
 } // namespace ftcore

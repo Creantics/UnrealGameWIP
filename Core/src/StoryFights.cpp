@@ -2,6 +2,7 @@
 
 #include "ftcore/GameplayPlan.h"
 #include "ftcore/StoryDatabase.h"
+#include "ftcore/StoryState.h"
 #include "ftcore/WorldLayout.h"
 
 namespace ftcore {
@@ -47,6 +48,22 @@ bool checkStoryFights(const StoryDatabase& db, const EncounterTable& encounters,
             }
             if (!fightIdAt(fights, ordinal).empty())
                 problem(scene, bi, plan.size(), fightIdAt(fights, ordinal), "more fight ids than battle steps");
+        }
+    }
+    return problems == 0;
+}
+
+bool checkStoryRegistry(const StoryDatabase& db, const FactRegistry& registry, std::string& report) {
+    std::size_t problems = 0;
+    if (registry.sceneCount == 0) {
+        ++problems;
+        report.append("the registry lists no scenes (no story_facts.csv and story_tuning.json in the story folder?)\n");
+    }
+    for (std::uint32_t si = 0; si < db.sceneCount(); ++si) {
+        const std::string_view scene = db.view(db.scene(si).id);
+        if (storySceneOrdinal(registry, scene) == kNoScene) {
+            ++problems;
+            report.append(scene).append(": not in the registry's scene list; the story state cannot open it\n");
         }
     }
     return problems == 0;

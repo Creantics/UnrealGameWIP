@@ -5,6 +5,7 @@
 #include "ftcore/FightRoute.h"
 #include "ftcore/StoryDatabase.h"
 #include "ftcore/StoryImport.h"
+#include "ftcore/StoryState.h"
 #include "ftcore/WorldLayout.h"
 
 #include "TestAssets.h"
@@ -166,4 +167,43 @@ TEST_CASE("story fights: the private story folder, when FTCORE_STORY_DIR names o
     std::string report;
     CHECK_MESSAGE(checkStoryFights(db, enc, worlds, report), report);
     MESSAGE("story fights checked: " << db.sceneCount() << " scenes");
+}
+
+TEST_CASE("story registry: every scene of the story folder must be one its registry can open") {
+    StoryDatabase db;
+    std::string err;
+    REQUIRE_MESSAGE(loadStory(fixtureDir(), db, err), err);
+    const char* csv = "slot,id,kind,max,default,mut,set_scenes,gate,read_scenes,fallback,derive\n1,f_one,EV,1,0,once,t01,-,t02,-,-\n";
+    std::string report;
+    // No registry in the folder: the state runs on an empty one and opens no scene, so a fight there plays unbound.
+    CHECK_FALSE(checkStoryRegistry(db, FactRegistry{}, report));
+    CHECK(report.find("the registry lists no scenes") != std::string::npos);
+    CHECK(report.find("t01: not in the registry's scene list") != std::string::npos);
+    FactRegistry all;
+    REQUIRE_MESSAGE(importStoryRegistry(csv, R"({ "version": 2, "scenes": ["t01", "t02", "t03"] })", all, &err), err);
+    report.clear();
+    CHECK_MESSAGE(checkStoryRegistry(db, all, report), report);
+    FactRegistry some;
+    REQUIRE_MESSAGE(importStoryRegistry(csv, R"({ "version": 2, "scenes": ["t01", "t02"] })", some, &err), err);
+    report.clear();
+    CHECK_FALSE(checkStoryRegistry(db, some, report));
+    CHECK(report == "t03: not in the registry's scene list; the story state cannot open it\n");
+}
+
+TEST_CASE("story registry: the private story folder carries its own registry, when FTCORE_STORY_DIR names one") {
+    const std::string dir = envText("FTCORE_STORY_DIR");
+    if (dir.empty()) {
+        MESSAGE("FTCORE_STORY_DIR not set; skipping");
+        return;
+    }
+    StoryDatabase db;
+    std::string err;
+    REQUIRE_MESSAGE(loadStory(dir + "/story", db, err), err);
+    // The game reads the registry from the story folder itself (UFTStoryStateSubsystem::LoadRegistry(StoryDir)).
+    std::string csv, json;
+    FactRegistry reg;
+    if (readFile(dir + "/story/story_facts.csv", csv) && readFile(dir + "/story/story_tuning.json", json))
+        CHECK_MESSAGE(importStoryRegistry(csv, json, reg, &err), err);
+    std::string report;
+    CHECK_MESSAGE(checkStoryRegistry(db, reg, report), report);
 }
