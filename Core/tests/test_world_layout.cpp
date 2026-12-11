@@ -700,3 +700,31 @@ TEST_CASE("worlds: a local setting names a world's grey map") {
     }
     CHECK(t.worlds[1].grey == "World_Grey_B_7"); // a refused line changes nothing
 }
+TEST_CASE("worlds: launch switches name the story folder and the grey maps, over the config") {
+    LaunchStory l;
+    std::string why;
+    REQUIRE(parseLaunchStory(R"(D:/p/Game.uproject -game -StoryDir="D:/a b/story" -GreyMaps -GreyMap=town_a=World_Grey_A -greymap=spires=World_G2 -log)", l, &why));
+    CHECK(l.hasStoryDir);
+    CHECK(l.storyDir == "D:/a b/story");
+    CHECK(l.greyMaps);
+    REQUIRE(l.greyMapEntries.size() == 2);
+    CHECK(l.greyMapEntries[0] == "town_a=World_Grey_A");
+    CHECK(l.greyMapEntries[1] == "spires=World_G2"); // switch names are case-insensitive
+    // Each entry reads as setGreyMap reads a config line.
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    for (const std::string& e : l.greyMapEntries) CHECK(setGreyMap(t, e, &why));
+    CHECK(t.worlds[1].mapFor(true) == "World_G2");
+
+    // None given: nothing set, so the config stands.
+    REQUIRE(parseLaunchStory("-game -nosound -StoryScene=p01 -GreyMapsX -StoryDirectory=x", l, &why));
+    CHECK_FALSE(l.hasStoryDir);
+    CHECK_FALSE(l.greyMaps);
+    CHECK(l.greyMapEntries.empty());
+    CHECK(parseLaunchStory("", l, &why));
+    // A switch with no value is refused.
+    CHECK_FALSE(parseLaunchStory("-game -StoryDir=", l, &why));
+    CHECK(why.find("-StoryDir=") != std::string::npos);
+    CHECK_FALSE(parseLaunchStory("-GreyMap= -game", l, &why));
+}

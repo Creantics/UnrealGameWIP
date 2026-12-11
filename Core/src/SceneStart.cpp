@@ -35,6 +35,61 @@ bool parsePlanStart(std::string_view text, PlanStart& out) {
     return true;
 }
 
+namespace {
+
+bool launchSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+bool launchNameIs(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const char x = (a[i] >= 'A' && a[i] <= 'Z') ? static_cast<char>(a[i] - 'A' + 'a') : a[i];
+        const char y = (b[i] >= 'A' && b[i] <= 'Z') ? static_cast<char>(b[i] - 'A' + 'a') : b[i];
+        if (x != y) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool parseLaunchStory(std::string_view commandLine, LaunchStory& out, std::string* why) {
+    out = LaunchStory{};
+    std::size_t i = 0;
+    while (i < commandLine.size()) {
+        while (i < commandLine.size() && launchSpace(commandLine[i])) ++i;
+        if (i >= commandLine.size()) break;
+        // One token: quotes group spaces and are dropped.
+        std::string token;
+        bool quoted = false;
+        while (i < commandLine.size() && (quoted || !launchSpace(commandLine[i]))) {
+            if (commandLine[i] == '"') quoted = !quoted;
+            else token += commandLine[i];
+            ++i;
+        }
+        if (token.empty() || token[0] != '-') continue;
+        const std::string_view body = std::string_view(token).substr(1);
+        const std::size_t eq = body.find('=');
+        const std::string_view name = body.substr(0, eq);
+        const std::string_view value = eq == std::string_view::npos ? std::string_view() : body.substr(eq + 1);
+        if (launchNameIs(name, "StoryDir")) {
+            if (value.empty()) {
+                if (why) *why = "-StoryDir= needs a folder";
+                return false;
+            }
+            out.hasStoryDir = true;
+            out.storyDir = std::string(value);
+        } else if (launchNameIs(name, "GreyMaps") && eq == std::string_view::npos) {
+            out.greyMaps = true;
+        } else if (launchNameIs(name, "GreyMap")) {
+            if (value.empty()) {
+                if (why) *why = "-GreyMap= needs <world id>=<map>";
+                return false;
+            }
+            out.greyMapEntries.emplace_back(value);
+        }
+    }
+    return true;
+}
+
 bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepWorld, int directorsOnMap) {
     return stepCarried && !stepDone && !stepWorld.empty() && directorsOnMap == 0;
 }

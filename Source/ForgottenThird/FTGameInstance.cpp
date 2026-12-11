@@ -18,6 +18,7 @@ void UFTGameInstance::Init()
 	// Creates the subsystems.
 	Super::Init();
 	bAlphaFast = FParse::Param(FCommandLine::Get(), TEXT("AlphaFast"));
+	ApplyLaunchSwitches();
 	ReloadStory();
 	LoadWorlds();
 	LoadEncounters();
@@ -31,6 +32,37 @@ void UFTGameInstance::Init()
 	if (bGreyMaps)
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("Worlds: grey maps on (bGreyMaps); a world with a grey map opens on it."));
+	}
+}
+
+void UFTGameInstance::ApplyLaunchSwitches()
+{
+	// -StoryDir=, -GreyMaps and -GreyMap=<world>=<map> (ftcore::parseLaunchStory) over the config: a launch file can point the
+	// game at a story folder and its grey maps without a settings file being edited.
+	ftcore::LaunchStory Launch;
+	std::string Why;
+	if (!ftcore::parseLaunchStory(FT::ToUtf8(FString(FCommandLine::Get())), Launch, &Why))
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Story: a launch switch is refused (%s); the config stands."), *FT::ToFString(Why));
+		return;
+	}
+	if (Launch.hasStoryDir)
+	{
+		StoryDir = FT::ToFString(Launch.storyDir);
+		GetMutableDefault<UFTGameInstance>()->StoryDir = StoryDir; // read through the defaults by the text overlay and the asset check
+	}
+	if (Launch.greyMaps)
+	{
+		bGreyMaps = true;
+	}
+	for (const std::string& Entry : Launch.greyMapEntries)
+	{
+		GreyMaps.Add(FT::ToFString(Entry)); // after the config's lines: the switch wins (ftcore::setGreyMap in LoadWorlds)
+	}
+	if (Launch.hasStoryDir || Launch.greyMaps || !Launch.greyMapEntries.empty())
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: launch switches: story folder %s, grey maps %s, %d grey map lines."), *StoryDir,
+			bGreyMaps ? TEXT("on") : TEXT("off"), static_cast<int32>(Launch.greyMapEntries.size()));
 	}
 }
 

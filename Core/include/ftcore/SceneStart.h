@@ -13,7 +13,9 @@
 
 #include "ftcore/Api.h"
 
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace ftcore {
 
@@ -37,5 +39,19 @@ FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);
 // its field and in-world arena steps have a host): the step is carried and not done, it plays in a big world
 // (`stepWorld` set), and the map holds no director of its own. A map that holds one keeps it: never a second.
 FTCORE_API bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepWorld, int directorsOnMap);
+
+// The story's launch switches, over the game's config when given (so a launch file can point the game at a story folder
+// and its grey maps without editing a settings file):
+//   -StoryDir=<folder>          the story folder (quotes allowed: -StoryDir="D:/a b/story")
+//   -GreyMaps                   open each world on its grey map
+//   -GreyMap=<world id>=<map>   a world's grey map (repeatable; WorldLayout.h setGreyMap reads each)
+// Switch names are case-insensitive; other tokens are ignored. False, with *why, on a switch given with no value.
+struct LaunchStory {
+    bool hasStoryDir = false;
+    std::string storyDir;
+    bool greyMaps = false;
+    std::vector<std::string> greyMapEntries;
+};
+FTCORE_API bool parseLaunchStory(std::string_view commandLine, LaunchStory& out, std::string* why = nullptr);
 
 } // namespace ftcore

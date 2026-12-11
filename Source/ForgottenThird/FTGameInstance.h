@@ -169,6 +169,8 @@ public:
 	static void NoteSpeaker(const UObject* Ctx, const FString& Speaker);
 
 private:
+	// -StoryDir=, -GreyMaps, -GreyMap=<world>=<map> over the config (ftcore::parseLaunchStory).
+	void ApplyLaunchSwitches();
 	void LoadWorlds();
 	void LoadEncounters();
 
