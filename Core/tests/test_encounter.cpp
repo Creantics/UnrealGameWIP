@@ -456,7 +456,7 @@ TEST_CASE("Data/Battle: the bosses' fights are tagged, the finals play Beat and 
         if (kind == CombatKind::Beat) CHECK(e.lineup.enemies.size() == 1); // a world's final: one boss
     }
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Beat)] == 3); // one final per world
-    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 16); // 13 in-world, 2 on stages (p04), 1 keyed by fight id (p03)
+    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 26); // 13 in-world, 2 on stages (p04), 11 keyed by fight id (p03 to 105)
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Rhythm)] == 24);
     CHECK(table.combatFor("SC-NOPE", 0, 0) == CombatKind::Arena); // an unlisted fight plays the default block
 }

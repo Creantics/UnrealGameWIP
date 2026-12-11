@@ -3,7 +3,7 @@
   "worlds": [
     {"id": "solhaven", "map": "World_Solhaven", "style": "solhaven", "kind": "town", "side": 1000, "seed": 3, "districts": 16, "story": ["Solhaven", "Ink-Solhaven", "Restored"],
      "sites": [{"district": 0, "tier": "entry"}, {"district": 14, "tier": "climax"}, {"district": 2, "tier": "major"}, {"district": 3, "tier": "major"}, {"district": 4, "tier": "major"}, {"district": 6, "tier": "major"}, {"district": 7, "tier": "major"}, {"district": 10, "tier": "major"}, {"district": 11, "tier": "major"}]},
-    {"id": "lattice", "map": "World_Lattice", "style": "lattice", "kind": "towers", "side": 1000, "seed": 3, "districts": 12, "story": ["Lattice"],
+    {"id": "lattice", "map": "World_Lattice", "style": "lattice", "kind": "towers", "side": 1000, "greySide": 4000, "seed": 3, "districts": 12, "story": ["Lattice"],
      "sites": [{"district": 0, "tier": "entry"}, {"district": 1, "tier": "climax"}, {"district": 6, "tier": "major"}]},
     {"id": "unwritten", "map": "World_Unwritten", "style": "unwritten", "kind": "ruins", "side": 1000, "seed": 5, "districts": 10, "story": ["Unwritten"],
      "sites": [{"district": 0, "tier": "entry"}, {"district": 4, "tier": "climax"}, {"district": 2, "tier": "major"}, {"district": 3, "tier": "major"}]}
@@ -11,6 +11,15 @@
   "scenes": [
     {"scene": "p02", "world": "solhaven", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140.0, "yaw": 19.9}},
     {"scene": "p03", "world": "solhaven", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140.0, "yaw": 19.9}},
+    {"scene": "p04", "world": "solhaven", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140.0, "yaw": 19.9}},
+    {"scene": "p05", "world": "lattice", "district": 0, "start": {"x": 2000.0, "y": 1400.0, "z": 0.0, "yaw": 90.0}},
+    {"scene": "p06", "world": "lattice", "district": 0, "start": {"x": 2173.1, "y": 1493.8, "z": 2.6, "yaw": -90.0}},
+    {"scene": "p07", "world": "lattice", "district": 0, "start": {"x": 2173.1, "y": 1493.8, "z": 2.6, "yaw": -90.0}},
+    {"scene": "101", "world": "solhaven", "district": 0, "start": {"x": 910.0, "y": 139.44, "z": 4.03, "yaw": -179.8}},
+    {"scene": "102", "world": "lattice", "district": 0, "start": {"x": 1955.2, "y": 1659.9, "z": 10.29, "yaw": 82.0}},
+    {"scene": "103", "world": "solhaven", "district": 0, "start": {"x": 910.0, "y": 139.44, "z": 4.03, "yaw": -179.8}},
+    {"scene": "104", "world": "lattice", "district": 0, "start": {"x": 2000.0, "y": 1946.0, "z": 21.45, "yaw": 90.0}},
+    {"scene": "105", "world": "solhaven", "district": 0, "start": {"x": 284.7, "y": 504.63, "z": 77.54, "yaw": -112.9}},
     {"scene": "SC-01-D1", "world": "solhaven", "district": 0},
     {"scene": "SC-02-F1", "world": "solhaven", "district": 1},
     {"scene": "SC-03-D1", "world": "solhaven", "district": 2},

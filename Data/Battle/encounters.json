@@ -44,7 +44,17 @@
     { "scene": "SC-25-Q2", "beat": 0, "step": 0, "tier": 9, "combat": "arena", "enemies": ["eclipse_maw"] },
     { "scene": "p04", "beat": 20, "step": 0, "tier": 0, "combat": "arena", "stage": "sand_ring", "enemies": ["maw_pup", "maw_pup", "maw_pup", "maw_pup"] },
     { "scene": "p04", "beat": 41, "step": 0, "tier": 0, "combat": "arena", "stage": "kite_ring", "enemies": ["kite_boss"] },
-    { "scene": "p03", "fight": "p03_f1", "tier": 0, "combat": "arena", "enemies": ["brute"] }
+    { "scene": "p03", "fight": "p03_f1", "tier": 0, "combat": "arena", "enemies": ["brute"] },
+    { "scene": "p04", "fight": "p04_f1", "tier": 0, "combat": "arena", "enemies": ["maw_pup", "maw_pup", "maw_pup"] },
+    { "scene": "p04", "fight": "p04_f2", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
+    { "scene": "p05", "fight": "p05_f1", "tier": 0, "combat": "arena", "enemies": ["maw_pup", "maw_pup", "maw_pup"] },
+    { "scene": "p06", "fight": "p06_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
+    { "scene": "101", "fight": "101_f1", "tier": 0, "combat": "arena", "enemies": ["maw_pup", "maw_pup", "maw_pup", "maw_pup"] },
+    { "scene": "102", "fight": "102_f1", "tier": 0, "combat": "arena", "enemies": ["brute", "brute", "brute"] },
+    { "scene": "102", "fight": "102_f2", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
+    { "scene": "103", "fight": "103_f1", "tier": 0, "combat": "arena", "enemies": ["maw_pup", "maw_pup", "maw_pup", "brute"] },
+    { "scene": "105", "fight": "105_f1", "tier": 0, "combat": "arena", "enemies": ["brute"] },
+    { "scene": "105", "fight": "105_f2", "tier": 0, "combat": "arena", "enemies": ["brute"] }
   ],
   "demos": [
     { "id": "turns", "tier": 0, "enemies": ["demo_mauler", "demo_raider", "demo_hexer", "demo_skulker"] }
