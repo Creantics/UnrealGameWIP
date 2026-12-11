@@ -62,6 +62,9 @@ void AFTStoryDirector::BeginPlay()
 	bQuitOnFinish = bQuitOnFinish || FParse::Param(Cmd, TEXT("StoryQuitOnFinish"));
 	bHandoffAuto = FParse::Param(Cmd, TEXT("StoryAutoPlayHandoff")) || bAlpha;
 #if !UE_BUILD_SHIPPING
+	// -DirectorAutoPlay: the dialogue and the steps play themselves as under -StoryAutoPlay, but the run is not headless
+	// (UFTStorySubsystem::IsHeadlessRun doesn't read it), so the title, the autosave and the end card stay.
+	bAutoPlay = bAutoPlay || FParse::Param(Cmd, TEXT("DirectorAutoPlay"));
 	bCastDiag = FParse::Param(Cmd, TEXT("FaceDiag"));
 	bCastCost = FParse::Param(Cmd, TEXT("CastCost"));
 #endif

@@ -210,6 +210,14 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 				RunStory->Autosave();
 			}), 1.f, false);
 		}), 3.f, false);
+		// -SaveRunQuitAt=<s> (above 0) moves the quit later, so a run can play on past the pick; without it the quit stays at 8 s.
+		float QuitAfter = 8.f;
+		float QuitAt = 0.f;
+		if (FParse::Value(FCommandLine::Get(), TEXT("SaveRunQuitAt="), QuitAt) && QuitAt > 0.f)
+		{
+			QuitAfter = QuitAt;
+			UE_LOG(LogForgottenThird, Log, TEXT("SAVERUN quit at %.0f s."), QuitAfter);
+		}
 		if (UGameInstance* GI = GetGameInstance())
 		{
 			FTimerHandle QuitTimer;
@@ -221,7 +229,7 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 				UE_LOG(LogForgottenThird, Log, TEXT("SAVERUN quit: NPC memory %s, captures %d chars (crc %08x)."), bReady ? TEXT("ready") : TEXT("off"),
 					Captured.Len(), FCrc::StrCrc32(*Captured));
 				FTRequestExit(0, TEXT("SaveRunTest"));
-			}), 8.f, false);
+			}), QuitAfter, false);
 		}
 	}
 #endif
