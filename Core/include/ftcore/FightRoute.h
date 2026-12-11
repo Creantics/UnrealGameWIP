@@ -1,0 +1,85 @@
+#pragma once
+
+// Where a story fight plays, decided in one pure function, so no fight ever falls silently to the old Turns
+// screen.
+//
+//   const ftcore::FightWant want = ftcore::fightWant(encounters, fightId, scene, beat, step);
+//   const ftcore::FightRoute route = ftcore::routeFight(want, hasStage, placed, arenaMapBuilt, beatMapBuilt, lineupOk);
+//   switch (route.where) { case FightWhere::Stage: ... case FightWhere::Refuse: log fightWhyText(route.why) ... }
+//
+// The rule:
+//   - a fight with no row of its own and no `combat` in the table's default block is refused (NoRow): it never
+//     plays Turns by default;
+//   - Turns (BattleDemo) only when the fight's row, or the default block, says "rhythm";
+//   - Beat on the Beat map, refused when that map isn't built;
+//   - Arena: refused when its line-up does not resolve; on its row's stage when it names one; else in the
+//     scene's world when the scene is placed in a built world; else on the default stage (the default block's
+//     `stage`, else the arena zones' default), the two reasons (no world for the scene, the world's map not
+//     built) kept apart; refused when the arena map it needs isn't built.
+// No allocation.
+
+#include "ftcore/Api.h"
+#include "ftcore/CombatKind.h"
+#include "ftcore/Encounter.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace ftcore {
+
+// What a fight's data asks for.
+struct FightWant {
+    CombatKind combat = CombatKind::Rhythm;
+    bool known = false;                    // a row of its own, or a default block that names a `combat`
+    const EncounterEntry* entry = nullptr; // its row; nullptr when the default block stands in
+
+    // The row names a stage (routeFight's `hasStage`). The default block's stage is only the fallback stage.
+    bool hasStage() const { return entry && !entry->stage.empty(); }
+};
+
+// The fight id's row, else the (scene, beat, step) row, else the default block when it names a combat.
+FTCORE_API FightWant fightWant(const EncounterTable& table, std::string_view fight, std::string_view scene,
+                               std::uint32_t beat, std::uint32_t step);
+
+// The scene's placement for an in-world fight.
+enum class FightPlaced : std::uint8_t {
+    NoWorld,  // the scene has no world row
+    NotBuilt, // its world's map isn't built
+    Placed,   // its world's map is built: the fight plays there
+};
+
+enum class FightWhere : std::uint8_t {
+    Stage,      // the arena map, on a stage (the row's, else the default one)
+    InWorld,    // the arena system in the scene's world
+    BeatMap,    // the Beat map
+    BattleDemo, // the old Turns screen: only for a fight whose data says "rhythm"
+    Refuse,     // nothing plays; the step returns to the story with one log line
+};
+
+enum class FightWhy : std::uint8_t {
+    None,
+    RowSaysRhythm,     // BattleDemo: the data says "rhythm"
+    NoRow,             // Refuse: no row and no default combat
+    LineupRefused,     // Refuse: the line-up does not resolve to arena kinds
+    NoArenaMap,        // Refuse: the arena map isn't built
+    NoBeatMap,         // Refuse: the Beat map isn't built
+    NoWorldStage,      // Stage: the scene has no world, so the default stage
+    NotBuiltStage,     // Stage: the scene's world map isn't built, so the default stage
+};
+
+struct FightRoute {
+    CombatKind combat = CombatKind::Rhythm;
+    FightWhere where = FightWhere::Refuse;
+    FightWhy why = FightWhy::None;
+};
+
+FTCORE_API FightRoute routeFight(const FightWant& wanted, bool hasStage, FightPlaced placed, bool arenaMapBuilt,
+                                 bool beatMapBuilt, bool lineupOk);
+
+// "stage", "in world", "beat map", "battle demo", "refuse".
+FTCORE_API std::string_view fightWhereName(FightWhere where);
+// A short reason for a log line ("" for None).
+FTCORE_API std::string_view fightWhyText(FightWhy why);
+
+} // namespace ftcore
