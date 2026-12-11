@@ -79,5 +79,10 @@ private:
 	bool bRegistered = false;
 	bool bFighting = false;
 	bool bFinished = false;
+	// -ArenaStepShot=<file.png> (checks only; needs a renderer): one still of a story step's fight, kArenaStepShotAfter
+	// seconds of fight in. Empty: none.
+	FString StepShot;
+	float StepShotClock = 0.f;
+	bool bStepShotTaken = false;
 	bool bHasStep = false;
 };

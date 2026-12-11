@@ -10,6 +10,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "UnrealClient.h"
 
 #include "ForgottenThird.h"
 #include "FTArenaFighter.h"
@@ -34,6 +35,8 @@ namespace
 // How long the result stays on the screen before the explore character comes back (the autopilot's runs: shorter).
 constexpr double kArenaHostHold = 3.0;
 constexpr double kArenaHostAutoHold = 1.0;
+// -ArenaStepShot: seconds of a story step's fight before its one still.
+constexpr float kArenaStepShotAfter = 4.f;
 // How far inside the zone's walls a follower stands (metres).
 constexpr float kParkMargin = 0.4f;
 // The line-up when arenas.json can't give one.
@@ -343,6 +346,10 @@ void AFTArenaHost::StartStepHere()
 	Runner = NewObject<UFTArenaRunner>(this, TEXT("Runner"));
 	Runner->RegisterComponent();
 	bFighting = true;
+	StepShotClock = 0.f;
+	bStepShotTaken = false;
+	StepShot.Reset();
+	FParse::Value(Cmd, TEXT("ArenaStepShot="), StepShot);
 	Runner->Begin(Setup);
 }
 
@@ -391,6 +398,16 @@ void AFTArenaHost::Tick(float DeltaSeconds)
 		return;
 	}
 	Runner->TickFight(DeltaSeconds, false);
+	if (bHasStep && !StepShot.IsEmpty() && !bStepShotTaken)
+	{
+		StepShotClock += DeltaSeconds;
+		if (StepShotClock >= kArenaStepShotAfter)
+		{
+			bStepShotTaken = true;
+			FScreenshotRequest::RequestScreenshot(StepShot, false, false);
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: step shot requested, %s."), *StepShot);
+		}
+	}
 	const double Hold = Runner->IsAutoPlay() ? kArenaHostAutoHold : kArenaHostHold;
 	if (Runner->IsFinished() && Runner->GetResultAge() >= Hold && !bFinished)
 	{
