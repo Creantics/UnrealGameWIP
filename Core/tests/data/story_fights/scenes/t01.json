@@ -1,0 +1,10 @@
+{
+  "id": "t01",
+  "title": "One",
+  "beats": [
+    {"type": "line", "id": "t01_l1", "speaker": "A", "text": "one"},
+    {"type": "gameplay", "kind": "CMB", "text": "[a fight]", "params": {"mode": "CMB", "fight": "t01_f1"}},
+    {"type": "gameplay", "kind": "PLAY", "text": "[a walk]", "params": {"mode": "PLAY"}},
+    {"type": "gameplay", "kind": "CMB", "text": "[two fights]", "params": {"mode": "CMB -> PLAY -> CMB", "fight": "t01_f2, t01_f3"}}
+  ]
+}

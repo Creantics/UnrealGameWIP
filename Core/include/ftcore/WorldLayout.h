@@ -44,9 +44,14 @@
 //   (where the world starts), the `climax` and any number of `major` sites, each district at most
 //   once; when present it has exactly one entry and one climax. Unknown keys are warnings; anything
 //   else wrong is an error.
+//   `grey` (optional, a world's) names the world's grey map; mapFor(true) opens it in place of `map`. A
+//   scene's `start` (optional: {"x", "y", "z", "yaw"}, the world's plan frame, see SceneStart.h) is where the
+//   party stands when the scene plays: its steps begin there, with no walk from the scene before.
+//     "scenes": [ { "scene": "p03", "world": "town_a", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140, "yaw": 19.9} } ]
 
 #include "ftcore/Api.h"
 #include "ftcore/Explore.h"
+#include "ftcore/SceneStart.h"
 
 #include <array>
 #include <cstddef>
@@ -88,6 +93,10 @@ struct WorldSpec {
     std::uint32_t districts = 8;
     std::vector<std::string> story; // the script's world names this world plays
     std::vector<WorldSite> sites;   // empty, or one entry, one climax and any majors
+    std::string grey;               // the world's grey map; empty: none
+
+    // The map the world opens on: its grey map when `greyMaps` and it has one, else `map`. No allocation.
+    std::string_view mapFor(bool greyMaps) const { return greyMaps && !grey.empty() ? std::string_view(grey) : std::string_view(map); }
 };
 
 struct WorldScene {
@@ -95,6 +104,16 @@ struct WorldScene {
     std::uint32_t world = 0;    // index into WorldTable::worlds
     std::uint32_t district = 0; // < that world's districts
     std::string style;          // empty: the world's own
+    bool hasStart = false;      // the row gives a `start`
+    PlanStart start;            // where the party stands when the scene plays (plan frame)
+};
+
+// Where a field step plays: a world and, when known, a start in its plan frame.
+struct StepPlace {
+    int world = -1;             // index into WorldTable::worlds
+    std::uint32_t district = 0; // the scene's district (0 for a step's own world)
+    bool hasStart = false;
+    PlanStart start;
 };
 
 struct OverworldSpec {
@@ -114,9 +133,22 @@ struct WorldTable {
 
     // No allocation. Null when the scene plays on the Explore map.
     FTCORE_API const WorldScene* findScene(std::string_view scene) const;
-    // The world with this id or map name, or -1.
+    // The world with this id, map name or grey map name, or -1.
     FTCORE_API int findWorld(std::string_view idOrMap) const;
 };
+
+// A local setting "<world id>=<map>" (a git-ignored config line) names a world's grey map, over the table's own
+// `grey`: so a private map name never has to enter the shared worlds.json. False, with *why, when the line does not
+// read, names no world, or names a map that is a world's already.
+FTCORE_API bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why = nullptr);
+
+// The place a field step of `scene` plays (the beta rule: a scene with a start begins there). A step may name its
+// own world (`stepWorld`, a world id) and start (`stepStart`, "x,y,z,yaw"), for a scene that plays in two worlds;
+// each one it names wins over the scene's row. A step's own world takes the scene's start only when it is the
+// scene's world. False, with *why, when the step names a world or start that does not read, or when neither the
+// step nor the scene names a world (the step plays on the Explore map). No allocation but *why.
+FTCORE_API bool stepPlace(const WorldTable& table, std::string_view scene, std::string_view stepWorld,
+                          std::string_view stepStart, StepPlace& out, std::string* why = nullptr);
 
 // On failure `out` is empty and *error lists each problem with its path, one per line.
 FTCORE_API bool importWorldTable(std::string_view json, WorldTable& out, std::string* error = nullptr,

@@ -51,8 +51,10 @@
 //   { "version": 1, "default": { "enemies": ["brute", "shade"] },
 //     "encounters": [ { "scene": "SC-X", "beat": 4, "step": 0, "enemies": ["shade"] } ] }
 //   `step` defaults to 0. `combat` (optional: "rhythm", "arena" or "beat", see CombatKind.h) is the
-//   system the fight plays; without it the fight is a Turns fight (CombatKind::Rhythm), as is the
-//   "default" line-up, which takes no `combat`. `tier` (0..9, default 0; "default" takes one too) toughens the line-up:
+//   system the fight plays; without it the fight is a Turns fight (CombatKind::Rhythm). The "default" block
+//   may name a `combat` and, with "arena", a `stage`: every fight with no row of its own then wants that system
+//   (combatFor), the stage being the fallback stage of an arena fight with no world (FightRoute.h); without them
+//   it is a Turns fight, as before. `tier` (0..9, default 0; "default" takes one too) toughens the line-up:
 //   each tier adds kTierHpPercent of the base max HP and kTierAttackPercent of the base attack to
 //   every enemy in it (see
 //   makeEnemies). An unknown enemy id, a duplicate (scene, beat, step), an empty line-up or one of
@@ -63,6 +65,10 @@
 //   `demos` (optional) are line-ups no story step plays, for the demo maps, each with an `id` (lower-case
 //   letters, digits and _, unique), `enemies` and `tier`:
 //     "demos": [ { "id": "turns", "enemies": ["brute", "shade"] } ]
+//   `fight` (optional) keys a row by the fight's own id (lower-case letters, digits and _, unique), as a gameplay
+//   beat's `fight` param names it, in place of (scene, beat, step): such a row takes no `beat` and no `step`, so
+//   rows stay matched when a scene's beats shift:
+//     { "scene": "p03", "fight": "p03_f1", "combat": "arena", "enemies": ["brute"] }
 
 #include "ftcore/Api.h"
 #include "ftcore/CombatKind.h"
@@ -111,6 +117,7 @@ struct EncounterLineup {
 
 struct EncounterEntry {
     std::string scene;
+    std::string fight; // the fight's id; empty: the row is keyed by (scene, beat, step)
     std::uint32_t beat = 0, step = 0;
     EncounterLineup lineup;
     CombatKind combat = CombatKind::Rhythm; // the system it plays; Turns unless tagged
@@ -125,20 +132,37 @@ struct DemoLineup {
 
 struct EncounterTable {
     EncounterLineup fallback; // the "default" line-up
+    CombatKind fallbackCombat = CombatKind::Rhythm; // the "default" block's `combat`; Turns when it names none
+    bool fallbackTagged = false;                    // the "default" block names a `combat`
+    std::string fallbackStage;                      // its `stage` (arena only); empty: none
     std::vector<EncounterEntry> entries;
     std::vector<DemoLineup> demos;
 
     // The demo line-up with that id, or nullptr. No allocation.
     FTCORE_API const EncounterLineup* findDemo(std::string_view id) const;
 
-    // The entry for (scene, beat, step), or nullptr. No allocation.
+    // The entry for (scene, beat, step) among the rows with no fight id, or nullptr. No allocation.
     FTCORE_API const EncounterEntry* findEntry(std::string_view scene, std::uint32_t beat, std::uint32_t step) const;
+    // The entry whose fight id is `fight`, or nullptr (also for an empty id). No allocation.
+    FTCORE_API const EncounterEntry* findFight(std::string_view fight) const;
+    // The fight id's entry when `fight` names one, else the (scene, beat, step) entry, else nullptr. No allocation.
+    FTCORE_API const EncounterEntry* findFor(std::string_view fight, std::string_view scene, std::uint32_t beat,
+                                             std::uint32_t step) const;
     // The line-up for (scene, beat, step): the entry's, else the default. No allocation.
     FTCORE_API const EncounterLineup& find(std::string_view scene, std::uint32_t beat, std::uint32_t step) const;
-    // The system the fight at (scene, beat, step) plays: the entry's `combat`, else Rhythm (Turns).
-    // No allocation.
+    // The system the fight at (scene, beat, step) plays: the entry's `combat`, else the default block's
+    // (fallbackCombat: Rhythm, Turns, when it names none). No allocation.
     FTCORE_API CombatKind combatFor(std::string_view scene, std::uint32_t beat, std::uint32_t step) const;
+    // As above, the fight id's entry first (findFor). No allocation.
+    FTCORE_API CombatKind combatFor(std::string_view fight, std::string_view scene, std::uint32_t beat,
+                                    std::uint32_t step) const;
 };
+
+struct ArenaZoneTable;
+
+// Every stage the table names (the default block's and each row's) is a zone of `zones` (arenas.json). On
+// failure *error lists each unknown stage with its path, one per line.
+FTCORE_API bool encounterStagesKnown(const EncounterTable& table, const ArenaZoneTable& zones, std::string* error = nullptr);
 
 // On failure `out` is empty and *error lists each problem with its path, one per line.
 FTCORE_API bool importEnemyRoster(std::string_view json, EnemyRoster& out, std::string* error = nullptr,
@@ -155,5 +179,10 @@ FTCORE_API void makeEnemies(const EnemyRoster& roster, const EncounterLineup& li
 // screen reads). False, with out empty, when the line-up is empty or any index is outside the roster: such a
 // fight must not play. Allocates: at routing.
 FTCORE_API bool lineupIds(const EnemyRoster& roster, const EncounterLineup& lineup, std::string& out);
+
+// A gameplay beat's `fight` param holds its battle steps' fight ids, comma-separated, in step order
+// ("p03_f1" or "p09_f1, p09_f2"). The id of its `ordinal`-th battle step (0-based), spaces trimmed; "" when the
+// param has no such item. No allocation.
+FTCORE_API std::string_view fightIdAt(std::string_view fightParam, std::uint32_t ordinal);
 
 } // namespace ftcore

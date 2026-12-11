@@ -529,3 +529,174 @@ TEST_CASE("worlds: Data/Field/worlds.json no longer names a combat system") {
     REQUIRE(worlds.size() == 3);
     for (std::uint32_t i = 0; i < worlds.size(); ++i) CHECK(worlds[i]["combat"].isAbsent());
 }
+
+namespace {
+
+constexpr const char* kGreyWorlds = R"J({
+  "version": 1,
+  "worlds": [
+    { "id": "town_a", "map": "World_A", "grey": "World_Grey_A", "style": "style_a", "side": 1000, "districts": 4 },
+    { "id": "spires", "map": "World_B", "style": "style_b", "kind": "towers", "side": 900, "districts": 2 }
+  ],
+  "scenes": [
+    { "scene": "t02", "world": "town_a", "district": 1, "start": {"x": -32.2, "y": 551.5, "z": 140, "yaw": 19.9} },
+    { "scene": "t03", "world": "town_a", "district": 2 },
+    { "scene": "t04", "world": "spires", "district": 0, "start": {"x": 10, "y": 20, "z": 3, "yaw": -90} }
+  ]
+})J";
+
+} // namespace
+
+TEST_CASE("worlds: a world's grey map opens in place of its map when asked") {
+    WorldTable t;
+    std::string err;
+    std::vector<std::string> warnings;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err, &warnings), err);
+    CHECK(warnings.empty()); // `grey` and `start` are known keys
+    CHECK(t.worlds[0].mapFor(true) == "World_Grey_A");
+    CHECK(t.worlds[0].mapFor(false) == "World_A");
+    CHECK(t.worlds[1].grey.empty());
+    CHECK(t.worlds[1].mapFor(true) == "World_B"); // no grey map: the normal one
+    CHECK(t.findWorld("World_Grey_A") == 0);      // a grey map names its world too
+    CHECK(t.findWorld("") == -1);
+
+    const auto refuses = [&](const char* worldRow, const char* why) {
+        const std::string text = std::string(R"({"worlds": [)") + worldRow + R"(,
+            {"id": "w2", "map": "World_W2", "style": "s", "side": 1000, "districts": 2}]})";
+        CAPTURE(worldRow);
+        CHECK_FALSE(importWorldTable(text, t, &err));
+        CHECK(err.find(why) != std::string::npos);
+    };
+    refuses(R"({"id": "w1", "map": "World_W1", "grey": "World Grey", "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
+    refuses(R"({"id": "w1", "map": "World_W1", "grey": "", "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
+    refuses(R"({"id": "w1", "map": "World_W1", "grey": 3, "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
+    refuses(R"({"id": "w1", "map": "World_W1", "grey": "World_W1", "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
+    refuses(R"({"id": "w1", "map": "World_W1", "grey": "World_W2", "style": "s", "side": 1000, "districts": 2})", "worlds[1].map");
+}
+
+TEST_CASE("worlds: a scene row may give the party's start; bad starts are refused") {
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    const WorldScene* s = t.findScene("t02");
+    REQUIRE(s);
+    CHECK(s->hasStart);
+    CHECK(s->start.x == doctest::Approx(-32.2));
+    CHECK(s->start.y == doctest::Approx(551.5));
+    CHECK(s->start.z == doctest::Approx(140.0));
+    CHECK(s->start.yaw == doctest::Approx(19.9));
+    CHECK_FALSE(t.findScene("t03")->hasStart);
+
+    for (const char* bad : {R"("start": [1, 2, 3, 4])", R"("start": {"x": 1, "y": 2, "z": 3})",
+                            R"("start": {"x": "1", "y": 2, "z": 3, "yaw": 0})", R"("start": {"x": 1, "y": 2, "z": 3, "yaw": 400})"}) {
+        CAPTURE(bad);
+        const std::string text = std::string(R"({"worlds": [{"id": "w1", "map": "World_W1", "style": "s", "side": 1000, "districts": 2}],
+            "scenes": [{"scene": "s1", "world": "w1", "district": 0, )") + bad + "}]}";
+        CHECK_FALSE(importWorldTable(text, t, &err));
+        CHECK(err.find("scenes[0].start") != std::string::npos);
+    }
+}
+
+TEST_CASE("worlds: a plan start goes to the engine frame in one place") {
+    // Side 1000: X = x - 500, Y = 500 - y, metres to centimetres; the engine's yaw is the plan's, negated.
+    const auto at = [](double x, double y, double z, double yaw) { return planStartToEngine(PlanStart{x, y, z, yaw}, 1000.0); };
+    const EngineStart east = at(500, 500, 0, 0);
+    CHECK(east.x == doctest::Approx(0.0));
+    CHECK(east.y == doctest::Approx(0.0));
+    CHECK(east.yaw == doctest::Approx(0.0)); // east is the engine's +X
+    CHECK(at(0, 0, 0, 90).yaw == doctest::Approx(-90.0));    // north is the engine's -Y
+    CHECK(at(0, 0, 0, 180).yaw == doctest::Approx(180.0));   // west, kept in (-180, 180]
+    CHECK(at(0, 0, 0, -180).yaw == doctest::Approx(180.0));
+    CHECK(at(0, 0, 0, 270).yaw == doctest::Approx(90.0));    // south is the engine's +Y
+    CHECK(at(0, 0, 0, -90).yaw == doctest::Approx(90.0));
+    const EngineStart spot = at(-32.2, 551.5, 140.0, 19.9); // a negative plan x, north of the centre
+    CHECK(spot.x == doctest::Approx(-53220.0));
+    CHECK(spot.y == doctest::Approx(-5150.0));
+    CHECK(spot.z == doctest::Approx(14000.0));
+    CHECK(spot.yaw == doctest::Approx(-19.9));
+    // A real still log's eye: plan (885, 462) is engine X 38500 cm, Y 3800 cm.
+    CHECK(at(885, 462, 5.7, 0).x == doctest::Approx(38500.0));
+    CHECK(at(885, 462, 5.7, 0).y == doctest::Approx(3800.0));
+    CHECK(planStartToEngine(PlanStart{450, 450, 0, 0}, 900.0).x == doctest::Approx(0.0)); // the world's own side
+
+    PlanStart p;
+    CHECK(parsePlanStart("-32.2, 551.5, 140, 19.9", p));
+    CHECK(p.x == doctest::Approx(-32.2));
+    CHECK(p.yaw == doctest::Approx(19.9));
+    for (const char* bad : {"", "1,2,3", "1,2,3,4,5", "1,,3,4", "a,2,3,4", "1,2,3,400", "1,2,3,4 x"}) {
+        CAPTURE(bad);
+        PlanStart q{7, 7, 7, 7};
+        CHECK_FALSE(parsePlanStart(bad, q));
+        CHECK(q.x == 7.0); // untouched
+    }
+}
+
+TEST_CASE("worlds: a field step plays at its own world and start when it names them, else at the scene's") {
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    StepPlace p;
+    std::string why;
+    // No override: the scene's world, district and start.
+    REQUIRE(stepPlace(t, "t02", "", "", p, &why));
+    CHECK(p.world == 0);
+    CHECK(p.district == 1);
+    CHECK(p.hasStart);
+    CHECK(p.start.x == doctest::Approx(-32.2));
+    // The step's start wins.
+    REQUIRE(stepPlace(t, "t02", "", "1,2,3,45", p, &why));
+    CHECK(p.world == 0);
+    CHECK(p.start.x == doctest::Approx(1.0));
+    CHECK(p.start.yaw == doctest::Approx(45.0));
+    // The step's own world wins; the scene's start is not carried into another world.
+    REQUIRE(stepPlace(t, "t02", "spires", "", p, &why));
+    CHECK(p.world == 1);
+    CHECK(p.district == 0);
+    CHECK_FALSE(p.hasStart);
+    REQUIRE(stepPlace(t, "t02", "spires", "5,6,7,8", p, &why));
+    CHECK(p.world == 1);
+    CHECK(p.hasStart);
+    CHECK(p.start.z == doctest::Approx(7.0));
+    // Naming the scene's own world keeps its start.
+    REQUIRE(stepPlace(t, "t02", "town_a", "", p, &why));
+    CHECK(p.hasStart);
+    CHECK(p.district == 1);
+    // A scene with no start: the world, no start.
+    REQUIRE(stepPlace(t, "t03", "", "", p, &why));
+    CHECK_FALSE(p.hasStart);
+    // An unplaced scene: only a step's own world places it.
+    CHECK_FALSE(stepPlace(t, "zz9", "", "", p, &why));
+    CHECK(why.find("neither") != std::string::npos);
+    REQUIRE(stepPlace(t, "zz9", "spires", "1,1,1,0", p, &why));
+    CHECK(p.world == 1);
+    // Bad overrides are refused, not ignored.
+    CHECK_FALSE(stepPlace(t, "t02", "World_A", "", p, &why)); // a map name is not a world id
+    CHECK_FALSE(stepPlace(t, "t02", "", "1,2", p, &why));
+    CHECK(p.world == -1);
+}
+TEST_CASE("worlds: a map gets a runtime explore director only for a carried world step, and only when it has none") {
+    CHECK(storyDirectorNeeded(true, false, "town_a", 0));     // a grey map built with no director
+    CHECK_FALSE(storyDirectorNeeded(true, false, "town_a", 1)); // the map's own director stays the only one
+    CHECK_FALSE(storyDirectorNeeded(true, false, "town_a", 2));
+    CHECK_FALSE(storyDirectorNeeded(true, false, "", 0));      // a step off the big worlds (the Explore map)
+    CHECK_FALSE(storyDirectorNeeded(true, true, "town_a", 0)); // a step already done: back on the story map
+    CHECK_FALSE(storyDirectorNeeded(false, false, "town_a", 0)); // no story step
+}
+TEST_CASE("worlds: a local setting names a world's grey map") {
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    std::string why;
+    CHECK(setGreyMap(t, "spires=World_Grey_B_7", &why));
+    CHECK(t.worlds[1].mapFor(true) == "World_Grey_B_7");
+    CHECK(t.findWorld("World_Grey_B_7") == 1);
+    CHECK(setGreyMap(t, "town_a=World_Grey_A2", &why)); // over the table's own
+    CHECK(t.worlds[0].grey == "World_Grey_A2");
+    for (const char* bad : {"", "spires", "=World_X", "spires=", "nope=World_X", "spires=World X", "Spires=World_X", "spires=World_A",
+                            "spires=World_B"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(setGreyMap(t, bad, &why));
+        CHECK_FALSE(why.empty());
+    }
+    CHECK(t.worlds[1].grey == "World_Grey_B_7"); // a refused line changes nothing
+}

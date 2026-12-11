@@ -28,6 +28,15 @@ void UFTGameInstance::Init()
 	{
 		ThirdNameVariant = Name.Equals(TEXT("c2"), ESearchCase::IgnoreCase) ? 1 : 0;
 	}
+	if (bGreyMaps)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Worlds: grey maps on (bGreyMaps); a world with a grey map opens on it."));
+	}
+}
+
+FString UFTGameInstance::StoryRoot() const
+{
+	return FPaths::IsRelative(StoryDir) ? FPaths::Combine(FPaths::ProjectDir(), StoryDir) : StoryDir;
 }
 
 namespace
@@ -88,6 +97,18 @@ void UFTGameInstance::LoadWorlds()
 	{
 		UE_LOG(LogForgottenThird, Warning, TEXT("Worlds: %s"), *FT::ToFString(Warning));
 	}
+	for (const FString& Entry : GreyMaps)
+	{
+		std::string Why;
+		if (ftcore::setGreyMap(Worlds, FT::ToUtf8(Entry), &Why))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Worlds: grey map %s (local setting)."), *Entry);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Worlds: the local grey map setting '%s' is refused: %s."), *Entry, *FT::ToFString(Why));
+		}
+	}
 	UE_LOG(LogForgottenThird, Log, TEXT("Worlds: %d worlds, %d scenes placed."), static_cast<int32>(Worlds.worlds.size()),
 		static_cast<int32>(Worlds.scenes.size()));
 }
@@ -116,9 +137,11 @@ void UFTGameInstance::LoadEncounters()
 	{
 		++Kinds[static_cast<int32>(E.combat)];
 	}
-	UE_LOG(LogForgottenThird, Log, TEXT("Encounters: %d listed (%d turns, %d arena, %d beat)."), static_cast<int32>(Encounters.entries.size()),
-		Kinds[static_cast<int32>(ftcore::CombatKind::Rhythm)], Kinds[static_cast<int32>(ftcore::CombatKind::Arena)],
-		Kinds[static_cast<int32>(ftcore::CombatKind::Beat)]);
+	UE_LOG(LogForgottenThird, Log, TEXT("Encounters: %d listed (%d turns, %d arena, %d beat); a fight with no row: %s%s%s."),
+		static_cast<int32>(Encounters.entries.size()), Kinds[static_cast<int32>(ftcore::CombatKind::Rhythm)],
+		Kinds[static_cast<int32>(ftcore::CombatKind::Arena)], Kinds[static_cast<int32>(ftcore::CombatKind::Beat)],
+		Encounters.fallbackTagged ? *FT::ToFString(ftcore::combatKindName(Encounters.fallbackCombat)) : TEXT("refused (no default combat)"),
+		Encounters.fallbackStage.empty() ? TEXT("") : TEXT(", default stage "), *FT::ToFString(Encounters.fallbackStage));
 }
 
 bool UFTGameInstance::ReloadStory()

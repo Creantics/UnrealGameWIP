@@ -82,9 +82,61 @@ std::string mapPackage(std::string_view map) {
 }
 
 int WorldTable::findWorld(std::string_view idOrMap) const {
+    if (idOrMap.empty()) return -1;
     for (std::size_t i = 0; i < worlds.size(); ++i)
-        if (worlds[i].id == idOrMap || worlds[i].map == idOrMap) return static_cast<int>(i);
+        if (worlds[i].id == idOrMap || worlds[i].map == idOrMap || worlds[i].grey == idOrMap) return static_cast<int>(i);
     return -1;
+}
+
+bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why) {
+    const auto fail = [&](const char* text) {
+        if (why) *why = text;
+        return false;
+    };
+    const std::size_t eq = entry.find('=');
+    if (eq == std::string_view::npos) return fail("expected <world id>=<map>");
+    const std::string_view id = entry.substr(0, eq), map = entry.substr(eq + 1);
+    if (!worldName(id, true) || !worldName(map, false)) return fail("expected <world id>=<map>, letters, digits and _");
+    int index = -1;
+    for (std::size_t i = 0; i < table.worlds.size(); ++i)
+        if (table.worlds[i].id == id) index = static_cast<int>(i);
+    if (index < 0) return fail("no such world id");
+    const int other = table.findWorld(map);
+    if (other >= 0 && other != index) return fail("the map is another world's");
+    if (table.worlds[static_cast<std::size_t>(index)].map == map) return fail("the map is the world's own normal map");
+    table.worlds[static_cast<std::size_t>(index)].grey = std::string(map);
+    return true;
+}
+
+bool stepPlace(const WorldTable& table, std::string_view scene, std::string_view stepWorld, std::string_view stepStart,
+               StepPlace& out, std::string* why) {
+    out = StepPlace{};
+    const auto fail = [&](const char* text) {
+        if (why) *why = text;
+        out = StepPlace{};
+        return false;
+    };
+    const WorldScene* row = table.findScene(scene);
+    if (!stepWorld.empty()) {
+        out.world = -1;
+        for (std::size_t i = 0; i < table.worlds.size(); ++i)
+            if (table.worlds[i].id == stepWorld) out.world = static_cast<int>(i);
+        if (out.world < 0) return fail("the step's world is not a world id of worlds.json");
+    } else if (row) {
+        out.world = static_cast<int>(row->world);
+    } else {
+        return fail("neither the step nor the scene names a world");
+    }
+    const bool sceneWorld = row && out.world == static_cast<int>(row->world);
+    out.district = sceneWorld ? row->district : 0u;
+    if (!stepStart.empty()) {
+        if (!parsePlanStart(stepStart, out.start)) return fail("the step's start is not x,y,z,yaw");
+        out.hasStart = true;
+    } else if (sceneWorld && row->hasStart) {
+        out.start = row->start;
+        out.hasStart = true;
+    }
+    return true;
 }
 
 bool importWorldTable(std::string_view json, WorldTable& out, std::string* error, std::vector<std::string>* warnings) {
@@ -127,7 +179,7 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
             errors.push_back(path + ": expected an object");
             continue;
         }
-        worldUnknownKeys(j, path, {"id", "map", "style", "kind", "side", "seed", "districts", "combat", "story", "sites"},
+        worldUnknownKeys(j, path, {"id", "map", "style", "kind", "side", "seed", "districts", "combat", "story", "sites", "grey"},
                          warnings);
         WorldSpec w;
         w.id = std::string(j["id"].string());
@@ -137,6 +189,12 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
         else if (table.findWorld(w.id) >= 0) errors.push_back(path + ".id: duplicate world " + w.id);
         if (!worldName(w.map, false)) errors.push_back(path + ".map: expected letters, digits and _");
         else if (table.findWorld(w.map) >= 0) errors.push_back(path + ".map: duplicate map " + w.map);
+        if (const JsonValue grey = j["grey"]; !grey.isAbsent()) {
+            w.grey = std::string(grey.string());
+            if (!grey.isString() || !worldName(w.grey, false)) errors.push_back(path + ".grey: expected a map name (letters, digits and _)");
+            else if (w.grey == w.map || w.grey == w.id || table.findWorld(w.grey) >= 0)
+                errors.push_back(path + ".grey: the map " + w.grey + " is a world's already");
+        }
         if (!worldName(w.style, false)) errors.push_back(path + ".style: expected letters, digits and _");
         const JsonValue kind = j["kind"];
         if (!kind.isAbsent()) {
@@ -227,7 +285,7 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
             errors.push_back(path + ": expected an object");
             continue;
         }
-        worldUnknownKeys(j, path, {"scene", "world", "district", "style"}, warnings);
+        worldUnknownKeys(j, path, {"scene", "world", "district", "style", "start"}, warnings);
         WorldScene s;
         s.scene = std::string(j["scene"].string());
         if (s.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -245,6 +303,29 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
         if (j.has("style")) {
             s.style = std::string(j["style"].string());
             if (!worldName(s.style, false)) errors.push_back(path + ".style: expected letters, digits and _");
+        }
+        if (const JsonValue st = j["start"]; !st.isAbsent()) {
+            const std::string at = path + ".start";
+            if (!st.isObject()) {
+                errors.push_back(at + ": expected an object {x, y, z, yaw}");
+            } else {
+                worldUnknownKeys(st, at, {"x", "y", "z", "yaw"}, warnings);
+                double v[4] = {};
+                const char* const keys[4] = {"x", "y", "z", "yaw"};
+                bool ok = true;
+                for (int k = 0; k < 4; ++k) {
+                    const JsonValue n = st[keys[k]];
+                    v[k] = n.number(0.0);
+                    if (!n.isNumber() || !std::isfinite(v[k]) || (k == 3 && std::fabs(v[k]) > 360.0)) {
+                        errors.push_back(at + "." + keys[k] + (k == 3 ? ": expected degrees in -360..360" : ": expected a number"));
+                        ok = false;
+                    }
+                }
+                if (ok) {
+                    s.hasStart = true;
+                    s.start = PlanStart{v[0], v[1], v[2], v[3]};
+                }
+            }
         }
         table.scenes.push_back(std::move(s));
     }

@@ -165,3 +165,18 @@ TEST_CASE("ui text: every word the controls lines use is in the English table") 
         for (std::size_t i = 0; i < n; ++i) CHECK_MESSAGE(en.find(entries[i].label) != nullptr, entries[i].label);
     }
 }
+
+TEST_CASE("ui text: a private overlay replaces the texts of keys English has, and adds none") {
+    ftcore::UiTextTable en, overlay;
+    REQUIRE(ftcore::importUiText(R"({"version": 1, "culture": "en", "strings": {"a.one": "One", "party.name.c1": "NAME_1"}})", en));
+    REQUIRE(ftcore::importUiText(R"({"version": 1, "culture": "en", "strings": {"party.name.c1": "Real", "z.extra": "X"}})", overlay));
+    std::vector<std::string> unknown;
+    CHECK(ftcore::overlayUiText(en, overlay, &unknown) == 1);
+    REQUIRE(en.find("party.name.c1"));
+    CHECK(*en.find("party.name.c1") == "Real");
+    CHECK(*en.find("a.one") == "One");
+    CHECK(en.find("z.extra") == nullptr);
+    REQUIRE(unknown.size() == 1);
+    CHECK(unknown[0] == "z.extra");
+    CHECK(ftcore::overlayUiText(en, ftcore::UiTextTable{}) == 0);
+}

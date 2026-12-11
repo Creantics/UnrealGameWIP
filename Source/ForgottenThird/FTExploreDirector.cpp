@@ -57,6 +57,8 @@
 namespace
 {
 constexpr float kEncounterDelay = 1.2f;
+// A field step at a scene's start: its one marker this far ahead of the start (metres).
+constexpr float kStartGoalAhead = 3.f;
 // The autopilot gives up when it hasn't got 10 cm closer to its target for this long, or has walked slower than
 // kPilotStallSpeed for this long. On a pinned world tour's full navmesh path, getting kPilotPathGain closer along the path
 // that is left also counts as closer, so a lead walking a detour runs on, under kTourLegCapSeconds.
@@ -613,6 +615,15 @@ void AFTExploreDirector::BeginStoryWalk()
 		const size_t D = static_cast<size_t>(WorldDistrict);
 		FieldGoal = Layout->toWorld(D, FieldGoal);
 		FieldVia = Layout->toWorld(D, FieldVia);
+		if (Carry.bHasStart && Carry.World == WorldId)
+		{
+			// The beta's field step at a scene's start: one marker a few steps ahead of it, no waypoint (the generated
+			// district's goals are not on a map built from the world's own plan).
+			const float Yaw = FMath::DegreesToRadians(Carry.StartYaw);
+			FieldGoal = ftcore::Vec2{static_cast<float>(Carry.StartAt.X / 100.0) + kStartGoalAhead * FMath::Cos(Yaw),
+				static_cast<float>(Carry.StartAt.Y / 100.0) + kStartGoalAhead * FMath::Sin(Yaw)};
+			bFieldHasVia = false;
+		}
 	}
 	SpawnFieldGoal();
 	FieldObjective = Carry.StepLabel.IsEmpty()
@@ -636,6 +647,16 @@ void AFTExploreDirector::PlaceInDistrict(const FFTStoryCarry& Carry, const TCHAR
 		UE_LOG(LogForgottenThird, Warning, TEXT("World %s: the %s's scene %s isn't placed here; using district 0."), *WorldId, What, *Carry.Scene);
 	}
 	QueueDistrictSpawn(WorldDistrict);
+	if (Carry.bHasStart && Carry.World == WorldId)
+	{
+		// The scene's start (worlds.json `start`): the party stands there, on its floor, facing its way.
+		WorldSpawn = Carry.StartAt;
+		WorldSpawnRotation = FRotator(0.f, Carry.StartYaw, 0.f);
+		bWorldSpawnOnFloor = true;
+		bWorldSpawnPending = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("World %s: the %s of %s starts at the scene's start, engine (%.0f, %.0f, %.0f) cm, yaw %.1f."), *WorldId,
+			What, *Carry.Scene, Carry.StartAt.X, Carry.StartAt.Y, Carry.StartAt.Z, Carry.StartYaw);
+	}
 	// The maps are photoreal unless built with -Style=, so a carried style lands only on a style controller.
 	int32 Styled = 0;
 	if (!Carry.Style.IsEmpty())

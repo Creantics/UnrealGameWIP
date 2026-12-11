@@ -234,7 +234,7 @@ TEST_CASE("emphasis: a 120 ms brow flick and a head nod") {
     run(dir, player, 0.56f);
     CHECK(at(player.weights(), r.browIn) > 0.25f);
 
-    // A still head (Odette's profile) shows no nod.
+    // A still head shows no nod.
     ContainmentProfile still;
     still.headMotion = 0.f;
     dir.setProfile(&still);

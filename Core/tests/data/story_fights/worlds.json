@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "worlds": [ { "id": "town_a", "map": "World_A", "style": "style_a", "side": 1000, "districts": 2 } ],
+  "scenes": [ { "scene": "t01", "world": "town_a", "district": 0 } ]
+}

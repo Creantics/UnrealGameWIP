@@ -854,7 +854,14 @@ bool AFTStoryDirector::IsFinished() const
 
 void AFTStoryDirector::LoadCast()
 {
-	const FString Path = FPaths::ProjectDir() / TEXT("Data/Voice/speakers.json");
+	// The story folder's own cast (StoryDir/speakers.json, cast_marks.json), else the repo's Data/Voice and Data/Story.
+	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	const FString Root = GI ? GI->StoryRoot() : FPaths::ProjectDir() / TEXT("Data/Story");
+	FString Path = Root / TEXT("speakers.json");
+	if (!FPaths::FileExists(Path))
+	{
+		Path = FPaths::ProjectDir() / TEXT("Data/Voice/speakers.json");
+	}
 	TArray<uint8> Bytes;
 	if (!FFileHelper::LoadFileToArray(Bytes, *Path, FILEREAD_Silent))
 	{
@@ -867,18 +874,23 @@ void AFTStoryDirector::LoadCast()
 	std::string Error;
 	if (!ftcore::importSpeakerCast(FT::BytesAsText(Bytes), Speakers, bModels ? &Models : nullptr, &Error))
 	{
-		UE_LOG(LogForgottenThird, Warning, TEXT("Story: Data/Voice/speakers.json is bad; voiced lines play without faces: %s"),
+		UE_LOG(LogForgottenThird, Warning, TEXT("Story: %s is bad; voiced lines play without faces: %s"), *Path,
 			*FT::ToFString(Error).TrimEnd().Replace(TEXT("\n"), TEXT("; ")));
 		return;
 	}
 	UE_LOG(LogForgottenThird, Log, TEXT("Story: %d speakers cast."), static_cast<int32>(Speakers.entries.size()));
 
 	TArray<uint8> MarkBytes;
-	if (FFileHelper::LoadFileToArray(MarkBytes, *(FPaths::ProjectDir() / TEXT("Data/Story/cast_marks.json")), FILEREAD_Silent))
+	FString MarkPath = Root / TEXT("cast_marks.json");
+	if (!FPaths::FileExists(MarkPath))
+	{
+		MarkPath = FPaths::ProjectDir() / TEXT("Data/Story/cast_marks.json");
+	}
+	if (FFileHelper::LoadFileToArray(MarkBytes, *MarkPath, FILEREAD_Silent))
 	{
 		if (!ftcore::importCastMarks(FT::BytesAsText(MarkBytes), CastMarks, &Error))
 		{
-			UE_LOG(LogForgottenThird, Warning, TEXT("Story: Data/Story/cast_marks.json is bad; the cast stands on the default arc: %s"),
+			UE_LOG(LogForgottenThird, Warning, TEXT("Story: %s is bad; the cast stands on the default arc: %s"), *MarkPath,
 				*FT::ToFString(Error).TrimEnd().Replace(TEXT("\n"), TEXT("; ")));
 		}
 		else

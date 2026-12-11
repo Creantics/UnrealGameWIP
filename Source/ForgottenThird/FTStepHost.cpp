@@ -11,6 +11,7 @@
 #include "FTStorySubsystem.h"
 #include "FTText.h"
 
+#include "ftcore/FightRoute.h"
 #include "ftcore/GameplayPlan.h"
 #include "ftcore/GiftSlot.h"
 #include "ftcore/StoryChain.h"
@@ -57,7 +58,44 @@ struct FStepRoute
 	// An arena fight on a stage: the zone id and the line-up's enemy ids (FFTStoryCarry::Stage, Lineup).
 	FString Stage;
 	FString Lineup;
+	// The battle step's fight id; the start the step opens at (engine frame), when its scene or step gives one.
+	FString FightId;
+	bool bHasStart = false;
+	FVector StartAt = FVector::ZeroVector;
+	float StartYaw = 0.f;
 };
+
+// What a step names of its own place: the beat's `world` and `start` params (ftcore::stepPlace).
+struct FStepOverride
+{
+	std::string_view World;
+	std::string_view Start;
+};
+
+// The step's fight id (the beat's `fight` param, one id per battle step in step order) and its own place, for step
+// `StepIndex` of `Plan`, the runner's current beat. Every RouteStep call takes its two last arguments from here.
+struct FStepLookup
+{
+	std::string_view FightId;
+	FStepOverride Own;
+};
+
+FStepLookup LookupStep(const StoryRunner& Runner, const ftcore::GameplayPlan& Plan, uint32 StepIndex)
+{
+	FStepLookup Look;
+	Look.Own = FStepOverride{Runner.param("world"), Runner.param("start")};
+	if (StepIndex >= Plan.size() || ftcore::screenRoutesTo(Plan.step(StepIndex).screen) != GameplayScreen::Battle)
+	{
+		return Look;
+	}
+	uint32 Ordinal = 0;
+	for (uint32 I = 0; I < StepIndex; ++I)
+	{
+		Ordinal += ftcore::screenRoutesTo(Plan.step(I).screen) == GameplayScreen::Battle ? 1u : 0u;
+	}
+	Look.FightId = ftcore::fightIdAt(Runner.param("fight"), Ordinal);
+	return Look;
+}
 
 enum class EPlaced : uint8
 {
@@ -68,16 +106,23 @@ enum class EPlaced : uint8
 
 // Puts a step on its scene's world map, or on the overworld first when the last field step was in
 // another world.
-EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, FStepRoute& Route)
+EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, const FStepOverride& Own, FStepRoute& Route)
 {
 	const ftcore::WorldTable& Worlds = GI.GetWorlds();
-	const ftcore::WorldScene* Placed = Worlds.findScene(Scene);
-	if (!Placed)
+	ftcore::StepPlace Place;
+	std::string Why;
+	if (!ftcore::stepPlace(Worlds, Scene, Own.World, Own.Start, Place, &Why))
 	{
+		if (!Own.World.empty() || !Own.Start.empty())
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Story: %s: the step's own place doesn't read (%s)."), *FT::ToFString(Scene), *FT::ToFString(Why));
+		}
 		return EPlaced::NoWorld;
 	}
-	const ftcore::WorldSpec& World = Worlds.worlds[Placed->world];
-	const FString WorldMap = FT::ToFString(World.map);
+	const ftcore::WorldSpec& World = Worlds.worlds[static_cast<size_t>(Place.world)];
+	const ftcore::WorldScene* Row = Worlds.findScene(Scene);
+	// The grey map when the game runs on grey maps and the world has one (ftcore::WorldSpec::mapFor).
+	const FString WorldMap = FT::ToFString(World.mapFor(GI.bGreyMaps));
 	if (!MapExists(WorldMap))
 	{
 		Route.MissingMap = WorldMap;
@@ -86,8 +131,18 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, FStepRou
 	}
 	Route.Map = WorldMap;
 	Route.World = FT::ToFString(World.id);
-	Route.District = static_cast<int32>(Placed->district);
-	Route.Style = FT::ToFString(Placed->style.empty() ? World.style : Placed->style);
+	Route.District = static_cast<int32>(Place.district);
+	Route.Style = FT::ToFString(Row && !Row->style.empty() && Row->world == static_cast<uint32>(Place.world) ? Row->style : World.style);
+	// Starts are plan points of the world's grey map, where they were measured: on the normal map they don't apply.
+	if (Place.hasStart && GI.bGreyMaps && !World.grey.empty())
+	{
+		// A scene with a start begins there: no district spawn, and no overworld walk from the last world.
+		const ftcore::EngineStart At = ftcore::planStartToEngine(Place.start, World.side);
+		Route.bHasStart = true;
+		Route.StartAt = FVector(At.x, At.y, At.z);
+		Route.StartYaw = static_cast<float>(At.yaw);
+		return EPlaced::Placed;
+	}
 	const FString OverMap = FT::ToFString(Worlds.overworld.map);
 	if (Worlds.overworld.present && !GI.LastWorld.IsEmpty() && GI.LastWorld != Route.World && MapExists(OverMap))
 	{
@@ -97,74 +152,63 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, FStepRou
 	return EPlaced::Placed;
 }
 
-FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 Beat, uint32 StepIndex, const ftcore::GameplayStep& Step)
+FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 Beat, uint32 StepIndex, const ftcore::GameplayStep& Step,
+	std::string_view FightId, const FStepOverride& Own)
 {
 	FStepRoute Route;
 	Route.Screen = ftcore::screenRoutesTo(Step.screen);
 	Route.Map = FTStep::ScreenMap(Route.Screen);
 	if (Route.Screen == GameplayScreen::Field)
 	{
-		PlaceInWorld(GI, Scene, Route);
+		PlaceInWorld(GI, Scene, Own, Route);
 	}
 	else if (Route.Screen == GameplayScreen::Battle)
 	{
-		const CombatKind Want = GI.GetEncounters().combatFor(Scene, Beat, StepIndex);
-		const ftcore::EncounterEntry* Entry = GI.GetEncounters().findEntry(Scene, Beat, StepIndex);
-		Route.Wanted = Want;
-		const CombatKind Play = ftcore::playableCombat(Want, FTStep::kPlayableCombat);
-		if (Play != Want)
+		// One decision for every fight (ftcore::routeFight): its row by fight id, else by (scene, beat, step), else
+		// the default block; Turns only when the data says rhythm; a fight with nothing to play is refused, loudly.
+		const ftcore::EncounterTable& Table = GI.GetEncounters();
+		const ftcore::FightWant Want = ftcore::fightWant(Table, FightId, Scene, Beat, StepIndex);
+		Route.Wanted = Want.combat;
+		Route.FightId = FT::ToFString(FightId);
+		std::string Ids;
+		const bool bLineup = ftcore::lineupIds(GI.GetRoster(), Want.entry ? Want.entry->lineup : Table.fallback, Ids);
+		FStepRoute Placed = Route;
+		const EPlaced Where = PlaceInWorld(GI, Scene, Own, Placed);
+		const ftcore::FightPlaced Place = Where == EPlaced::Placed ? ftcore::FightPlaced::Placed
+			: Where == EPlaced::NotBuilt ? ftcore::FightPlaced::NotBuilt : ftcore::FightPlaced::NoWorld;
+		const ftcore::FightRoute Fight = ftcore::routeFight(Want, Want.hasStage(), Place, MapExists(FTStep::ArenaMap()),
+			MapExists(FTStep::BeatMap()), bLineup);
+		switch (Fight.where)
 		{
-			Route.FallbackWhy = TEXT("it has no screen yet");
+		case ftcore::FightWhere::InWorld:
+			Route = Placed;
+			Route.Combat = CombatKind::Arena;
+			Route.Lineup = FT::ToFString(Ids);
+			break;
+		case ftcore::FightWhere::Stage:
+			Route.Map = FTStep::ArenaMap();
+			Route.Combat = CombatKind::Arena;
+			Route.Stage = FT::ToFString(Want.hasStage() ? Want.entry->stage : Table.fallbackStage);
+			Route.Lineup = FT::ToFString(Ids);
+			break;
+		case ftcore::FightWhere::BeatMap:
+			Route.Map = FTStep::BeatMap();
+			Route.Combat = CombatKind::Beat;
+			break;
+		case ftcore::FightWhere::BattleDemo:
+			break; // the old Turns screen: the data says rhythm
+		case ftcore::FightWhere::Refuse:
+			// One clear line, then the step goes back as any refused step does (Prepare returns no map).
+			UE_LOG(LogForgottenThird, Error, TEXT("Story: the fight at %s beat %d step %d (fight id %s) does not play: %s. The step goes back."),
+				*FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), FightId.empty() ? TEXT("none") : *FT::ToFString(FightId),
+				*FT::ToFString(ftcore::fightWhyText(Fight.why)));
+			Route.bRefused = true;
+			break;
 		}
-		else if (Play == CombatKind::Beat)
+		if (Fight.why == ftcore::FightWhy::NoWorldStage || Fight.why == ftcore::FightWhy::NotBuiltStage)
 		{
-			if (MapExists(FTStep::BeatMap()))
-			{
-				Route.Map = FTStep::BeatMap();
-				Route.Combat = CombatKind::Beat;
-			}
-			else
-			{
-				Route.FallbackWhy = TEXT("the Beat map isn't built (FTBuildBeatWorld)");
-			}
-		}
-		else if (Play == CombatKind::Arena && Entry && !Entry->stage.empty())
-		{
-			// An arena fight on a stage plays on the arena map, wherever its scene is.
-			std::string Ids;
-			if (!ftcore::lineupIds(GI.GetRoster(), Entry->lineup, Ids))
-			{
-				// Never a staged fight with part of its line-up, nor another fight in its place: like the arena's own
-				// refusals, the step rolls back to the title, loudly.
-				UE_LOG(LogForgottenThird, Error, TEXT("Story: the staged fight at %s beat %d has a line-up outside the enemy roster (%d enemies); it does not play. The step rolls back to the title."),
-					*FT::ToFString(Entry->scene), static_cast<int32>(Entry->beat), static_cast<int32>(Entry->lineup.enemies.size()));
-				Route.bRefused = true;
-			}
-			else if (MapExists(FTStep::ArenaMap()))
-			{
-				Route.Map = FTStep::ArenaMap();
-				Route.Combat = CombatKind::Arena;
-				Route.Stage = FT::ToFString(Entry->stage);
-				Route.Lineup = FT::ToFString(Ids);
-			}
-			else
-			{
-				Route.FallbackWhy = TEXT("the arena map isn't built (FTBuildArenaWorld)");
-			}
-		}
-		else if (Play == CombatKind::Arena)
-		{
-			// An arena fight plays in the scene's district, like a field step.
-			FStepRoute Placed = Route;
-			if (PlaceInWorld(GI, Scene, Placed) == EPlaced::Placed)
-			{
-				Route = Placed;
-				Route.Combat = CombatKind::Arena;
-			}
-			else
-			{
-				Route.FallbackWhy = TEXT("the scene's world map isn't built");
-			}
+			UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d: %s."), *FT::ToFString(Scene), static_cast<int32>(Beat),
+				static_cast<int32>(StepIndex), *FT::ToFString(ftcore::fightWhyText(Fight.why)));
 		}
 	}
 	else if (Route.Screen == GameplayScreen::Cutscene)
@@ -174,7 +218,7 @@ FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 		// overworld hop first plays on the stage, and the hop waits for the next field step (the route
 		// keeps no world, so LastWorld stays as it was).
 		FStepRoute Placed = Route;
-		if (PlaceInWorld(GI, Scene, Placed) == EPlaced::Placed && Placed.FromWorld.IsEmpty())
+		if (PlaceInWorld(GI, Scene, Own, Placed) == EPlaced::Placed && Placed.FromWorld.IsEmpty())
 		{
 			Route = Placed;
 		}
@@ -267,7 +311,8 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	const ftcore::StoryChain& Chain = GI.Chain;
 	const ftcore::GameplayStep& Step = Chain.current();
 	const ftcore::StoryPosition Pos = Runner.position();
-	const FStepRoute Route = RouteStep(GI, Pos.scene, Pos.beat, Chain.step(), Step);
+	const FStepLookup Look = LookupStep(Runner, Chain.plan(), Chain.step());
+	const FStepRoute Route = RouteStep(GI, Pos.scene, Pos.beat, Chain.step(), Step, Look.FightId, Look.Own);
 
 	FFTStoryCarry& Carry = GI.StoryCarry;
 	Carry = FFTStoryCarry();
@@ -289,6 +334,10 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	Carry.FromWorld = Route.FromWorld;
 	Carry.Stage = Route.Stage;
 	Carry.Lineup = Route.Lineup;
+	Carry.FightId = Route.FightId;
+	Carry.bHasStart = Route.bHasStart;
+	Carry.StartAt = Route.StartAt;
+	Carry.StartYaw = Route.StartYaw;
 	Carry.bAutoPlay = bAutoPlay;
 	ftcore::LossRule Rule = ftcore::LossRule::Retry;
 	const bool bRule = ftcore::lossRuleFromName(Runner.param("lose"), Rule);
@@ -334,8 +383,8 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	}
 	if (Route.Combat != CombatKind::Rhythm)
 	{
-		UE_LOG(LogForgottenThird, Log, TEXT("Story: the fight at %s beat %d step %d plays the %s system on %s%s%s."), *Carry.Scene, Carry.Beat,
-			Carry.Step, *FT::ToFString(ftcore::combatKindName(Route.Combat)), *Route.Map, Route.Stage.IsEmpty() ? TEXT("") : TEXT(", stage "),
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d (fight id %s) plays the %s system on %s%s%s."), *Carry.Scene, Carry.Beat,
+			Carry.Step, Carry.FightId.IsEmpty() ? TEXT("none") : *Carry.FightId, *FT::ToFString(ftcore::combatKindName(Route.Combat)), *Route.Map, Route.Stage.IsEmpty() ? TEXT("") : TEXT(", stage "),
 			*Route.Stage);
 	}
 	if (Route.Screen == GameplayScreen::Cutscene && !Route.World.IsEmpty())
@@ -488,7 +537,8 @@ bool FTStep::ContinueHere(const UObject* WorldContext)
 		return false; // the beat's last step: back to the story
 	}
 	const ftcore::StoryPosition Pos = Runner.position();
-	const FStepRoute Route = RouteStep(*GI, Pos.scene, Pos.beat, Peek.step(), Peek.current());
+	const FStepLookup Look = LookupStep(Runner, Peek.plan(), Peek.step());
+	const FStepRoute Route = RouteStep(*GI, Pos.scene, Pos.beat, Peek.step(), Peek.current(), Look.FightId, Look.Own);
 	const EFTStepHost Host = HostFor(Route.Screen, Route.Combat);
 	const FString Here = UGameplayStatics::GetCurrentLevelName(WorldContext, true);
 	if (Host == EFTStepHost::None || !Hosts->Has(Host) || (Host != EFTStepHost::Cutscene && Route.Map != Here))

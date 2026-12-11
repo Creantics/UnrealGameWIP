@@ -1,0 +1,7 @@
+{
+  "id": "t03",
+  "title": "Three",
+  "beats": [
+    {"type": "line", "id": "t03_l1", "speaker": "A", "text": "three"}
+  ]
+}

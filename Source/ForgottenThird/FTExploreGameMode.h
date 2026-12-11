@@ -18,4 +18,8 @@ public:
 	AFTExploreGameMode();
 
 	virtual void StartPlay() override;
+
+private:
+	// Spawns an AFTExploreDirector for the carried story step when the map holds none (ftcore::storyDirectorNeeded).
+	void SpawnStoryDirector();
 };

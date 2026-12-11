@@ -239,9 +239,66 @@ TEST_CASE("an encounter's combat tag says which system it plays; untagged fights
         CHECK_FALSE(importEncounterTable(text, roster, table, &err));
         CHECK(err.find("encounters[0].combat") != std::string::npos);
     }
-    // The default line-up is always a Turns fight.
-    CHECK_FALSE(importEncounterTable(R"({"default": {"enemies": ["brute"], "combat": "arena"}})", roster, table, &err));
+    // The default block takes a combat too (the beta's every-fight-is-arena rule), spelled as exactly.
+    CHECK_FALSE(importEncounterTable(R"({"default": {"enemies": ["brute"], "combat": "Arena"}})", roster, table, &err));
     CHECK(err.find("default.combat") != std::string::npos);
+}
+
+TEST_CASE("the default block may name a combat and an arena stage; a fight with no row takes them") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    EncounterTable table;
+    std::string err;
+    std::vector<std::string> warnings;
+    REQUIRE_MESSAGE(importEncounterTable(R"({"default": {"enemies": ["brute"], "combat": "arena", "stage": "ring_a"},
+        "encounters": [{"scene": "S", "beat": 1, "enemies": ["shade"]}, {"scene": "S", "fight": "s_f2", "combat": "beat", "enemies": ["shade"]}]})",
+                                         roster, table, &err, &warnings),
+                    err);
+    CHECK(warnings.empty());
+    CHECK(table.fallbackTagged);
+    CHECK(table.fallbackCombat == CombatKind::Arena);
+    CHECK(table.fallbackStage == "ring_a");
+    CHECK(table.combatFor("S", 9, 0) == CombatKind::Arena);         // no row: the default's arena
+    CHECK(table.combatFor("S", 1, 0) == CombatKind::Rhythm);        // its own untagged row: Turns, as written
+    CHECK(table.combatFor("s_f2", "S", 3, 0) == CombatKind::Beat);  // by fight id
+    CHECK(table.combatFor("s_f9", "S", 9, 0) == CombatKind::Arena); // an unknown id, no row: the default
+
+    // Without default.combat, the old behaviour stays: Turns, untagged.
+    EncounterTable plain;
+    REQUIRE(importEncounterTable(R"({"default": {"enemies": ["brute"]}})", roster, plain, &err));
+    CHECK_FALSE(plain.fallbackTagged);
+    CHECK(plain.combatFor("S", 9, 0) == CombatKind::Rhythm);
+    CHECK(plain.fallbackStage.empty());
+
+    // A stage only with an arena default; a stage id as for rows.
+    for (const char* bad : {R"("combat": "rhythm", "stage": "ring_a")", R"("stage": "ring_a")", R"("combat": "arena", "stage": "Ring A")",
+                            R"("combat": "arena", "stage": "")"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(importEncounterTable(std::string(R"({"default": {"enemies": ["brute"], )") + bad + "}}", roster, table, &err));
+        CHECK(err.find("default.stage") != std::string::npos);
+    }
+}
+
+TEST_CASE("every stage an encounter table names must be an arena zone") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    ArenaZoneTable zones;
+    zones.zones.resize(1);
+    zones.zones[0].id = "ring_a";
+    EncounterTable table;
+    std::string err;
+    REQUIRE(importEncounterTable(R"({"default": {"enemies": ["brute"], "combat": "arena", "stage": "ring_a"},
+        "encounters": [{"scene": "S", "fight": "s_f1", "combat": "arena", "stage": "ring_a", "enemies": ["brute"]}]})",
+                                 roster, table, &err));
+    CHECK(encounterStagesKnown(table, zones, &err));
+    REQUIRE(importEncounterTable(R"({"default": {"enemies": ["brute"], "combat": "arena", "stage": "ring_z"}})", roster, table, &err));
+    CHECK_FALSE(encounterStagesKnown(table, zones, &err)); // the default stage is not a known zone: refused
+    CHECK(err.find("default.stage: no arena zone \"ring_z\"") != std::string::npos);
+    REQUIRE(importEncounterTable(R"({"default": {"enemies": ["brute"]},
+        "encounters": [{"scene": "S", "beat": 0, "combat": "arena", "stage": "ring_q", "enemies": ["brute"]}]})",
+                                 roster, table, &err));
+    CHECK_FALSE(encounterStagesKnown(table, zones, &err));
+    CHECK(err.find("encounters[0].stage") != std::string::npos);
 }
 
 TEST_CASE("an arena encounter may name its stage; only arena fights take one") {
@@ -364,7 +421,7 @@ TEST_CASE("Data/Battle loads and its default line-up is the demo's") {
     // Every listed entry resolves to a real line-up.
     for (const EncounterEntry& e : table.entries) {
         CHECK_FALSE(e.lineup.enemies.empty());
-        CHECK(&table.find(e.scene, e.beat, e.step) == &e.lineup);
+        CHECK(table.findFor(e.fight, e.scene, e.beat, e.step) == &e); // a fight-id row by its id, the rest by key
     }
 }
 
@@ -389,18 +446,19 @@ TEST_CASE("Data/Battle: the bosses' fights are tagged, the finals play Beat and 
         CAPTURE(e.step);
         bool boss = false;
         for (const std::uint32_t i : e.lineup.enemies) boss = boss || roster.enemies[i].stats.maxHp >= kBossHp;
-        const CombatKind kind = table.combatFor(e.scene, e.beat, e.step);
+        const CombatKind kind = table.combatFor(e.fight, e.scene, e.beat, e.step);
         CHECK(kind == e.combat);
         ++kinds[static_cast<std::size_t>(kind)];
         // Minor enemies are Turns, except a staged arena fight (a pack on an arena stage, 11-12 ruling).
-        if (e.stage.empty()) CHECK(boss == (kind != CombatKind::Rhythm));
+        // A row keyed by its fight id is the beta's (every fight an arena fight): it keeps no such rule.
+        if (e.stage.empty() && e.fight.empty()) CHECK(boss == (kind != CombatKind::Rhythm));
         else CHECK(kind == CombatKind::Arena);
         if (kind == CombatKind::Beat) CHECK(e.lineup.enemies.size() == 1); // a world's final: one boss
     }
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Beat)] == 3); // one final per world
-    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 15); // 13 in-world, 2 on stages (p04)
+    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 16); // 13 in-world, 2 on stages (p04), 1 keyed by fight id (p03)
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Rhythm)] == 24);
-    CHECK(table.combatFor("SC-NOPE", 0, 0) == CombatKind::Rhythm); // an unlisted fight plays the default, Turns
+    CHECK(table.combatFor("SC-NOPE", 0, 0) == CombatKind::Arena); // an unlisted fight plays the default block
 }
 
 namespace {
@@ -451,7 +509,9 @@ TEST_CASE("winning the story's fights in order levels the party about every four
     }
     PartyProgress progress;
     int prevLevel = 1, lastGain = 0, capAt = -1;
-    const int n = static_cast<int>(d.table.entries.size());
+    // The legacy table's fights, in its script order; rows keyed by a fight id belong to the newer script.
+    int n = 0;
+    for (const EncounterEntry& e : d.table.entries) n += e.fight.empty() ? 1 : 0;
     REQUIRE(n >= 30);
     for (int i = 0; i < n; ++i) {
         const AwardResult r = award(progress, encounterReward(d.roster, d.table.entries[static_cast<std::size_t>(i)].lineup));
@@ -909,4 +969,76 @@ TEST_CASE("every staged encounter names a stage in arenas.json and arena kinds i
         }
     }
     CHECK(staged >= 2); // p04's two stages
+}
+
+TEST_CASE("a row keyed by its fight id is found by that id, whatever the scene's beats") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    EncounterTable table;
+    std::string err;
+    std::vector<std::string> warnings;
+    REQUIRE_MESSAGE(importEncounterTable(R"({"default": {"enemies": ["brute"]}, "encounters": [
+        {"scene": "t03", "fight": "t03_f1", "combat": "arena", "enemies": ["brute"]},
+        {"scene": "t03", "beat": 0, "enemies": ["shade"]}]})",
+                                         roster, table, &err, &warnings),
+                    err);
+    CHECK(warnings.empty()); // `fight` is a known key
+    const EncounterEntry* byId = table.findFight("t03_f1");
+    REQUIRE(byId);
+    CHECK(byId->combat == CombatKind::Arena);
+    CHECK(byId->fight == "t03_f1");
+    CHECK(table.findFight("t03_f2") == nullptr);
+    CHECK(table.findFight("") == nullptr);
+    // The id wins wherever the beat moved to; with no id the old key is read, and a fight row is never one.
+    for (const std::uint32_t beat : {0u, 1u, 4u, 9u}) {
+        CAPTURE(beat);
+        CHECK(table.findFor("t03_f1", "t03", beat, 0) == byId);
+    }
+    REQUIRE(table.findEntry("t03", 0, 0));
+    CHECK(table.findEntry("t03", 0, 0)->fight.empty());
+    CHECK(table.findFor("", "t03", 0, 0) == table.findEntry("t03", 0, 0));
+    CHECK(table.findFor("t03_f9", "t03", 0, 0) == table.findEntry("t03", 0, 0)); // an unknown id: the old key
+    CHECK(table.findFor("", "t03", 1, 0) == nullptr);
+    CHECK(table.combatFor("t03", 1, 0) == CombatKind::Rhythm); // the fight row is not on (t03, 1, 0)
+}
+
+TEST_CASE("fight ids are refused when duplicated, malformed or given with a beat or a step") {
+    EnemyRoster roster;
+    REQUIRE(importEnemyRoster(kRoster, roster));
+    EncounterTable table;
+    std::string err;
+    const auto load = [&](const char* rows) {
+        return importEncounterTable(std::string(R"({"default": {"enemies": ["brute"]}, "encounters": [)") + rows + "]}",
+                                    roster, table, &err);
+    };
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "enemies": ["brute"]}, {"scene": "t", "fight": "t_f1", "enemies": ["shade"]})"));
+    CHECK(err.find("encounters[1].fight: duplicate fight id \"t_f1\"") != std::string::npos);
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "beat": 2, "enemies": ["brute"]})"));
+    CHECK(err.find("encounters[0].beat: a row keyed by its fight id takes no beat") != std::string::npos);
+    CHECK_FALSE(load(R"({"scene": "t", "fight": "t_f1", "step": 1, "enemies": ["brute"]})"));
+    CHECK(err.find("encounters[0].step") != std::string::npos);
+    for (const char* bad : {R"("T_F1")", R"("")", "3", R"("t f1")"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(load((std::string(R"({"scene": "t", "fight": )") + bad + R"(, "enemies": ["brute"]})").c_str()));
+        CHECK(err.find("encounters[0].fight: expected a fight id") != std::string::npos);
+    }
+    // Two fight rows of one scene, and a fight row beside an old row on beat 0: no clash.
+    CHECK(load(R"({"scene": "t", "fight": "t_f1", "enemies": ["brute"]}, {"scene": "t", "fight": "t_f2", "enemies": ["brute"]},
+                  {"scene": "t", "beat": 0, "enemies": ["brute"]})"));
+    CHECK(table.entries.size() == 3);
+}
+
+TEST_CASE("a beat's fight param gives each battle step its id in order") {
+    CHECK(fightIdAt("p03_f1", 0) == "p03_f1");
+    CHECK(fightIdAt("p03_f1", 1).empty());
+    CHECK(fightIdAt("p09_f1, p09_f2", 0) == "p09_f1");
+    CHECK(fightIdAt("p09_f1, p09_f2", 1) == "p09_f2");
+    CHECK(fightIdAt(" a ,b,  c ", 2) == "c");
+    CHECK(fightIdAt("a,,c", 1).empty());
+    CHECK(fightIdAt("", 0).empty());
+    if (!ftcore_test::allocHookInstalled()) return;
+    const auto before = ftcore_test::allocStats().count;
+    const std::string_view id = fightIdAt("p09_f1, p09_f2", 1);
+    CHECK(ftcore_test::allocStats().count == before);
+    CHECK(id == "p09_f2");
 }
