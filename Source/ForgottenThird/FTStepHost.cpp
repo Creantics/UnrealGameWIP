@@ -72,6 +72,31 @@ struct FStepOverride
 	std::string_view Start;
 };
 
+// The step's fight id (the beat's `fight` param, one id per battle step in step order) and its own place, for step
+// `StepIndex` of `Plan`, the runner's current beat. Every RouteStep call takes its two last arguments from here.
+struct FStepLookup
+{
+	std::string_view FightId;
+	FStepOverride Own;
+};
+
+FStepLookup LookupStep(const StoryRunner& Runner, const ftcore::GameplayPlan& Plan, uint32 StepIndex)
+{
+	FStepLookup Look;
+	Look.Own = FStepOverride{Runner.param("world"), Runner.param("start")};
+	if (StepIndex >= Plan.size() || ftcore::screenRoutesTo(Plan.step(StepIndex).screen) != GameplayScreen::Battle)
+	{
+		return Look;
+	}
+	uint32 Ordinal = 0;
+	for (uint32 I = 0; I < StepIndex; ++I)
+	{
+		Ordinal += ftcore::screenRoutesTo(Plan.step(I).screen) == GameplayScreen::Battle ? 1u : 0u;
+	}
+	Look.FightId = ftcore::fightIdAt(Runner.param("fight"), Ordinal);
+	return Look;
+}
+
 enum class EPlaced : uint8
 {
 	NoWorld, // the scene isn't placed in a big world
@@ -286,16 +311,8 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	const ftcore::StoryChain& Chain = GI.Chain;
 	const ftcore::GameplayStep& Step = Chain.current();
 	const ftcore::StoryPosition Pos = Runner.position();
-	// The step's fight id: the beat's `fight` param, one id per battle step in step order.
-	uint32 Ordinal = 0;
-	for (uint32 I = 0; I < Chain.step(); ++I)
-	{
-		Ordinal += ftcore::screenRoutesTo(Chain.plan().step(I).screen) == GameplayScreen::Battle ? 1u : 0u;
-	}
-	const std::string_view FightId = ftcore::screenRoutesTo(Step.screen) == GameplayScreen::Battle ? ftcore::fightIdAt(Runner.param("fight"), Ordinal)
-																								  : std::string_view();
-	const FStepOverride Own{Runner.param("world"), Runner.param("start")};
-	const FStepRoute Route = RouteStep(GI, Pos.scene, Pos.beat, Chain.step(), Step, FightId, Own);
+	const FStepLookup Look = LookupStep(Runner, Chain.plan(), Chain.step());
+	const FStepRoute Route = RouteStep(GI, Pos.scene, Pos.beat, Chain.step(), Step, Look.FightId, Look.Own);
 
 	FFTStoryCarry& Carry = GI.StoryCarry;
 	Carry = FFTStoryCarry();
@@ -520,7 +537,8 @@ bool FTStep::ContinueHere(const UObject* WorldContext)
 		return false; // the beat's last step: back to the story
 	}
 	const ftcore::StoryPosition Pos = Runner.position();
-	const FStepRoute Route = RouteStep(*GI, Pos.scene, Pos.beat, Peek.step(), Peek.current());
+	const FStepLookup Look = LookupStep(Runner, Peek.plan(), Peek.step());
+	const FStepRoute Route = RouteStep(*GI, Pos.scene, Pos.beat, Peek.step(), Peek.current(), Look.FightId, Look.Own);
 	const EFTStepHost Host = HostFor(Route.Screen, Route.Combat);
 	const FString Here = UGameplayStatics::GetCurrentLevelName(WorldContext, true);
 	if (Host == EFTStepHost::None || !Hosts->Has(Host) || (Host != EFTStepHost::Cutscene && Route.Map != Here))
