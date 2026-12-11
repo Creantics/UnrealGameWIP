@@ -7,6 +7,7 @@
 #include "AssetRegistry/IAssetRegistry.h"
 #include "FTAudioChecks.h"
 #include "FTAudioSubsystem.h"
+#include "FTGameInstance.h"
 #include "FTImportMaterials.h"
 #include "FTText.h"
 #include "Misc/FileHelper.h"
@@ -74,11 +75,12 @@ struct FValidator
 
 	void Voice()
 	{
-		const FString Dir = FPaths::ProjectDir() / TEXT("Data/Story");
+		// The story folder setting (StoryDir, as the game loads it), not a fixed repo folder.
+		const FString Dir = GetDefault<UFTGameInstance>()->StoryRoot();
 		FString StoryText;
 		if (!FFileHelper::LoadFileToString(StoryText, *(Dir / TEXT("story.json")), FFileHelper::EHashOptions::None, FILEREAD_Silent))
 		{
-			UE_LOG(LogForgottenThird, Display, TEXT("%s: voice: no Data/Story here; skipped."), GValidateTag);
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: voice: no story.json in %s; skipped."), GValidateTag, *Dir);
 			return;
 		}
 		const std::string Story = FT::ToUtf8(StoryText);

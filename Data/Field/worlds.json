@@ -9,6 +9,8 @@
      "sites": [{"district": 0, "tier": "entry"}, {"district": 4, "tier": "climax"}, {"district": 2, "tier": "major"}, {"district": 3, "tier": "major"}]}
   ],
   "scenes": [
+    {"scene": "p02", "world": "solhaven", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140.0, "yaw": 19.9}},
+    {"scene": "p03", "world": "solhaven", "district": 0, "start": {"x": -32.2, "y": 551.5, "z": 140.0, "yaw": 19.9}},
     {"scene": "SC-01-D1", "world": "solhaven", "district": 0},
     {"scene": "SC-02-F1", "world": "solhaven", "district": 1},
     {"scene": "SC-03-D1", "world": "solhaven", "district": 2},

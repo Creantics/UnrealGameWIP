@@ -137,6 +137,11 @@ struct WorldTable {
     FTCORE_API int findWorld(std::string_view idOrMap) const;
 };
 
+// A local setting "<world id>=<map>" (a git-ignored config line) names a world's grey map, over the table's own
+// `grey`: so a private map name never has to enter the shared worlds.json. False, with *why, when the line does not
+// read, names no world, or names a map that is a world's already.
+FTCORE_API bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why = nullptr);
+
 // The place a field step of `scene` plays (the beta rule: a scene with a start begins there). A step may name its
 // own world (`stepWorld`, a world id) and start (`stepStart`, "x,y,z,yaw"), for a scene that plays in two worlds;
 // each one it names wins over the scene's row. A step's own world takes the scene's start only when it is the

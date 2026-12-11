@@ -126,6 +126,20 @@ std::vector<std::string> checkUiTranslation(const UiTextTable& english, const Ui
     return issues;
 }
 
+std::size_t overlayUiText(UiTextTable& base, const UiTextTable& overlay, std::vector<std::string>* unknown) {
+    std::size_t replaced = 0;
+    for (const UiTextEntry& o : overlay.entries) {
+        const auto it = std::lower_bound(base.entries.begin(), base.entries.end(), o.key,
+                                         [](const UiTextEntry& e, const std::string& k) { return e.key < k; });
+        if (it != base.entries.end() && it->key == o.key) {
+            it->text = o.text;
+            ++replaced;
+        } else if (unknown) {
+            unknown->push_back(o.key);
+        }
+    }
+    return replaced;
+}
 UiTextTable pseudoLocalise(const UiTextTable& english) {
     UiTextTable out;
     out.culture = "pseudo";

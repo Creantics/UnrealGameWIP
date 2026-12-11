@@ -421,7 +421,7 @@ TEST_CASE("Data/Battle loads and its default line-up is the demo's") {
     // Every listed entry resolves to a real line-up.
     for (const EncounterEntry& e : table.entries) {
         CHECK_FALSE(e.lineup.enemies.empty());
-        CHECK(&table.find(e.scene, e.beat, e.step) == &e.lineup);
+        CHECK(table.findFor(e.fight, e.scene, e.beat, e.step) == &e); // a fight-id row by its id, the rest by key
     }
 }
 
@@ -446,18 +446,19 @@ TEST_CASE("Data/Battle: the bosses' fights are tagged, the finals play Beat and 
         CAPTURE(e.step);
         bool boss = false;
         for (const std::uint32_t i : e.lineup.enemies) boss = boss || roster.enemies[i].stats.maxHp >= kBossHp;
-        const CombatKind kind = table.combatFor(e.scene, e.beat, e.step);
+        const CombatKind kind = table.combatFor(e.fight, e.scene, e.beat, e.step);
         CHECK(kind == e.combat);
         ++kinds[static_cast<std::size_t>(kind)];
         // Minor enemies are Turns, except a staged arena fight (a pack on an arena stage, 11-12 ruling).
-        if (e.stage.empty()) CHECK(boss == (kind != CombatKind::Rhythm));
+        // A row keyed by its fight id is the beta's (every fight an arena fight): it keeps no such rule.
+        if (e.stage.empty() && e.fight.empty()) CHECK(boss == (kind != CombatKind::Rhythm));
         else CHECK(kind == CombatKind::Arena);
         if (kind == CombatKind::Beat) CHECK(e.lineup.enemies.size() == 1); // a world's final: one boss
     }
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Beat)] == 3); // one final per world
-    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 15); // 13 in-world, 2 on stages (p04)
+    CHECK(kinds[static_cast<std::size_t>(CombatKind::Arena)] == 16); // 13 in-world, 2 on stages (p04), 1 keyed by fight id (p03)
     CHECK(kinds[static_cast<std::size_t>(CombatKind::Rhythm)] == 24);
-    CHECK(table.combatFor("SC-NOPE", 0, 0) == CombatKind::Rhythm); // an unlisted fight plays the default, Turns
+    CHECK(table.combatFor("SC-NOPE", 0, 0) == CombatKind::Arena); // an unlisted fight plays the default block
 }
 
 namespace {
@@ -508,7 +509,9 @@ TEST_CASE("winning the story's fights in order levels the party about every four
     }
     PartyProgress progress;
     int prevLevel = 1, lastGain = 0, capAt = -1;
-    const int n = static_cast<int>(d.table.entries.size());
+    // The legacy table's fights, in its script order; rows keyed by a fight id belong to the newer script.
+    int n = 0;
+    for (const EncounterEntry& e : d.table.entries) n += e.fight.empty() ? 1 : 0;
     REQUIRE(n >= 30);
     for (int i = 0; i < n; ++i) {
         const AwardResult r = award(progress, encounterReward(d.roster, d.table.entries[static_cast<std::size_t>(i)].lineup));

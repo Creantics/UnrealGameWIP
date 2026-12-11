@@ -71,6 +71,13 @@ struct FFTStoryCarry
 	// enemy ids, comma-separated, as arena enemy kinds. Empty for every other step.
 	FString Stage;
 	FString Lineup;
+	// A battle step's fight id (the beat's `fight` param); empty when the beat names none.
+	FString FightId;
+	// Where the party stands when the step opens (the scene's or the step's `start`, worlds.json), in the engine frame
+	// (cm, ftcore::planStartToEngine): the step starts there, never at a district spawn and never after a walk.
+	bool bHasStart = false;
+	FVector StartAt = FVector::ZeroVector;
+	float StartYaw = 0.f;
 	bool bAutoPlay = false; // the screen plays itself (a headless hand-off run)
 	// The beat's `lose` param is "never" (a spar): a lost fight counts as won (ftcore::judgeStep). A
 	// screen may keep the lead standing instead; either way the story never retries it.
@@ -94,6 +101,19 @@ public:
 	// story.json and scenes/<id>.json. Relative paths are relative to the project folder.
 	UPROPERTY(Config, EditDefaultsOnly, BlueprintReadOnly, Category = "Story")
 	FString StoryDir = TEXT("Data/Story");
+
+	// Open each big world on its grey map (worlds.json `grey`, ftcore::WorldSpec::mapFor) where it has one. Off by
+	// default; a local Config/UserGame.ini turns it on.
+	UPROPERTY(Config, EditDefaultsOnly, BlueprintReadOnly, Category = "Story")
+	bool bGreyMaps = false;
+
+	// Local grey map names, "<world id>=<map>" each (ftcore::setGreyMap), over worlds.json's `grey`: a map name that
+	// stays out of the shared data (a git-ignored Config/UserGame.ini: +GreyMaps=<world id>=<map>).
+	UPROPERTY(Config, EditDefaultsOnly, BlueprintReadOnly, Category = "Story")
+	TArray<FString> GreyMaps;
+
+	// StoryDir as a full path (a relative one is under the project folder).
+	FString StoryRoot() const;
 
 	virtual void Init() override;
 

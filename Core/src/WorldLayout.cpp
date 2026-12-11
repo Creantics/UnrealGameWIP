@@ -88,6 +88,26 @@ int WorldTable::findWorld(std::string_view idOrMap) const {
     return -1;
 }
 
+bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why) {
+    const auto fail = [&](const char* text) {
+        if (why) *why = text;
+        return false;
+    };
+    const std::size_t eq = entry.find('=');
+    if (eq == std::string_view::npos) return fail("expected <world id>=<map>");
+    const std::string_view id = entry.substr(0, eq), map = entry.substr(eq + 1);
+    if (!worldName(id, true) || !worldName(map, false)) return fail("expected <world id>=<map>, letters, digits and _");
+    int index = -1;
+    for (std::size_t i = 0; i < table.worlds.size(); ++i)
+        if (table.worlds[i].id == id) index = static_cast<int>(i);
+    if (index < 0) return fail("no such world id");
+    const int other = table.findWorld(map);
+    if (other >= 0 && other != index) return fail("the map is another world's");
+    if (table.worlds[static_cast<std::size_t>(index)].map == map) return fail("the map is the world's own normal map");
+    table.worlds[static_cast<std::size_t>(index)].grey = std::string(map);
+    return true;
+}
+
 bool stepPlace(const WorldTable& table, std::string_view scene, std::string_view stepWorld, std::string_view stepStart,
                StepPlace& out, std::string* why) {
     out = StepPlace{};

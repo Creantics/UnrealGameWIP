@@ -22,6 +22,7 @@
 #include "FTStepHost.h"
 #include "FTText.h"
 
+#include "ftcore/ArenaLineup.h"
 #include "ftcore/WorldLayout.h"
 
 #include <cmath>
@@ -131,9 +132,14 @@ bool AFTArenaHost::LoadTables()
 bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, const FString& World, ftcore::ArenaDef& Def,
 	ftcore::ArenaZoneFit& Fit, std::string& ZoneId, FString& KitId) const
 {
-	const std::string WorldId = FT::ToUtf8(World);
+	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	const FFTStoryCarry* Carry = (GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
+	// A fight at a scene's start plays in a plain zone about the lead: the generated district's plaza is not on a
+	// map built from the world's own plan.
+	const bool bAtStart = Carry && Carry->bHasStart;
+	const std::string WorldId = bAtStart ? std::string() : FT::ToUtf8(World);
 	const AFTExploreDirector* Explore = ExploreDirector.Get();
-	const ftcore::WorldLayout* Layout = Explore ? Explore->GetWorldLayout() : nullptr;
+	const ftcore::WorldLayout* Layout = (Explore && !bAtStart) ? Explore->GetWorldLayout() : nullptr;
 
 	// The zone: the one arenas.json anchors on this district of this world, else the plaza's own, with the default
 	// zone's line-up; off a big world, a plain zone about the lead.
@@ -178,31 +184,24 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 		{
 			KitId = Id == WantId ? Want : KitId;
 		}
-		// The line-up: the zone's bosses, else the three-kind wave.
-		int32 Count = 0;
-		const auto Add = [&](const std::string& Kind)
+		// The line-up (route B, ftcore::pickArenaLineup): the story step's own, whole or not at all; else the zone's
+		// bosses, else the three-kind wave.
+		const std::string StepKinds = Carry ? FT::ToUtf8(Carry->Lineup) : std::string();
+		const ftcore::ArenaLineupPick Pick = ftcore::pickArenaLineup(StepKinds, Spec.bosses, kHostWave, Table.enemyIds,
+			static_cast<size_t>(UFTArenaRunner::MaxEnemies));
+		if (Pick.refusal != ftcore::LineupRefusal::None && Pick.from == ftcore::LineupFrom::Step)
 		{
-			for (size_t K = 0; K < Table.enemyIds.size() && Count < UFTArenaRunner::MaxEnemies; ++K)
-			{
-				if (Table.enemyIds[K] == Kind)
-				{
-					Def.enemies[static_cast<size_t>(Count)] = Table.enemies[K];
-					Def.enemyKind[static_cast<size_t>(Count)] = static_cast<uint8>(K);
-					++Count;
-					return;
-				}
-			}
-		};
-		if (Spec.bosses.empty())
-		{
-			for (const char* Kind : kHostWave)
-			{
-				Add(Kind);
-			}
+			UE_LOG(LogForgottenThird, Error, TEXT("Arena: the fight at %s beat %d step %d (fight id %s) is refused: its line-up %s (%s); it does not play."),
+				*Carry->Scene, Carry->Beat, Carry->Step, Carry->FightId.IsEmpty() ? TEXT("none") : *Carry->FightId,
+				*FT::ToFString(ftcore::lineupRefusalName(Pick.refusal)), *FT::ToFString(Pick.missing));
+			return false;
 		}
-		for (const std::string& Kind : Spec.bosses)
+		const int32 Count = static_cast<int32>(Pick.count);
+		for (int32 I = 0; I < Count; ++I)
 		{
-			Add(Kind);
+			const size_t K = Pick.kind[static_cast<size_t>(I)];
+			Def.enemies[static_cast<size_t>(I)] = Table.enemies[K];
+			Def.enemyKind[static_cast<size_t>(I)] = static_cast<uint8>(K);
 		}
 		if (Count > 0)
 		{
@@ -289,6 +288,14 @@ void AFTArenaHost::StartStepHere()
 	std::string ZoneId;
 	if (!BuildFight(*Body, District, WorldName, Setup.Def, Setup.Fit, ZoneId, Setup.KitId))
 	{
+		if (Carry)
+		{
+			// Never a story step left stranded in the district: it goes back as a refused step does.
+			UE_LOG(LogForgottenThird, Error, TEXT("Arena: no fight for the arena step at %s beat %d step %d (fight id %s); the step goes back."),
+				*Carry->Scene, Carry->Beat, Carry->Step, Carry->FightId.IsEmpty() ? TEXT("none") : *Carry->FightId);
+			FTStep::QuitToTitle(this, Carry->ReturnMap, TEXT("The arena host"));
+			return;
+		}
 		UE_LOG(LogForgottenThird, Warning, TEXT("Arena: no line-up for the arena step; the step is left undone."));
 		return;
 	}

@@ -35,4 +35,8 @@ bool parsePlanStart(std::string_view text, PlanStart& out) {
     return true;
 }
 
+bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepWorld, int directorsOnMap) {
+    return stepCarried && !stepDone && !stepWorld.empty() && directorsOnMap == 0;
+}
+
 } // namespace ftcore

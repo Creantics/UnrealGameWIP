@@ -33,4 +33,9 @@ FTCORE_API EngineStart planStartToEngine(const PlanStart& start, double side);
 // (a missing or extra number, a non-finite one, |yaw| over 360). No allocation.
 FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);
 
+// Whether a map opened for a story step must get an explore director at play (a grey map built without one, so
+// its field and in-world arena steps have a host): the step is carried and not done, it plays in a big world
+// (`stepWorld` set), and the map holds no director of its own. A map that holds one keeps it: never a second.
+FTCORE_API bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepWorld, int directorsOnMap);
+
 } // namespace ftcore

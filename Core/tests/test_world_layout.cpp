@@ -674,3 +674,29 @@ TEST_CASE("worlds: a field step plays at its own world and start when it names t
     CHECK_FALSE(stepPlace(t, "t02", "", "1,2", p, &why));
     CHECK(p.world == -1);
 }
+TEST_CASE("worlds: a map gets a runtime explore director only for a carried world step, and only when it has none") {
+    CHECK(storyDirectorNeeded(true, false, "town_a", 0));     // a grey map built with no director
+    CHECK_FALSE(storyDirectorNeeded(true, false, "town_a", 1)); // the map's own director stays the only one
+    CHECK_FALSE(storyDirectorNeeded(true, false, "town_a", 2));
+    CHECK_FALSE(storyDirectorNeeded(true, false, "", 0));      // a step off the big worlds (the Explore map)
+    CHECK_FALSE(storyDirectorNeeded(true, true, "town_a", 0)); // a step already done: back on the story map
+    CHECK_FALSE(storyDirectorNeeded(false, false, "town_a", 0)); // no story step
+}
+TEST_CASE("worlds: a local setting names a world's grey map") {
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    std::string why;
+    CHECK(setGreyMap(t, "spires=World_Grey_B_7", &why));
+    CHECK(t.worlds[1].mapFor(true) == "World_Grey_B_7");
+    CHECK(t.findWorld("World_Grey_B_7") == 1);
+    CHECK(setGreyMap(t, "town_a=World_Grey_A2", &why)); // over the table's own
+    CHECK(t.worlds[0].grey == "World_Grey_A2");
+    for (const char* bad : {"", "spires", "=World_X", "spires=", "nope=World_X", "spires=World X", "Spires=World_X", "spires=World_A",
+                            "spires=World_B"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(setGreyMap(t, bad, &why));
+        CHECK_FALSE(why.empty());
+    }
+    CHECK(t.worlds[1].grey == "World_Grey_B_7"); // a refused line changes nothing
+}

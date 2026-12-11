@@ -8,6 +8,7 @@
 #include "Misc/Paths.h"
 
 #include "ForgottenThird.h"
+#include "FTGameInstance.h"
 
 #include "ftcore/UiText.h"
 
@@ -44,6 +45,29 @@ bool LoadTable(const FString& CultureName, ftcore::UiTextTable& Out)
 	return true;
 }
 
+// The story folder's private overlay (ui_overlay.json beside story.json, ui.json's form): its keys replace the shipped
+// texts, so private strings (the party's real names) never enter the repo.
+void ApplyOverlay(ftcore::UiTextTable& Table)
+{
+	const FString Path = GetDefault<UFTGameInstance>()->StoryRoot() / TEXT("ui_overlay.json");
+	FString Text;
+	if (!FPaths::FileExists(Path) || !FFileHelper::LoadFileToString(Text, *Path))
+	{
+		return;
+	}
+	const FTCHARToUTF8 Utf8(*Text);
+	ftcore::UiTextTable Overlay;
+	std::string Error;
+	if (!ftcore::importUiText(std::string_view(Utf8.Get(), static_cast<size_t>(Utf8.Length())), Overlay, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("UiText: %s refused: %s"), *Path, UTF8_TO_TCHAR(Error.c_str()));
+		return;
+	}
+	std::vector<std::string> Unknown;
+	const size_t Replaced = ftcore::overlayUiText(Table, Overlay, &Unknown);
+	UE_LOG(LogForgottenThird, Display, TEXT("UiText: the story folder's overlay replaced %d strings (%d keys not in ui.json, ignored)."),
+		static_cast<int32>(Replaced), static_cast<int32>(Unknown.size()));
+}
 FUiTextStore& Store()
 {
 	static FUiTextStore* Instance = []
@@ -53,6 +77,7 @@ FUiTextStore& Store()
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("UiText: no English table; every string shows its key."));
 		}
+		ApplyOverlay(S->English);
 		FString Wanted;
 		if (!FParse::Value(FCommandLine::Get(), TEXT("-UiCulture="), Wanted))
 		{

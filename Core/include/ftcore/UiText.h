@@ -51,6 +51,11 @@ FTCORE_API std::vector<std::string> uiCultureChain(std::string_view culture);
 // texts whose {N} placeholders differ. Empty when it's complete.
 FTCORE_API std::vector<std::string> checkUiTranslation(const UiTextTable& english, const UiTextTable& other);
 
+// A private overlay (a story folder's ui_overlay.json, the same form): each of its keys that `base` has takes the
+// overlay's text. Keys `base` lacks are not added; they are listed in *unknown when given. Returns how many texts
+// it replaced.
+FTCORE_API std::size_t overlayUiText(UiTextTable& base, const UiTextTable& overlay, std::vector<std::string>* unknown = nullptr);
+
 // A pseudo-translation of English for testing layout and coverage: every ASCII letter accented,
 // the text padded by about a third and bracketed, placeholders untouched.
 FTCORE_API UiTextTable pseudoLocalise(const UiTextTable& english);
