@@ -1,5 +1,6 @@
 #include "ftcore/Encounter.h"
 
+#include "ftcore/ArenaZone.h"
 #include "ftcore/Json.h"
 
 #include <algorithm>
@@ -288,7 +289,25 @@ const EncounterLineup& EncounterTable::find(std::string_view scene, std::uint32_
 
 CombatKind EncounterTable::combatFor(std::string_view scene, std::uint32_t beat, std::uint32_t step) const {
     const EncounterEntry* e = findEntry(scene, beat, step);
-    return e ? e->combat : CombatKind::Rhythm;
+    return e ? e->combat : fallbackCombat;
+}
+
+CombatKind EncounterTable::combatFor(std::string_view fight, std::string_view scene, std::uint32_t beat,
+                                     std::uint32_t step) const {
+    const EncounterEntry* e = findFor(fight, scene, beat, step);
+    return e ? e->combat : fallbackCombat;
+}
+
+bool encounterStagesKnown(const EncounterTable& table, const ArenaZoneTable& zones, std::string* error) {
+    std::vector<std::string> errors;
+    if (!table.fallbackStage.empty() && !zones.find(table.fallbackStage))
+        errors.push_back("default.stage: no arena zone \"" + table.fallbackStage + "\"");
+    for (std::size_t i = 0; i < table.entries.size(); ++i) {
+        const EncounterEntry& e = table.entries[i];
+        if (!e.stage.empty() && !zones.find(e.stage))
+            errors.push_back("encounters[" + std::to_string(i) + "].stage: no arena zone \"" + e.stage + "\"");
+    }
+    return encFinish(errors, error);
 }
 
 bool importEnemyRoster(std::string_view json, EnemyRoster& out, std::string* error, std::vector<std::string>* warnings) {
@@ -412,10 +431,22 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
     if (!def.isObject()) {
         errors.push_back("default: expected an object");
     } else {
-        encUnknownKeys(def, "default", {"enemies", "tier", "combat"}, warnings);
-        if (def.has("combat")) errors.push_back("default.combat: the default line-up is a Turns fight; tag an encounter instead");
+        encUnknownKeys(def, "default", {"enemies", "tier", "combat", "stage"}, warnings);
         encLineup(def["enemies"], roster, "default.enemies", table.fallback, errors);
         encInt(def, "tier", table.fallback.tier, 0, kMaxTier, "default", errors);
+        const JsonValue combat = def["combat"];
+        if (!combat.isAbsent()) {
+            if (combat.isString() && parseCombatKind(combat.string(), table.fallbackCombat)) table.fallbackTagged = true;
+            else errors.push_back("default.combat: expected rhythm, arena or beat");
+        }
+        const JsonValue stage = def["stage"];
+        if (!stage.isAbsent()) {
+            table.fallbackStage = encStr(stage.string());
+            if (!stage.isString() || !encId(table.fallbackStage))
+                errors.push_back("default.stage: expected an arena stage id (lower-case letters, digits and _)");
+            else if (!table.fallbackTagged || table.fallbackCombat != CombatKind::Arena)
+                errors.push_back("default.stage: only an arena default (\"combat\": \"arena\") takes a stage");
+        }
     }
 
     const JsonValue list = root["encounters"];
