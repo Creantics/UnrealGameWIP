@@ -1,0 +1,7 @@
+{
+  "format": 1,
+  "title": "Fight check fixture",
+  "start": "t01",
+  "flags": [],
+  "chapters": [{"id": "c1", "title": "C", "scenes": ["t01", "t02", "t03"]}]
+}

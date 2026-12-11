@@ -63,6 +63,7 @@ add_library(ftcore STATIC
     src/Encounter.cpp
     src/FightRoute.cpp
     src/ArenaLineup.cpp
+    src/StoryFights.cpp
     src/Explore.cpp
     src/FieldGoals.cpp
     src/WorldLayout.cpp
@@ -432,6 +433,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_encounter.cpp
         tests/test_fight_route.cpp
         tests/test_arena_lineup.cpp
+        tests/test_story_fights.cpp
         tests/test_explore.cpp
         tests/test_field_goals.cpp
         tests/test_world_layout.cpp

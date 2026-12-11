@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "default": { "enemies": ["brute"] },
+  "encounters": [
+    { "scene": "t01", "fight": "t01_f1", "combat": "arena", "enemies": ["brute"] },
+    { "scene": "t01", "fight": "t01_f2", "combat": "arena", "enemies": ["brute", "brute"] },
+    { "scene": "t01", "fight": "t01_f3", "combat": "beat", "enemies": ["brute"] },
+    { "scene": "t02", "fight": "t02_f1", "combat": "arena", "stage": "ring_a", "enemies": ["brute"] }
+  ]
+}

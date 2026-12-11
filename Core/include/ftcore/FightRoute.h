@@ -82,4 +82,15 @@ FTCORE_API std::string_view fightWhereName(FightWhere where);
 // A short reason for a log line ("" for None).
 FTCORE_API std::string_view fightWhyText(FightWhy why);
 
+class StoryDatabase;
+struct WorldTable;
+
+// The whole story's fights, checked before play: every battle step of every gameplay beat names a fight id (its
+// beat's `fight` param, fightIdAt), that id has a row, the row's combat is arena or beat, and an arena row with no
+// stage is in a scene that `worlds` places; a beat with more fight ids than battle steps is a problem too. One line
+// per problem, ids only, is appended to `report`. Returns true when there is none. It does not catch an extra row
+// no step names, or two rows in the wrong order (the roster reconciliation does). Allocates.
+FTCORE_API bool checkStoryFights(const StoryDatabase& db, const EncounterTable& encounters, const WorldTable& worlds,
+                                 std::string& report);
+
 } // namespace ftcore

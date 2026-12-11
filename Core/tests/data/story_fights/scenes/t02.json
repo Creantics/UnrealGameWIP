@@ -1,0 +1,8 @@
+{
+  "id": "t02",
+  "title": "Two",
+  "beats": [
+    {"type": "gameplay", "kind": "CMB", "text": "[a staged fight]", "params": {"mode": "CMB", "fight": "t02_f1"}},
+    {"type": "line", "id": "t02_l1", "speaker": "A", "text": "two"}
+  ]
+}
