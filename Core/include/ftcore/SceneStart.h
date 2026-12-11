@@ -1,0 +1,36 @@
+#pragma once
+
+// Where a scene, or one field step of it, starts the party: a point and a facing in a world's plan frame, and
+// the one conversion of that frame to the engine's.
+//
+//   ftcore::PlanStart at{-32.2, 551.5, 140.0, 19.9};          // metres, x east, y north; yaw from east, ccw
+//   const ftcore::EngineStart e = ftcore::planStartToEngine(at, 1000.0);
+//   // e: X -53220 cm, Y -5150 cm, Z 14000 cm, yaw -19.9 (Unreal: X east, Y south, yaw clockwise)
+//
+// The plan frame is the massing tables' (ftcore::massingEnginePoint, MassingPlan.h): a square `side` metres across,
+// its south-west corner at (0, 0). The engine frame is centred on the square, Y points south, and a yaw turns
+// clockwise seen from above, so a plan facing becomes its negative. No allocation.
+
+#include "ftcore/Api.h"
+
+#include <string_view>
+
+namespace ftcore {
+
+struct PlanStart {
+    double x = 0.0, y = 0.0, z = 0.0; // metres, plan frame
+    double yaw = 0.0;                 // degrees counter-clockwise from east
+};
+
+struct EngineStart {
+    double x = 0.0, y = 0.0, z = 0.0; // centimetres, engine frame
+    double yaw = 0.0;                 // the engine's yaw, degrees, in (-180, 180]
+};
+
+FTCORE_API EngineStart planStartToEngine(const PlanStart& start, double side);
+
+// "x,y,z,yaw" (four numbers, spaces allowed around each) as a plan start. False, `out` untouched, on anything else
+// (a missing or extra number, a non-finite one, |yaw| over 360). No allocation.
+FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);
+
+} // namespace ftcore

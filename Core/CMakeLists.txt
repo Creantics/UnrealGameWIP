@@ -67,6 +67,7 @@ add_library(ftcore STATIC
     src/Explore.cpp
     src/FieldGoals.cpp
     src/WorldLayout.cpp
+    src/SceneStart.cpp
     src/Crowd.cpp
     src/NpcMemory.cpp
     src/NpcMemorySave.cpp
