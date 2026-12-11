@@ -6,6 +6,7 @@
 #include "ftcore/FieldGoals.h"
 #include "ftcore/GameplayPlan.h"
 #include "ftcore/Json.h"
+#include "ftcore/SceneStart.h"
 #include "ftcore/StoryRunner.h"
 #include "ftcore/WorldLayout.h"
 
@@ -572,6 +573,37 @@ TEST_CASE("worlds: a world's grey map opens in place of its map when asked") {
     refuses(R"({"id": "w1", "map": "World_W1", "grey": 3, "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
     refuses(R"({"id": "w1", "map": "World_W1", "grey": "World_W1", "style": "s", "side": 1000, "districts": 2})", "worlds[0].grey");
     refuses(R"({"id": "w1", "map": "World_W1", "grey": "World_W2", "style": "s", "side": 1000, "districts": 2})", "worlds[1].map");
+}
+
+TEST_CASE("worlds: a grey map built on a larger square converts its starts with that side") {
+    WorldTable t;
+    std::string err;
+    std::vector<std::string> warnings;
+    const char* text = R"J({"worlds": [
+        { "id": "towers_a", "map": "World_A", "grey": "World_Grey_A", "greySide": 4000, "style": "s", "side": 1000, "districts": 2 },
+        { "id": "town_b", "map": "World_B", "style": "s", "side": 1000, "districts": 2 }]})J";
+    REQUIRE_MESSAGE(importWorldTable(text, t, &err, &warnings), err);
+    CHECK(warnings.empty()); // `greySide` is a known key
+    CHECK(t.worlds[0].startSide() == doctest::Approx(4000.0));
+    CHECK(t.worlds[1].startSide() == doctest::Approx(1000.0)); // none given: the world's side
+    // The grey square's centre is the engine origin: a start there lands at 0, 0 (not 1500 m off, as with `side`).
+    const EngineStart c = planStartToEngine(PlanStart{2000.0, 2000.0, 5.0, 90.0}, t.worlds[0].startSide());
+    CHECK(c.x == doctest::Approx(0.0));
+    CHECK(c.y == doctest::Approx(0.0));
+    CHECK(c.z == doctest::Approx(500.0));
+    const EngineStart e = planStartToEngine(PlanStart{1927.3, 1404.9, 0.0, -22.0}, t.worlds[0].startSide());
+    CHECK(e.x == doctest::Approx(-7270.0));
+    CHECK(e.y == doctest::Approx(59510.0));
+
+    const auto refuses = [&](const char* value) {
+        const std::string row = std::string(R"({"worlds": [{"id": "w1", "map": "World_W1", "style": "s", "side": 1000, "districts": 2, "greySide": )") + value + "}]}";
+        CAPTURE(value);
+        CHECK_FALSE(importWorldTable(row, t, &err));
+        CHECK(err.find("worlds[0].greySide") != std::string::npos);
+    };
+    refuses("100");
+    refuses("9000");
+    refuses("\"4000\"");
 }
 
 TEST_CASE("worlds: a scene row may give the party's start; bad starts are refused") {

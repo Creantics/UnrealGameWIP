@@ -137,7 +137,7 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, const FS
 	if (Place.hasStart && GI.bGreyMaps && !World.grey.empty())
 	{
 		// A scene with a start begins there: no district spawn, and no overworld walk from the last world.
-		const ftcore::EngineStart At = ftcore::planStartToEngine(Place.start, World.side);
+		const ftcore::EngineStart At = ftcore::planStartToEngine(Place.start, World.startSide());
 		Route.bHasStart = true;
 		Route.StartAt = FVector(At.x, At.y, At.z);
 		Route.StartYaw = static_cast<float>(At.yaw);

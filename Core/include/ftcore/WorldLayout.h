@@ -94,9 +94,13 @@ struct WorldSpec {
     std::vector<std::string> story; // the script's world names this world plays
     std::vector<WorldSite> sites;   // empty, or one entry, one climax and any majors
     std::string grey;               // the world's grey map; empty: none
+    float greySide = 0.f;           // the plan square its grey map was built on (m); 0: `side`
 
     // The map the world opens on: its grey map when `greyMaps` and it has one, else `map`. No allocation.
     std::string_view mapFor(bool greyMaps) const { return greyMaps && !grey.empty() ? std::string_view(grey) : std::string_view(map); }
+    // The plan side a scene start converts with (SceneStart.h): starts are points of the grey map, which may have
+    // been built on a larger square than the world's own. No allocation.
+    double startSide() const { return greySide > 0.f ? greySide : side; }
 };
 
 struct WorldScene {

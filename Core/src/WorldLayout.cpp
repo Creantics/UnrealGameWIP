@@ -179,7 +179,7 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
             errors.push_back(path + ": expected an object");
             continue;
         }
-        worldUnknownKeys(j, path, {"id", "map", "style", "kind", "side", "seed", "districts", "combat", "story", "sites", "grey"},
+        worldUnknownKeys(j, path, {"id", "map", "style", "kind", "side", "seed", "districts", "combat", "story", "sites", "grey", "greySide"},
                          warnings);
         WorldSpec w;
         w.id = std::string(j["id"].string());
@@ -214,6 +214,14 @@ bool importWorldTable(std::string_view json, WorldTable& out, std::string* error
                              ".." + std::to_string(static_cast<int>(WorldSpec::kMaxSide)));
         else
             w.side = static_cast<float>(sd);
+        if (const JsonValue gs = j["greySide"]; !gs.isAbsent()) {
+            const double g = gs.number(-1.0);
+            if (!gs.isNumber() || !std::isfinite(g) || g < WorldSpec::kMinSide || g > WorldSpec::kMaxSide)
+                errors.push_back(path + ".greySide: expected a number in " + std::to_string(static_cast<int>(WorldSpec::kMinSide)) +
+                                 ".." + std::to_string(static_cast<int>(WorldSpec::kMaxSide)));
+            else
+                w.greySide = static_cast<float>(g);
+        }
         const JsonValue seed = j["seed"];
         if (!seed.isAbsent() && (!seed.isInteger() || seed.integer() < 0 || seed.integer() > 0xffffffffll))
             errors.push_back(path + ".seed: expected an integer in 0..4294967295");
