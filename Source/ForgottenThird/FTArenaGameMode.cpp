@@ -245,6 +245,20 @@ void AFTArenaGameMode::StartPlay()
 	// A staged story fight in a headless hand-off run plays itself, as the in-world host's does.
 	const FFTStoryCarry* Staged = StagedCarry();
 	bAutoPlay = !bIdle && (FParse::Param(Cmd, TEXT("ArenaAutoPlay")) || !ShotPrefix.IsEmpty() || (Staged && Staged->bAutoPlay));
+#if !UE_BUILD_SHIPPING
+	// -ArenaStoryIdle=<fight id> (a test flag, as the in-world host reads it): that staged story fight's first attempt plays
+	// idle, so it is lost (a retry plays as the run does). With -DefeatAskTest the defeat prompt shows and picks itself.
+	{
+		const UFTGameInstance* IdleGI = GetGameInstance<UFTGameInstance>();
+		FString IdleFight;
+		if (Staged && IdleGI && IdleGI->StepRetries == 0 && FParse::Value(Cmd, TEXT("ArenaStoryIdle="), IdleFight) && IdleFight == Staged->FightId)
+		{
+			bIdle = true;
+			bAutoPlay = false;
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: -ArenaStoryIdle: the fight %s plays idle on its first attempt."), *IdleFight);
+		}
+	}
+#endif
 	bStoryStaged = Staged != nullptr;
 	// Only a standalone fight may end the process; a story fight hands back to the story.
 	bQuitOnFinish = !bStoryStaged && FParse::Param(Cmd, TEXT("ArenaQuitOnFinish"));

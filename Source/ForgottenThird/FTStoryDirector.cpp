@@ -765,6 +765,7 @@ void AFTStoryDirector::ResumeFromCarry()
 		return;
 	case FTStep::EFinish::Next:
 	case FTStep::EFinish::Retry: // the chain is still on the lost fight: it opens again
+	case FTStep::EFinish::NextStage: // the chain is still on the fight: its next stage opens (GI->FightStage)
 		StartStep();
 		return;
 	case FTStep::EFinish::Resume:
@@ -833,6 +834,7 @@ bool AFTStoryDirector::BeginChain()
 	}
 	GI->Chain.begin(Plan);
 	GI->StepRetries = 0;
+	GI->FightStage = 0;
 	StartStep();
 	return true;
 }

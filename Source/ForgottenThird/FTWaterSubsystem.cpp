@@ -242,6 +242,34 @@ TStatId UFTWaterSubsystem::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UFTWaterSubsystem, STATGROUP_Tickables);
 }
 
+bool UFTWaterSubsystem::AddBody(const ftcore::WaterBody& Body)
+{
+	if (!Water)
+	{
+		Water = MakeUnique<ftcore::WaterBodies>();
+		Water->reset();
+	}
+	const bool bAdded = Water->add(Body);
+	bHasBodies = Water->count() > 0;
+	return bAdded;
+}
+
+bool UFTWaterSubsystem::RemoveLastBody()
+{
+	if (!Water || !Water->popBody())
+	{
+		return false;
+	}
+	bHasBodies = Water->count() > 0;
+	if (!bHasBodies)
+	{
+		// The tick stops with the last body: the view is dry from here.
+		SetView(false, 0.f, -1);
+		bUnder = false;
+		Depth = 0.f;
+	}
+	return true;
+}
 void UFTWaterSubsystem::ApplyTune()
 {
 #if UE_BUILD_SHIPPING

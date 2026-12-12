@@ -101,6 +101,8 @@ enum class EFinish : uint8
 	ResumeWon, // as Resume, on a beat whose `lose` is "branch": resume(1) sets its `sets` flag
 	ResumeLost, // a lost fight on a "branch" beat: the beat ends now and resume(0) sets its `sets` flag
 	Retry, // a lost fight: not counted, GI.Chain stays on the step and it opens again
+	NextStage, // a won stage of a fight in stages: not counted yet, GI.Chain stays on the step and it opens again on
+	           // its next stage (GI.FightStage); the won stage is the checkpoint
 	Failed, // not done, a lost fight past the autopilot's retries, or the story moved since the hand-off:
 	        // logged and counted as a warning, chain reset
 };

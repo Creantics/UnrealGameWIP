@@ -135,6 +135,11 @@ public:
 	virtual bool IsTickable() const override { return bHasBodies; }
 
 	bool HasBodies() const { return bHasBodies; }
+	// A body laid at run time (a story set piece's water, ftcore::setPieceWater), in the engine's frame, metres. False when
+	// the set is full or the body has no footprint.
+	bool AddBody(const ftcore::WaterBody& Body);
+	// Takes the last body added away again (the set piece's, when it ends). False when there is none.
+	bool RemoveLastBody();
 	// The world's water set; an empty one before it is made (never a null read).
 	const ftcore::WaterBodies& Bodies() const;
 	// The time the surfaces are read at (the world's seconds).

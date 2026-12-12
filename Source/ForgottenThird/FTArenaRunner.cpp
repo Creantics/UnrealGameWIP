@@ -726,11 +726,24 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 #endif
 	Fight.begin(Def, Fit.ring, Fit.playerStart, Fit.playerFacing, Seed);
 	GiveSpecials(); // begin clears them
+	KnockbacksLogged = 0;
+	{
+		// The lead's own attack kind (row 2.5): a strike, a shot or a bolt, and how far its heavy throws a body.
+		const ftcore::ArenaLeadAttack Kind = ftcore::arenaLeadAttack(Def.fighter.weapon);
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: lead kit %s attacks by %s (%s): light reach %.1f m%s; a heavy throws %.1f m."),
+			*Setup.KitId, UTF8_TO_TCHAR(ftcore::arenaLeadAttackName(Kind)), UTF8_TO_TCHAR(ftcore::arenaWeaponName(Def.fighter.weapon)),
+			Def.fighter.light[0].range,
+			Kind == ftcore::ArenaLeadAttack::Shot ? *FString::Printf(TEXT(", shot reach %.0f m"), Def.fighter.shot.range) : TEXT(""),
+			Def.fighter.heavy.knockback);
+	}
 	SessionLead = SessionLeadOf(Setup.Lead);
 	StartLead = SessionLead;
 	BeginSession();
 	BeginStoneBearer();
 	BeginKite();
+	BeginStoryBoss();
+	BeginWaves(false);
+	BeginFightRule();
 	BeginKindCrits();
 	InstallSessionHook();
 	SpawnFigures(Setup.Lead);
@@ -885,6 +898,7 @@ void UFTArenaRunner::End()
 	EndImpact();
 	EndStoneBearer();
 	EndKite();
+	StoryBossSlot = -1;
 	EndKindCrits();
 	for (int32 I = 0; I < MaxEnemies; ++I)
 	{
@@ -3528,7 +3542,21 @@ void UFTArenaRunner::StepFight()
 	}
 	const bool bAllyWasUp = Fight.allyHp() > 0; // the brain stations only a body up before and after the step
 	PressSpecial(In);
+	if (FightRule.byHand())
+	{
+		In.aim = false; // by hand: no aimed shot, the gun's light is the kit's own chain
+	}
+	WavesBeforeTick(); // a wave due comes in before the step, its bodies at their starts
 	const ftcore::ArenaOutput& Out = Fight.tick(StepSeconds, In, Bodies);
+	StoryBossAfterTick(In, Out);
+	FightRuleAfterTick(Out);
+	WavesAfterTick();
+	if (Fight.stats().knockbacks > KnockbacksLogged && KnockbacksLogged < 3)
+	{
+		KnockbacksLogged = Fight.stats().knockbacks;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: a heavy blow throws an enemy back %.1f m at %.1f s (%d this fight)."),
+			Def.fighter.heavy.knockback, Fight.time(), KnockbacksLogged);
+	}
 	// The press tick or the cut back: the performer put where Core says, and no step (no separation push) this tick.
 	const bool bSpecialPut = AfterSpecialTick(Out);
 	ReportFightSpends(Out);
@@ -7368,7 +7396,15 @@ void UFTArenaRunner::Restart()
 	{
 		BeginHallucination();
 	}
-	Fight.restart();
+	if (WaveAt > 0)
+	{
+		Fight.restart(FirstWave); // a later wave is in: the first wave's kinds come back with its slots
+	}
+	else
+	{
+		Fight.restart();
+	}
+	BeginWaves(true); // the first wave's slots and figures again (Core's are back), before anything reads Def
 	if (bStoryFight)
 	{
 		// The story's fight again from its start, bound or not: the last attempt's story writes roll back to the
@@ -7407,6 +7443,8 @@ void UFTArenaRunner::Restart()
 		SplitBossCarried(false);
 	}
 	BeginKite();
+	BeginStoryBoss();
+	BeginFightRule();
 	BeginKindCrits();
 	InstallSessionHook();
 	bResultLogged = false;
@@ -8240,6 +8278,407 @@ void UFTArenaRunner::BeginKite()
 	KiteLogged = Kite.GetNoteTotal();
 	UE_LOG(LogForgottenThird, Display, TEXT("Arena: kite in slot %d: %d weak point(s), socket %s."), KiteSlot,
 		static_cast<int32>(Kite.GetWeakPoints().points.size()), UTF8_TO_TCHAR(FFTKiteHost::WeakPointSocket));
+}
+
+void UFTArenaRunner::BeginStoryBoss()
+{
+	StoryBossSlot = -1;
+	bStoryBossOverLogged = false;
+	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
+	const FString Id = GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena ? GI->StoryCarry.BossScript : FString();
+	if (Id.IsEmpty() || Def.enemyCount < 1)
+	{
+		return;
+	}
+	if (Id != StoryBossId)
+	{
+		StoryBossId.Reset();
+		const FString Rel = FString::Printf(TEXT("Data/Battle/boss_script/%s.json"), *Id);
+		TArray<uint8> Bytes;
+		std::string LoadError;
+		std::vector<std::string> Warnings;
+		if (!FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectDir() / Rel)))
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: couldn't read %s; the boss fights on its stand-in moves only."), *Rel);
+			return;
+		}
+		if (!ftcore::importBossScript(FT::BytesAsText(Bytes), StoryBossDef, &LoadError, &Warnings))
+		{
+			// The loader's errors name paths and keys only.
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: %s refused; the boss fights on its stand-in moves only:\n%s"), *Rel, *FT::ToFString(LoadError));
+			return;
+		}
+		for (const std::string& W : Warnings)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: boss script %s: %s"), *Id, *FT::ToFString(W));
+		}
+		StoryBossId = Id;
+	}
+	if (!StoryBoss.reset(StoryBossDef, static_cast<double>(Fight.time()), Fight.enemyHp(0)))
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Arena: boss script %s didn't start (hp %d); the boss fights on its stand-in moves only."), *Id, Fight.enemyHp(0));
+		return;
+	}
+	StoryBossSlot = 0;
+	FString Rules;
+	for (uint8 R = 0; R < ftcore::kBossRuleKinds; ++R)
+	{
+		if (StoryBossDef.rules.has(static_cast<ftcore::BossRule>(R)))
+		{
+			Rules += (Rules.IsEmpty() ? TEXT("") : TEXT(", ")) + FString(UTF8_TO_TCHAR(ftcore::bossRuleName(static_cast<ftcore::BossRule>(R))));
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s loaded for slot 0: %d moves, %d phases, rules: %s."), *Id,
+		static_cast<int32>(StoryBossDef.moveCount), static_cast<int32>(StoryBossDef.phaseCount), Rules.IsEmpty() ? TEXT("none") : *Rules);
+}
+
+void UFTArenaRunner::StoryBossAfterTick(const ftcore::ArenaInput& In, const ftcore::ArenaOutput& Out)
+{
+	if (StoryBossSlot < 0 || !StoryBoss.valid())
+	{
+		return;
+	}
+	const size_t Slot = static_cast<size_t>(StoryBossSlot);
+	ftcore::StoryBossTick T;
+	T.t = static_cast<double>(Fight.time());
+	T.bossHp = Fight.enemyHp(Slot);
+	T.lead = Bodies.player;
+	T.partner = Bodies.ally;
+	T.hasPartner = Fight.allyHp() > 0;
+	T.centre = Fit.ring.centre;
+	T.autoplay = bAutoPlay;
+	for (const ftcore::ArenaEvent& E : Out.events)
+	{
+		if (E.type == ftcore::ArenaEventType::AttackStarted && E.source == ftcore::kArenaPlayer)
+		{
+			T.leadMove = E.move;
+		}
+	}
+	if (In.guard)
+	{
+		T.leadCounters = static_cast<uint16>(T.leadCounters | ftcore::bossCounterBit(ftcore::BossCounter::Guard));
+	}
+	if (In.dodge || In.jump)
+	{
+		T.leadCounters = static_cast<uint16>(T.leadCounters | ftcore::bossCounterBit(ftcore::BossCounter::Dodge));
+	}
+	if (In.light || In.heavy)
+	{
+		T.leadCounters = static_cast<uint16>(T.leadCounters | ftcore::bossCounterBit(ftcore::BossCounter::Strike) | ftcore::bossCounterBit(ftcore::BossCounter::StrikeOnCount));
+	}
+	const ftcore::StoryBossOut& O = StoryBoss.tick(T);
+	if (Fight.enemyHpFloor(Slot) != O.hpFloor)
+	{
+		Fight.setEnemyHpFloor(Slot, O.hpFloor);
+	}
+	// A rule's hit: a twentieth of the lead's hp each, never the last (Core keeps one).
+	for (int32 H = 0; H < O.leadHits && !Fight.over(); ++H)
+	{
+		Fight.ruleHurt(0.05f);
+	}
+	for (const ftcore::BossEvent& E : O.events)
+	{
+		if (E.type == ftcore::BossEventType::PhaseChanged)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d of %d at %.1f s."), *StoryBossId, E.value + 1,
+				static_cast<int32>(StoryBossDef.phaseCount), E.at);
+		}
+	}
+	for (uint8 R = 0; R < ftcore::kBossRuleKinds; ++R)
+	{
+		if (O.newlySeen & ftcore::bossRuleBit(static_cast<ftcore::BossRule>(R)))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss rule %s seen (%s) at %.1f s."),
+				UTF8_TO_TCHAR(ftcore::bossRuleName(static_cast<ftcore::BossRule>(R))), *StoryBossId, T.t);
+		}
+	}
+	for (uint8 M = 0; M < ftcore::kStoryBossMarks; ++M)
+	{
+		if (O.newMarks & ftcore::storyBossMarkBit(static_cast<ftcore::StoryBossMark>(M)))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss mark %s seen (%s) at %.1f s."),
+				UTF8_TO_TCHAR(ftcore::storyBossMarkName(static_cast<ftcore::StoryBossMark>(M))), *StoryBossId, T.t);
+		}
+	}
+	if (O.lost)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: the one the party keeps fell; the script starts again."), *StoryBossId);
+		StoryBoss.reset(StoryBossDef, T.t, Fight.enemyHp(Slot));
+	}
+	if (O.over && !bStoryBossOverLogged)
+	{
+		bStoryBossOverLogged = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s over at %.1f s (%s): the boss can fall."), *StoryBossId, T.t,
+			StoryBoss.script().ended() ? TEXT("its offer answered") : TEXT("its clock ran out"));
+	}
+}
+
+void UFTArenaRunner::BeginFightRule()
+{
+	FightRule.reset(ftcore::FightRuleDef{});
+	FightRuleFight.Reset();
+	bFightRuleSeenLogged = false;
+	bFightRuleKeptUp = false;
+	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
+	if (!GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
+	{
+		return;
+	}
+	const ftcore::EncounterEntry* Row = GI->GetEncounters().findFight(FT::ToUtf8(GI->StoryCarry.FightId));
+	if (!Row || Row->rule.kind == ftcore::FightRuleKind::None)
+	{
+		return;
+	}
+	FightRule.reset(Row->rule);
+	FightRuleFight = GI->StoryCarry.FightId;
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: fight rule %s for %s (hits %d, seconds %.0f, ward %d)."),
+		UTF8_TO_TCHAR(ftcore::fightRuleName(FightRule.kind())), *FightRuleFight, Row->rule.hits, Row->rule.seconds, Row->rule.wardHp);
+}
+
+void UFTArenaRunner::BeginWaves(bool bRestart)
+{
+	if (bRestart && WaveAt > 0)
+	{
+		const ftcore::ArenaDef Old = Def;
+		Def.enemies = FirstWave.enemies;
+		Def.enemyKind = FirstWave.enemyKind;
+		Def.enemyCount = FirstWave.enemyCount;
+		RefitWaveFigures(Old);
+	}
+	WaveAt = 0;
+	WaveDueAt = -1.0;
+	bWavesOverLogged = false;
+	if (bRestart)
+	{
+		return; // the count is the fight's own (Core holds it back again)
+	}
+	WaveCount = 0;
+	WaveFoes = 0;
+	WaveText.clear();
+	WaveFight.Reset();
+	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
+	if (!GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
+	{
+		return;
+	}
+	const ftcore::EncounterEntry* Row = GI->GetEncounters().findFight(FT::ToUtf8(GI->StoryCarry.FightId));
+	if (!Row || Row->waves.empty())
+	{
+		return;
+	}
+	if (!ftcore::waveIds(GI->GetRoster(), Row->waves, WaveText) || Table.enemyIds.empty())
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Arena: %s's later waves can't play (%s); it is one wave."), *GI->StoryCarry.FightId,
+			Table.enemyIds.empty() ? TEXT("no arena table") : TEXT("a wave names no roster enemy"));
+		WaveText.clear();
+		return;
+	}
+	WaveCount = static_cast<int32>(ftcore::lineupWaveCount(WaveText));
+	WaveFight = GI->StoryCarry.FightId;
+	WaveFoes = static_cast<int32>(Def.enemyCount);
+	for (const ftcore::EncounterLineup& W : Row->waves)
+	{
+		WaveFoes += static_cast<int32>(W.enemies.size());
+	}
+	Fight.setWavesHeld(static_cast<uint8>(WaveCount));
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: %s comes in %d waves, %d foes in all: the first of %d, then %s."), *WaveFight,
+		WaveCount + 1, WaveFoes, static_cast<int32>(Def.enemyCount), UTF8_TO_TCHAR(WaveText.c_str()));
+}
+
+void UFTArenaRunner::WavesBeforeTick()
+{
+	if (WaveDueAt < 0.0 || static_cast<double>(Fight.time()) < WaveDueAt)
+	{
+		return;
+	}
+	WaveDueAt = -1.0;
+	if (Fight.waveCleared())
+	{
+		BringNextWave();
+	}
+}
+
+void UFTArenaRunner::WavesAfterTick()
+{
+	if (WaveCount <= 0)
+	{
+		return;
+	}
+	if (WaveAt < WaveCount && WaveDueAt < 0.0 && Fight.waveCleared())
+	{
+		// The last of a wave fell this step: its events and figures are this step's; the next wave comes in a second on.
+		WaveDueAt = static_cast<double>(Fight.time()) + 1.0;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: wave %d of %d of %s down at %.1f s; the next comes in 1 s."), WaveAt + 1,
+			WaveCount + 1, *WaveFight, Fight.time());
+		return;
+	}
+	if (!bWavesOverLogged && Fight.phase() == ftcore::ArenaPhase::Victory)
+	{
+		bWavesOverLogged = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: %s: all %d waves down at %.1f s (%d foes)."), *WaveFight, WaveAt + 1,
+			Fight.time(), WaveFoes);
+	}
+}
+
+void UFTArenaRunner::BringNextWave()
+{
+	const std::string_view One = ftcore::lineupWave(WaveText, static_cast<size_t>(WaveAt));
+	static const std::vector<std::string> NoBosses;
+	const ftcore::ArenaLineupPick Pick = ftcore::pickArenaLineup(One, NoBosses, {}, Table.enemyIds, static_cast<size_t>(MaxEnemies));
+	ftcore::ArenaDef Wave = Def;
+	for (uint8 I = 0; I < Pick.count; ++I)
+	{
+		Wave.enemies[I] = Table.enemies[Pick.kind[I]];
+		Wave.enemyKind[I] = Pick.kind[I];
+	}
+	Wave.enemyCount = Pick.count;
+	const FString Ids = UTF8_TO_TCHAR(std::string(One).c_str());
+	if (Pick.refusal != ftcore::LineupRefusal::None || !Fight.nextWave(Wave))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Arena: wave %d of %d of %s (%s) can't come in (%s); the fight is won on the wave before."),
+			WaveAt + 2, WaveCount + 1, *WaveFight, *Ids,
+			Pick.refusal != ftcore::LineupRefusal::None ? UTF8_TO_TCHAR(std::string(ftcore::lineupRefusalName(Pick.refusal)).c_str()) : TEXT("the fight refused it"));
+		WaveCount = WaveAt;
+		Fight.setWavesHeld(0);
+		return;
+	}
+	if (WaveAt == 0)
+	{
+		FirstWave = Def;
+	}
+	const ftcore::ArenaDef Old = Def;
+	Def.enemies = Fight.def().enemies;
+	Def.enemyKind = Fight.def().enemyKind;
+	Def.enemyCount = Fight.def().enemyCount;
+	++WaveAt;
+	RefitWaveFigures(Old);
+	for (int32 I = 0; I < static_cast<int32>(Fight.enemyCount()) && I < MaxEnemies; ++I)
+	{
+		Bodies.enemies[static_cast<size_t>(I)] = Fight.enemyStart(static_cast<size_t>(I));
+		PrevBodies.enemies[static_cast<size_t>(I)] = Bodies.enemies[static_cast<size_t>(I)];
+		ResetWaveSlot(I);
+	}
+	AllyTargetDeadLast = -1;
+	BeginKindCrits(); // the new kinds' weak points, and the hooks again in a restart's order
+	InstallSessionHook();
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: wave %d of %d of %s in at %.1f s: %d foes (%s)."), WaveAt + 1, WaveCount + 1,
+		*WaveFight, Fight.time(), static_cast<int32>(Pick.count), *Ids);
+}
+
+void UFTArenaRunner::ResetWaveSlot(int32 I)
+{
+	// A slot's own state as PutBodiesAtStart leaves it: a new foe stands there.
+	ActiveSince[I] = -1e9;
+	EnemyHitTime[I] = -1e9;
+	LastPart[I] = 0;
+	SkinClip[I] = -2;
+	SkinSince[I] = -1e9;
+	HitSince[I] = -1e9;
+	WalkSpeed[I] = 0.f;
+	bWalking[I] = false;
+	bRunning[I] = false;
+	WalkPhase[I] = 0.0;
+	bKneeling[I] = false;
+	KneelSince[I] = 0.0;
+	UpAt[I] = 0.0;
+	UpOwedUntil[I] = -1e9;
+	RecoilPending[I] = -1;
+	RecoilSince[I] = 0.0;
+	bRecoilDown[I] = false;
+}
+
+void UFTArenaRunner::RefitWaveFigures(const ftcore::ArenaDef& Old)
+{
+	// A slot whose kind changes (or that had no figure) gets a fresh figure in its kind's skin, tied to pose after the
+	// fight's ticker as SpawnFigures ties them; the others stand up as they do on a restart. Slots past the wave's count
+	// are hidden.
+	UWorld* World = GetWorld();
+	AActor* Ticker = Cast<AActor>(GetOuter());
+	for (int32 I = 0; I < MaxEnemies; ++I)
+	{
+		const size_t Slot = static_cast<size_t>(I);
+		const bool bIn = I < static_cast<int32>(Def.enemyCount);
+		const bool bChanged = bIn && (Slot >= Old.enemyCount || Old.enemyKind[Slot] != Def.enemyKind[Slot] || !EnemyFigures[I]);
+		if (bChanged && bFiguresSpawned && World)
+		{
+			if (AFTArenaFighter* Gone = EnemyFigures[I].Get())
+			{
+				Gone->Destroy();
+			}
+			Skins[I] = FFTArenaSkin(); // LoadSkin keeps the old skin for a kind with none
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			AFTArenaFighter* Enemy = World->SpawnActor<AFTArenaFighter>(AFTArenaFighter::StaticClass(), FTransform::Identity, Params);
+			EnemyFigures[I] = Enemy;
+			if (Enemy)
+			{
+				const uint8 Kind = Def.enemyKind[Slot];
+				const FLinearColor& Color = kArenaKindColors[(Kind == ftcore::kArenaNoKind ? 0 : Kind) % 6];
+				Enemy->Setup(false, Def.enemies[Slot].bodyRadius, Color, ftcore::arenaEnemyHeight(Def.enemies[Slot]));
+				LoadSkin(I);
+				if (Ticker)
+				{
+					Enemy->PoseAfter(Ticker);
+				}
+			}
+		}
+		if (AFTArenaFighter* Figure = EnemyFigures[I].Get())
+		{
+			Figure->SetActorHiddenInGame(!bIn);
+			if (bIn)
+			{
+				Figure->ResetFeet();
+			}
+		}
+	}
+}
+
+void UFTArenaRunner::FightRuleAfterTick(const ftcore::ArenaOutput& Out)
+{
+	if (!FightRule.active())
+	{
+		return;
+	}
+	ftcore::FightRuleTick T;
+	T.dt = StepSeconds;
+	for (const ftcore::ArenaEvent& E : Out.events)
+	{
+		if (E.type == ftcore::ArenaEventType::Hit && E.source == ftcore::kArenaPlayer && E.target < Def.enemyCount)
+		{
+			++T.leadBlows;
+		}
+		if (E.type == ftcore::ArenaEventType::AllyHit)
+		{
+			T.wardDamage += FMath::Max(0, E.amount);
+		}
+	}
+	const ftcore::FightRuleEnd RuleEnd = FightRule.tick(T);
+	if (FightRule.seen() && !bFightRuleSeenLogged)
+	{
+		bFightRuleSeenLogged = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: fight rule %s seen (%s) at %.1f s."), UTF8_TO_TCHAR(ftcore::fightRuleName(FightRule.kind())),
+			*FightRuleFight, Fight.time());
+	}
+	const bool bKeep = FightRule.keepFoesUp() && !Fight.over();
+	if (bKeep != bFightRuleKeptUp)
+	{
+		bFightRuleKeptUp = bKeep;
+		for (size_t I = 0; I < static_cast<size_t>(Def.enemyCount); ++I)
+		{
+			if (static_cast<int32>(I) != StoryBossSlot)
+			{
+				Fight.setEnemyHpFloor(I, bKeep ? 1 : 0);
+			}
+		}
+	}
+	if (RuleEnd != ftcore::FightRuleEnd::None && !Fight.over())
+	{
+		const bool bWon = RuleEnd == ftcore::FightRuleEnd::Won;
+		Fight.ruleEnd(bWon);
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: fight rule %s ends %s %s at %.1f s (blows %d, ward %d)."),
+			UTF8_TO_TCHAR(ftcore::fightRuleName(FightRule.kind())), *FightRuleFight, bWon ? TEXT("won") : TEXT("lost"), Fight.time(),
+			FightRule.blows(), FightRule.ward());
+	}
 }
 
 void UFTArenaRunner::EndKite()

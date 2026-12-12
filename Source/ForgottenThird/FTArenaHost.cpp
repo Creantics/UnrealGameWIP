@@ -136,10 +136,11 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 	ftcore::ArenaZoneFit& Fit, std::string& ZoneId, FString& KitId) const
 {
 	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
-	const FFTStoryCarry* Carry = (GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
+	// A field patrol's fight is no story step's.
+	const FFTStoryCarry* Carry = (!bFieldFight && GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
 	// A fight at a scene's start plays in a plain zone about the lead: the generated district's plaza is not on a
-	// map built from the world's own plan.
-	const bool bAtStart = Carry && Carry->bHasStart;
+	// map built from the world's own plan. So does a field patrol's, where the guard caught the lead.
+	const bool bAtStart = bFieldFight || (Carry && Carry->bHasStart);
 	const std::string WorldId = bAtStart ? std::string() : FT::ToUtf8(World);
 	const AFTExploreDirector* Explore = ExploreDirector.Get();
 	const ftcore::WorldLayout* Layout = (Explore && !bAtStart) ? Explore->GetWorldLayout() : nullptr;
@@ -189,9 +190,15 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 		}
 		// The line-up (route B, ftcore::pickArenaLineup): the story step's own, whole or not at all; else the zone's
 		// bosses, else the three-kind wave.
-		const std::string StepKinds = Carry ? FT::ToUtf8(Carry->Lineup) : std::string();
+		const std::string StepKinds = bFieldFight ? FT::ToUtf8(FieldLineup) : (Carry ? FT::ToUtf8(Carry->Lineup) : std::string());
 		const ftcore::ArenaLineupPick Pick = ftcore::pickArenaLineup(StepKinds, Spec.bosses, kHostWave, Table.enemyIds,
 			static_cast<size_t>(UFTArenaRunner::MaxEnemies));
+		if (Pick.refusal != ftcore::LineupRefusal::None && Pick.from == ftcore::LineupFrom::Step && !Carry)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Arena: the field patrol's fight is refused: its line-up %s (%s); it does not play."),
+				*FT::ToFString(ftcore::lineupRefusalName(Pick.refusal)), *FT::ToFString(Pick.missing));
+			return false;
+		}
 		if (Pick.refusal != ftcore::LineupRefusal::None && Pick.from == ftcore::LineupFrom::Step)
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("Arena: the fight at %s beat %d step %d (fight id %s) is refused: its line-up %s (%s); it does not play."),
@@ -246,6 +253,32 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 	return true;
 }
 
+void AFTArenaHost::StartFieldFight(const FString& Lineup)
+{
+	if (bFighting)
+	{
+		// The director waits on the fight's end: tell it this one won't play, so the walk is not held for good.
+		UE_LOG(LogForgottenThird, Error, TEXT("Arena: a field patrol's fight began while a fight was on; it does not play."));
+		if (AFTExploreDirector* Director = ExploreDirector.Get())
+		{
+			Director->FieldFightEnded(false, true);
+		}
+		return;
+	}
+	bFieldFight = true;
+	FieldLineup = Lineup;
+	StartStepHere();
+	if (!bFighting && bFieldFight)
+	{
+		// Nothing could be fought: the director opens the way (with an error) rather than leave the walk held.
+		bFieldFight = false;
+		if (AFTExploreDirector* Director = ExploreDirector.Get())
+		{
+			Director->FieldFightEnded(false, true);
+		}
+	}
+}
+
 void AFTArenaHost::StartStepHere()
 {
 	if (bFighting)
@@ -256,7 +289,9 @@ void AFTArenaHost::StartStepHere()
 	bFinished = false;
 	UWorld* World = GetWorld();
 	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
-	const FFTStoryCarry* Carry = (GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
+	// The story step this map holds; a field patrol's fight plays during it but is not it.
+	const FFTStoryCarry* Story = (GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
+	const FFTStoryCarry* Carry = bFieldFight ? nullptr : Story;
 	bHasStep = Carry != nullptr;
 	APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
 	AFTExploreCharacter* Body = Cast<AFTExploreCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
@@ -309,7 +344,7 @@ void AFTArenaHost::StartStepHere()
 	const int32 LeadIndex = Body->GetLeadIndex();
 	Setup.Lead = Body->PartyLooks.IsValidIndex(LeadIndex) ? &Body->PartyLooks[LeadIndex] : nullptr;
 	const TCHAR* Cmd = FCommandLine::Get();
-	Setup.bAutoPlay = (Carry && Carry->bAutoPlay) || FParse::Param(Cmd, TEXT("ArenaAutoPlay"));
+	Setup.bAutoPlay = (Story && Story->bAutoPlay) || FParse::Param(Cmd, TEXT("ArenaAutoPlay"));
 	Setup.bIdle = !Setup.bAutoPlay && FParse::Param(Cmd, TEXT("ArenaIdle"));
 #if !UE_BUILD_SHIPPING
 	// -ArenaStoryIdle=<fight id> (a test flag): that story fight's first attempt plays idle, so it is lost (a retry plays
@@ -323,7 +358,7 @@ void AFTArenaHost::StartStepHere()
 	}
 #endif
 	// Only a standalone fight may end the process; a story step hands back to the story.
-	Setup.bQuitOnFinish = !Carry && FParse::Param(Cmd, TEXT("ArenaQuitOnFinish"));
+	Setup.bQuitOnFinish = !Story && FParse::Param(Cmd, TEXT("ArenaQuitOnFinish"));
 	Setup.bFightAgain = false;
 	Setup.bReplacePawn = false;
 	uint32 Seed = 1;
@@ -335,9 +370,20 @@ void AFTArenaHost::StartStepHere()
 
 	const ftcore::ArenaZoneFit& Fit = Setup.Fit;
 	UE_LOG(LogForgottenThird, Display,
-		TEXT("Arena: in place on %s, district %d: zone %s, kit %s, %d enemies, ring %.1f m (asked %.1f m), ground at %.2f m, %s."),
+		TEXT("Arena: in place on %s, district %d: zone %s, kit %s, %d enemies, ring %.1f m (asked %.1f m), ground at %.2f m, %s%s."),
 		*UGameplayStatics::GetCurrentLevelName(this, true), District, *FT::ToFString(ZoneId), *Setup.KitId, static_cast<int32>(Setup.Def.enemyCount),
-		Fit.ring.radius, Fit.askedRing, Setup.ZoneZ / 100.0, UFTArenaRunner::PilotName(Setup.bAutoPlay, Setup.bIdle));
+		Fit.ring.radius, Fit.askedRing, Setup.ZoneZ / 100.0, UFTArenaRunner::PilotName(Setup.bAutoPlay, Setup.bIdle),
+		bFieldFight ? TEXT(", a field patrol's fight") : TEXT(""));
+	if (bFieldFight)
+	{
+		// Each kind the patrol puts up, as fought (the run's check that every kind is met).
+		for (int32 I = 0; I < static_cast<int32>(Setup.Def.enemyCount); ++I)
+		{
+			const size_t K = Setup.Def.enemyKind[static_cast<size_t>(I)];
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's foe %d is a %s."), I + 1,
+				K < Table.enemyIds.size() ? *FT::ToFString(Table.enemyIds[K]) : TEXT("(built-in)"));
+		}
+	}
 
 	Lead = Body;
 	StepOut(*Body);
@@ -487,6 +533,17 @@ void AFTArenaHost::Finish()
 	bFinished = true;
 	const bool bWon = Runner && Runner->GetFight().phase() == ftcore::ArenaPhase::Victory;
 	EndInPlace();
+	if (bFieldFight)
+	{
+		// A field patrol's fight: the story step goes on where it was; the director hears how it went.
+		bFieldFight = false;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the field patrol's fight is %s."), bWon ? TEXT("won") : TEXT("lost"));
+		if (AFTExploreDirector* Director = ExploreDirector.Get())
+		{
+			Director->FieldFightEnded(bWon, false);
+		}
+		return;
+	}
 	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
 	if (!bHasStep || !GI || !GI->StoryCarry.bValid)
 	{

@@ -58,6 +58,8 @@
 #include "ftcore/LeadWet.h"
 #include "ftcore/Overworld.h"
 #include "ftcore/PartyTrail.h"
+#include "ftcore/FieldPatrols.h"
+#include "ftcore/SetPieces.h"
 #include "ftcore/WorldChecks.h"
 #include "ftcore/WorldLayout.h"
 
@@ -72,6 +74,8 @@ class AFTCutsceneDirector;
 class AFTExploreCharacter;
 class AFTExploreSpot;
 class AFTFieldGuard;
+class AFTPartyVan;
+class AStaticMeshActor;
 class AFTPartyFollower;
 struct FFTStoryCarry;
 
@@ -177,6 +181,9 @@ public:
 	// place without a jump (ftcore::PartySlot::resetAt).
 	void SetPartyHeld(bool bHold);
 	bool IsPartyHeld() const { return bPartyHeld; }
+	// The arena host's word that the field patrol's fight (AFTArenaHost::StartFieldFight) is over: won, the guard is gone
+	// and the way is open; lost, it goes back to its route. Refused (no fight could be built): the way opens, with an error.
+	void FieldFightEnded(bool bWon, bool bRefused);
 	const TArray<TObjectPtr<AFTPartyFollower>>& GetFollowers() const { return Followers; }
 	// Each follower's place in the party (its PartyLooks index), beside GetFollowers.
 	const ftcore::leadwet::FollowerRoster& GetFollowerRoster() const { return Roster; }
@@ -250,6 +257,26 @@ private:
 	void SetBanner(const FString& Text);
 	void CheckComplete();
 	void BeginStoryWalk();
+	// The story step's set piece (Data/Field/set_pieces.json, row 2.6): looked up when the field step begins, laid out
+	// on the first tick from where the lead stands (the course along its facing; the water body; the vehicle, with the
+	// lead put in its driver's seat), then played each tick in place of the marker walk until its goal is reached.
+	void FindSetPiece(const FFTStoryCarry& Carry);
+	void LayOutSetPiece(AFTExploreCharacter& Player);
+	void TickSetPiece(AFTExploreCharacter& Player, float DeltaSeconds);
+	// Whether the story has reached the row's level scene (the water's level toggle).
+	bool SetPieceLevelReached() const;
+	// The piece's water (its body in the water subsystem and a flat plane for its surface), laid and taken away.
+	void LaySetPieceWater();
+	void ClearSetPieceWater();
+	// The goal reached and the lead on foot again: the water and the vehicle go, and the story goes on.
+	void EndSetPiece();
+	// The step's field patrol (Data/Field/patrols.json, row 2.8): looked up when the field step begins, laid across the
+	// lead's way on the first tick, then ticked ahead of the marker walk; until it is beaten the step's goal does not
+	// count. Contact opens an arena fight in place with the row's line-up (AFTArenaHost::StartFieldFight). TickPatrol is
+	// true while the patrol holds the walk (being laid, or fighting).
+	void FindPatrol(const FFTStoryCarry& Carry);
+	void LayOutPatrol(AFTExploreCharacter& Player);
+	bool TickPatrol(AFTExploreCharacter& Player, float DeltaSeconds);
 	// A big world's district for the carried step (district 0, with a warning, when the scene isn't
 	// placed here), its spawn for the first tick and the scene's style. What: "field step", "CG step".
 	void PlaceInDistrict(const FFTStoryCarry& Carry, const TCHAR* What);
@@ -371,6 +398,40 @@ private:
 	bool bFieldReached = false;
 	float FieldElapsed = 0.f;
 	FString FieldObjective;
+	// The set piece (FindSetPiece): its row, the course laid on the first tick, the play, the vehicle.
+	bool bPiece = false;
+	bool bPieceLaid = false;
+	ftcore::SetPieceRow PieceRow;
+	ftcore::SetPieceCourse PieceCourse;
+	ftcore::SetPieceRun PieceRun;
+	float PieceBoardWait = 0.f;
+	float PieceLogAge = 0.f;
+	bool bPieceWater = false;
+	bool bPieceWaterTried = false;
+	bool bPieceEnding = false;
+	bool bPieceGaveUp = false;
+	float PieceEndWait = 0.f;
+	UPROPERTY(Transient)
+	TObjectPtr<AStaticMeshActor> PiecePlane;
+	bool bPieceBoardLogged = false;
+	UPROPERTY(Transient)
+	TObjectPtr<AFTPartyVan> PieceVan;
+	// The field patrol (FindPatrol): its row, its one guard (a set of its own, apart from the demo's guards) and figure,
+	// and the fights it has opened.
+	bool bPatrol = false;
+	bool bPatrolLaid = false;
+	bool bPatrolBeaten = false;
+	bool bPatrolFighting = false;
+	ftcore::FieldPatrolRow PatrolRow;
+	ftcore::GuardSet Patrol;
+	UPROPERTY(Transient)
+	TObjectPtr<AFTFieldGuard> PatrolActor;
+	int32 PatrolFights = 0;
+	int32 PatrolLosses = 0;
+	float PatrolLogAge = 0.f;
+	// Seconds since the patrol was laid or last fought; an unattended run gives up at kPatrolGiveUp.
+	float PatrolChase = 0.f;
+	static constexpr float kPatrolGiveUp = 90.f;
 
 	// The big world (null on the Explore map), the district of the story step, the spawn the player is
 	// moved to on the first tick, and the -WorldAutoPlay tour (district indices over the roads).

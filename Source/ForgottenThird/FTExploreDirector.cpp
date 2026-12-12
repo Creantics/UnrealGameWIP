@@ -4,11 +4,15 @@
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "CollisionShape.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/HitResult.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -38,6 +42,7 @@
 #include "FTGameInstance.h"
 #include "FTLocomotionAnimInstance.h"
 #include "FTMapLinkSubsystem.h"
+#include "FTPartyVan.h"
 #include "FTPartyFollower.h"
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
@@ -631,6 +636,8 @@ void AFTExploreDirector::BeginStoryWalk()
 		? FString::Printf(TEXT("Reach the marker  %s"), *Carry.Kind)
 		: FString::Printf(TEXT("Reach the marker  %s  %s"), *Carry.Kind, *Carry.StepLabel);
 	SetBanner(TEXT("Reach the marker"));
+	FindSetPiece(Carry);
+	FindPatrol(Carry);
 	if (bAutoPlay && IsAlphaFast())
 	{
 		UGameplayStatics::SetGlobalTimeDilation(this, 8.f);
@@ -1217,8 +1224,22 @@ int32 AFTExploreDirector::TickGuards(AFTExploreCharacter& Player, float DeltaSec
 
 void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaSeconds)
 {
+	if (bPatrolFighting)
+	{
+		// The patrol's fight plays in place: the walk, its clock and the party wait for it (FieldFightEnded).
+		return;
+	}
 	FieldElapsed += DeltaSeconds;
 	TickFollowers(Player, DeltaSeconds);
+	if (bPiece)
+	{
+		TickSetPiece(Player, DeltaSeconds);
+		return;
+	}
+	if (bPatrol && TickPatrol(Player, DeltaSeconds))
+	{
+		return;
+	}
 	const ftcore::Vec2 Pos = ToGround(Player.GetActorLocation());
 	const FVector2D Facing = Player.GetFacing2D();
 	const bool bReached = ftcore::demo::fieldGoalInReach(Pos, {static_cast<float>(Facing.X), static_cast<float>(Facing.Y)}, FieldGoal);
@@ -1244,6 +1265,548 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	PilotWalk(Player, Pos, Aim, bFieldHasVia && !bFieldViaDone ? ftcore::demo::kFieldGoalSpotId + 1 : ftcore::demo::kFieldGoalSpotId, DeltaSeconds);
 }
 
+void AFTExploreDirector::FindSetPiece(const FFTStoryCarry& Carry)
+{
+	bPiece = false;
+	bPieceLaid = false;
+	PieceBoardWait = 0.f;
+	bPieceBoardLogged = false;
+	PieceLogAge = 0.f;
+	bPieceWater = false;
+	bPieceWaterTried = false;
+	bPieceEnding = false;
+	bPieceGaveUp = false;
+	PieceEndWait = 0.f;
+	PiecePlane = nullptr;
+	PieceVan = nullptr;
+	const FString File = FPaths::ProjectDir() / TEXT("Data/Field/set_pieces.json");
+	TArray<uint8> Bytes;
+	if (!IFileManager::Get().FileExists(*File) || !FFileHelper::LoadFileToArray(Bytes, *File))
+	{
+		return;
+	}
+	ftcore::SetPieceTable Table;
+	std::string Error;
+	if (!ftcore::importSetPieceTable(FT::BytesAsText(Bytes), Table, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("SetPiece: Data/Field/set_pieces.json refused; its steps play as field steps: %s"), *FT::ToFString(Error).TrimEnd());
+		return;
+	}
+	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
+	const ftcore::SetPieceRow* Row = Table.find(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())),
+		static_cast<uint32>(FMath::Max(Carry.Beat, 0)), static_cast<uint32>(FMath::Max(Carry.Step, 0)));
+	if (!Row)
+	{
+		return;
+	}
+	PieceRow = *Row;
+	bPiece = true;
+	const FString Kind = UTF8_TO_TCHAR(ftcore::setPieceKindName(PieceRow.kind));
+	FString Extra;
+	if (!PieceRow.vehicle.empty())
+	{
+		Extra += FString::Printf(TEXT(", in the %s%s"), *FT::ToFString(PieceRow.vehicle), PieceRow.guide ? TEXT(" on its guide") : TEXT(""));
+	}
+	if (PieceRow.seconds > 0.f)
+	{
+		Extra += FString::Printf(TEXT(", against a %.0f s clock"), PieceRow.seconds);
+	}
+	if (PieceRow.hasWater)
+	{
+		Extra += FString::Printf(TEXT(", over water %.1f m deep"), PieceRow.water.depth);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d is the %s, %.0f m to its goal%s."), *Carry.Scene, Carry.Beat, Carry.Step, *Kind,
+		PieceRow.distance, *Extra);
+	static const TCHAR* const Lines[ftcore::kSetPieceKinds] = {TEXT("Swim out to the marker"), TEXT("Drive to the marker"),
+		TEXT("Take the skiff to the marker"), TEXT("Ride the rail to the marker before the clock runs out")};
+	const TCHAR* Line = Lines[static_cast<int32>(PieceRow.kind)];
+	FieldObjective = Carry.StepLabel.IsEmpty() ? FString(Line) : FString::Printf(TEXT("%s  %s"), Line, *Carry.StepLabel);
+	SetBanner(Line);
+}
+
+bool AFTExploreDirector::SetPieceLevelReached() const
+{
+	if (PieceRow.water.level.fromScene.empty())
+	{
+		return false;
+	}
+	const UGameInstance* GI = GetGameInstance();
+	const UFTStorySubsystem* Story = GI ? GI->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (!Story || !Story->IsLoaded())
+	{
+		return false;
+	}
+	const std::uint32_t From = Story->GetDatabase().findScene(PieceRow.water.level.fromScene);
+	return From != ftcore::kNone && Story->GetRunner().sceneIndex() >= From;
+}
+
+void AFTExploreDirector::LayOutSetPiece(AFTExploreCharacter& Player)
+{
+	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	const FVector Loc = Player.GetActorLocation();
+	const FVector2D Facing = Player.GetFacing2D();
+	const bool bStart = GI && GI->StoryCarry.bHasStart && FVector2D::Distance(FVector2D(Loc), FVector2D(GI->StoryCarry.StartAt)) < 300.0;
+	// The course runs from where the lead stands along the step's start facing (its own facing on a map with no start);
+	// its height is the floor under the lead's feet (set down at the start by now). On water with a start, the start's
+	// height is the water's surface as the map shows it when the step plays (the places row's z), and the lead may stand
+	// on the bed far under it: the course is put where Core lays that surface (a swim's water stands its depth over the
+	// course; a ride's water is the course's height plus the rise, once the story has reached it).
+	const float Yaw = bStart ? FMath::DegreesToRadians(GI->StoryCarry.StartYaw) : FMath::Atan2(static_cast<float>(Facing.Y), static_cast<float>(Facing.X));
+	const UCapsuleComponent* Capsule = Player.GetCapsuleComponent();
+	const double HalfHeight = Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 90.0;
+	const double FeetZ = Loc.Z - HalfHeight;
+	double CourseZ = FeetZ;
+	const bool bOnWater = bStart && PieceRow.hasWater;
+	const double SurfaceZ = bOnWater ? GI->StoryCarry.StartAt.Z : FeetZ;
+	if (bOnWater)
+	{
+		const bool bRisen = !PieceRow.water.level.fromScene.empty() && SetPieceLevelReached();
+		const double RiseCm = bRisen ? PieceRow.water.level.rise * 100.0 : 0.0;
+		CourseZ = ftcore::setPieceRides(PieceRow.kind) ? SurfaceZ - RiseCm : SurfaceZ - RiseCm - PieceRow.water.depth * 100.0;
+	}
+	PieceCourse = ftcore::setPieceCourse(PieceRow, {static_cast<float>(Loc.X / 100.0), static_cast<float>(Loc.Y / 100.0)}, static_cast<float>(CourseZ / 100.0), Yaw);
+	PieceRun.begin(PieceRow, PieceCourse);
+	FieldGoal = PieceCourse.goal;
+	bFieldHasVia = false;
+	if (GoalSpot)
+	{
+		GoalSpot->SetActorLocation(FVector(PieceCourse.goal.x * 100.0, PieceCourse.goal.y * 100.0, bOnWater ? SurfaceZ : FeetZ));
+	}
+	const float YawDeg = FMath::RadiansToDegrees(Yaw);
+	if (PieceRow.hasWater && !ftcore::setPieceRides(PieceRow.kind))
+	{
+		LaySetPieceWater(); // a ride's water is laid once the lead is seated
+	}
+	if (ftcore::setPieceRides(PieceRow.kind))
+	{
+		// The lead steps back off the start first, so the vehicle isn't set down on it (the boarding moves it to the door).
+		Player.SetActorLocation(Loc - FVector(PieceCourse.dir.x, PieceCourse.dir.y, 0.0) * 600.0, false, nullptr, ETeleportType::TeleportPhysics);
+		PieceVan = AFTPartyVan::SpawnForSetPiece(GetWorld(), FVector(Loc.X, Loc.Y, bOnWater ? SurfaceZ : FeetZ), YawDeg);
+		if (PieceVan)
+		{
+			if (bOnWater)
+			{
+				PieceVan->SetFloatLevel(static_cast<float>(SurfaceZ)); // the skiff rides on the surface, not the bed
+			}
+			PieceVan->BeginSetPiece(PieceRow, PieceCourse, bAutoPlay);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("SetPiece: the %s didn't spawn."), *FT::ToFString(PieceRow.vehicle));
+		}
+	}
+	bPieceLaid = true;
+	UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s begins at (%.1f, %.1f, %.2f) m, yaw %.1f; its goal (%.1f, %.1f), %.0f m ahead, within %.0f m."),
+		GI ? *GI->StoryCarry.Scene : TEXT("?"), GI ? GI->StoryCarry.Beat : -1, GI ? GI->StoryCarry.Step : -1,
+		UTF8_TO_TCHAR(ftcore::setPieceKindName(PieceRow.kind)), PieceCourse.start.x, PieceCourse.start.y, PieceCourse.z, YawDeg, PieceCourse.goal.x,
+		PieceCourse.goal.y, PieceCourse.distance, PieceCourse.radius);
+}
+
+void AFTExploreDirector::LaySetPieceWater()
+{
+	if (bPieceWaterTried || !PieceRow.hasWater)
+	{
+		return;
+	}
+	bPieceWaterTried = true;
+	const float YawDeg = FMath::RadiansToDegrees(FMath::Atan2(PieceCourse.dir.y, PieceCourse.dir.x));
+	const bool bRaised = SetPieceLevelReached();
+	const ftcore::WaterBody Body = ftcore::setPieceWater(PieceRow, PieceCourse, bRaised);
+	UFTWaterSubsystem* Water = GetWorld()->GetSubsystem<UFTWaterSubsystem>();
+	const bool bAdded = Water && Water->AddBody(Body);
+	// The surface, drawn as a flat plane with no collision (the grey stand-in for the water's look).
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (AStaticMeshActor* Plane = GetWorld()->SpawnActor<AStaticMeshActor>(FVector(Body.centre.x * 100.0, Body.centre.y * 100.0, Body.level * 100.0),
+			FRotator(0.0, YawDeg, 0.0), Params))
+	{
+		PiecePlane = Plane;
+		UStaticMeshComponent* Mesh = Plane->GetStaticMeshComponent();
+		Mesh->SetMobility(EComponentMobility::Movable);
+		Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")));
+		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Plane->SetActorScale3D(FVector(Body.half.x * 2.0, Body.half.y * 2.0, 1.0));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: water laid%s, %.0f by %.0f m, its surface at %.2f m (%s), its bed at %.2f m."),
+		bAdded ? TEXT("") : TEXT(" (REFUSED by the water: the lead can't swim in it)"), Body.half.x * 2.f, Body.half.y * 2.f, Body.level,
+		PieceRow.water.level.fromScene.empty() ? TEXT("no level toggle")
+			: *FString::Printf(TEXT("%s, from scene %s on"), bRaised ? TEXT("risen") : TEXT("low"), *FT::ToFString(PieceRow.water.level.fromScene)),
+		Body.bed);
+	bPieceWater = bAdded;
+}
+
+void AFTExploreDirector::ClearSetPieceWater()
+{
+	if (PiecePlane)
+	{
+		PiecePlane->Destroy();
+		PiecePlane = nullptr;
+	}
+	if (!bPieceWater)
+	{
+		return;
+	}
+	bPieceWater = false;
+	UFTWaterSubsystem* Water = GetWorld()->GetSubsystem<UFTWaterSubsystem>();
+	const bool bRemoved = Water && Water->RemoveLastBody();
+	UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: water taken away%s."), bRemoved ? TEXT("") : TEXT(" (NOT FOUND in the water)"));
+}
+
+void AFTExploreDirector::EndSetPiece()
+{
+	ClearSetPieceWater();
+	if (PieceVan)
+	{
+		PieceVan->Destroy();
+		PieceVan = nullptr;
+	}
+	bPiece = false;
+	bFieldReached = true;
+	ReturnToStory();
+}
+
+void AFTExploreDirector::FindPatrol(const FFTStoryCarry& Carry)
+{
+	bPatrol = false;
+	bPatrolLaid = false;
+	bPatrolBeaten = false;
+	bPatrolFighting = false;
+	PatrolFights = 0;
+	PatrolLosses = 0;
+	PatrolLogAge = 0.f;
+	PatrolChase = 0.f;
+	Patrol = ftcore::GuardSet();
+	if (PatrolActor)
+	{
+		PatrolActor->Destroy();
+		PatrolActor = nullptr;
+	}
+	if (bPiece || !ArenaHost)
+	{
+		return; // a set piece plays its own way; no host, no fight to open
+	}
+	const FString File = FPaths::ProjectDir() / TEXT("Data/Field/patrols.json");
+	TArray<uint8> Bytes;
+	if (!IFileManager::Get().FileExists(*File) || !FFileHelper::LoadFileToArray(Bytes, *File))
+	{
+		return;
+	}
+	ftcore::FieldPatrolTable Table;
+	std::string Error;
+	if (!ftcore::importFieldPatrols(FT::BytesAsText(Bytes), Table, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Patrol: Data/Field/patrols.json refused; no field patrols: %s"), *FT::ToFString(Error).TrimEnd());
+		return;
+	}
+	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
+	const ftcore::FieldPatrolRow* Row = Table.find(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())),
+		static_cast<uint32>(FMath::Max(Carry.Beat, 0)), static_cast<uint32>(FMath::Max(Carry.Step, 0)));
+	if (!Row)
+	{
+		return;
+	}
+	// This map's world: the director's own, else the step's (a director spawned for the step takes the step's).
+	const FString MapWorld = WorldId.IsEmpty() ? Carry.World : WorldId;
+	if (FT::ToFString(Row->world) != MapWorld)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Patrol: %s beat %d step %d has a %s patrol, but this map is %s; none walks here."), *Carry.Scene,
+			Carry.Beat, Carry.Step, *FT::ToFString(Row->world), MapWorld.IsEmpty() ? TEXT("no world") : *MapWorld);
+		return;
+	}
+	PatrolRow = *Row;
+	bPatrol = true;
+	std::string Lineup;
+	ftcore::fieldPatrolLineup(PatrolRow, Lineup);
+	UE_LOG(LogForgottenThird, Display, TEXT("Patrol: %s beat %d step %d has a %s patrol (%s), %.0f m ahead across the way."), *Carry.Scene, Carry.Beat,
+		Carry.Step, *MapWorld, *FT::ToFString(Lineup), PatrolRow.ahead);
+}
+
+void AFTExploreDirector::LayOutPatrol(AFTExploreCharacter& Player)
+{
+	bPatrolLaid = true;
+	const ftcore::Vec2 Start = ToGround(Player.GetActorLocation());
+	const FVector2D Facing = Player.GetFacing2D();
+	// Across the way the lead faces at the step's start, which looks at the marker.
+	const ftcore::GuardSpec Spec = ftcore::fieldPatrolGuard(PatrolRow, Start, ftcore::Vec2{static_cast<float>(Facing.X), static_cast<float>(Facing.Y)});
+	if (Patrol.add(Spec) != 0)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Patrol: the guard could not be added; the way is open."));
+		bPatrolBeaten = true;
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	PatrolActor = GetWorld()->SpawnActor<AFTFieldGuard>(AFTFieldGuard::StaticClass(), FTransform::Identity, Params);
+	if (PatrolActor)
+	{
+		PatrolActor->Setup(&Player);
+	}
+	SetBanner(TEXT("A patrol bars the way"));
+	UE_LOG(LogForgottenThird, Display, TEXT("Patrol: laid, its guard walking (%.1f, %.1f) to (%.1f, %.1f) m, the lead at (%.1f, %.1f) m."), Spec.route[0].x,
+		Spec.route[0].y, Spec.route[1].x, Spec.route[1].y, Start.x, Start.y);
+}
+
+bool AFTExploreDirector::TickPatrol(AFTExploreCharacter& Player, float DeltaSeconds)
+{
+	if (bPatrolBeaten)
+	{
+		return false;
+	}
+	if (!bPatrolLaid)
+	{
+		// After the lead is set down at the step's start (the spawn moves it on the first tick).
+		if (!bWorldSpawnPending && FieldElapsed >= 0.5f)
+		{
+			LayOutPatrol(Player);
+		}
+		return true;
+	}
+	const ftcore::Vec2 Pos = ToGround(Player.GetActorLocation());
+	const uint32 Sight = PatrolActor && Patrol.inSenseRange(0, Pos) && PatrolActor->CanSee(Player) ? 1u : 0u;
+	ftcore::GuardEvents Events;
+	const int32 Caught = Patrol.step(Pos, Sight, DeltaSeconds, &Events);
+	const ftcore::Vec2 At = Patrol.position(0);
+	if (PatrolActor)
+	{
+		const ftcore::Vec2 Look = Patrol.facing(0);
+		PatrolActor->Place(FVector2D(At.x * 100.0, At.y * 100.0), FVector2D(Look.x, Look.y), Patrol.state(0),
+			static_cast<float>(Player.GetActorLocation().Z - Player.GetSimpleCollisionHalfHeight()));
+	}
+	if (Events.bits[0] & ftcore::kGuardChaseStarted)
+	{
+		SetNotice(TEXT("The patrol has spotted you"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Patrol: the guard gives chase after %.1f s."), FieldElapsed);
+	}
+	if (Caught == 0)
+	{
+		std::string Lineup;
+		ftcore::fieldPatrolLineup(PatrolRow, Lineup);
+		++PatrolFights;
+		bPatrolFighting = true;
+		if (PatrolActor)
+		{
+			PatrolActor->SetActorHiddenInGame(true);
+		}
+		SetBanner(TEXT("Caught by the patrol!"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Patrol: the guard caught the lead after %.1f s; fight %d opens in place: %s."), FieldElapsed, PatrolFights,
+			*FT::ToFString(Lineup));
+		ArenaHost->StartFieldFight(FT::ToFString(Lineup));
+		return true;
+	}
+	// An unattended run that hasn't met the guard in kPatrolGiveUp seconds (a wall between them, a route it can't walk)
+	// gives up the patrol, with an error, so the run goes on to the step's end.
+	PatrolChase += DeltaSeconds;
+	if (bAutoPlay && PatrolChase >= kPatrolGiveUp)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Patrol: GAVE UP: the unattended run did not meet the guard in %.0f s (the guard at (%.1f, %.1f) m, the lead at (%.1f, %.1f) m); the way to the marker is opened without a fight."),
+			kPatrolGiveUp, At.x, At.y, Pos.x, Pos.y);
+		bPatrolBeaten = true;
+		Patrol.defeat(0);
+		if (PatrolActor)
+		{
+			PatrolActor->Destroy();
+			PatrolActor = nullptr;
+		}
+		return false;
+	}
+	PatrolLogAge += DeltaSeconds;
+	if (PatrolLogAge >= 10.f)
+	{
+		PatrolLogAge = 0.f;
+		UE_LOG(LogForgottenThird, Display, TEXT("Patrol: the guard %s at (%.1f, %.1f) m, the lead at (%.1f, %.1f) m, %.1f s in."),
+			UTF8_TO_TCHAR(ftcore::guardStateName(Patrol.state(0))), At.x, At.y, Pos.x, Pos.y, FieldElapsed);
+	}
+	if (bAutoPlay && !bStoryReturning)
+	{
+		// The unattended run walks at the guard: the marker doesn't count until it is beaten.
+		const FVector2D Dir = FVector2D(At.x - Pos.x, At.y - Pos.y).GetSafeNormal();
+		Player.AddMovementInput(FVector(Dir.X, Dir.Y, 0.0), 1.f);
+	}
+	return true;
+}
+
+void AFTExploreDirector::FieldFightEnded(bool bWon, bool bRefused)
+{
+	bPatrolFighting = false;
+	if (!bPatrol)
+	{
+		return;
+	}
+	if (!bWon && !bRefused)
+	{
+		++PatrolLosses;
+	}
+	// An unattended run that keeps losing gives up the fight (an error), so the run goes on to the step's end.
+	const bool bGiveUp = !bWon && !bRefused && bAutoPlay && PatrolLosses >= 3;
+	if (bWon || bRefused || bGiveUp)
+	{
+		bPatrolBeaten = true;
+		Patrol.defeat(0);
+		if (PatrolActor)
+		{
+			PatrolActor->Destroy();
+			PatrolActor = nullptr;
+		}
+		if (bWon)
+		{
+			SetBanner(TEXT("Patrol beaten"));
+			UE_LOG(LogForgottenThird, Display, TEXT("Patrol: won on fight %d; the guard is gone and the way to the marker is open."), PatrolFights);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Patrol: %s; the way to the marker is opened without a win."),
+				bRefused ? TEXT("no fight could be built for the patrol") : TEXT("the unattended run lost the patrol's fight 3 times (GAVE UP)"));
+		}
+		return;
+	}
+	// Lost: the guard goes back to its route and waits a moment before it can catch the lead again.
+	PatrolChase = 0.f;
+	Patrol.reset(0);
+	Patrol.holdOff(ftcore::demo::kGuardHoldOffSeconds);
+	if (PatrolActor)
+	{
+		PatrolActor->SetActorHiddenInGame(false);
+	}
+	SetBanner(TEXT("The patrol holds the way"));
+	UE_LOG(LogForgottenThird, Display, TEXT("Patrol: lost fight %d; the guard goes back to its route."), PatrolFights);
+}
+
+void AFTExploreDirector::TickSetPiece(AFTExploreCharacter& Player, float DeltaSeconds)
+{
+	if (!bPieceLaid)
+	{
+		// After the lead is set down at the step's start (the spawn moves it on the first tick).
+		if (!bWorldSpawnPending && FieldElapsed >= 0.5f)
+		{
+			LayOutSetPiece(Player);
+		}
+		return;
+	}
+	if (bStoryReturning || bPieceGaveUp)
+	{
+		return;
+	}
+	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	const FString Scene = GI ? GI->StoryCarry.Scene : FString();
+	const int32 Beat = GI ? GI->StoryCarry.Beat : -1;
+	const int32 Step = GI ? GI->StoryCarry.Step : -1;
+	const FString Kind = UTF8_TO_TCHAR(ftcore::setPieceKindName(PieceRow.kind));
+	const bool bRides = ftcore::setPieceRides(PieceRow.kind);
+	if (bPieceEnding)
+	{
+		// The goal reached in a vehicle: to a stop, and out of it, before the story goes on.
+		PieceEndWait += DeltaSeconds;
+		if (!PieceVan || !PieceVan->IsAboard(&Player))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s: the lead is out after %.1f s."), *Scene, Beat, Step, *Kind, PieceEndWait);
+			EndSetPiece();
+		}
+		else if (PieceEndWait >= 15.f && PieceEndWait - DeltaSeconds < 15.f)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("SetPiece: %s beat %d step %d %s: the lead is still seated %.0f s after the goal (%.0f km/h); waiting for a clear door."),
+				*Scene, Beat, Step, *Kind, PieceEndWait, PieceVan->SpeedKmh());
+		}
+		return;
+	}
+	// The unattended run gives up as the walk's pilot does: logged, and the run ends when it was asked to.
+	const float GiveUpAfter = FMath::Max(180.f, PieceRow.seconds * 6.f);
+	if (bAutoPlay && FieldElapsed > GiveUpAfter)
+	{
+		bPieceGaveUp = true;
+		UE_LOG(LogForgottenThird, Error, TEXT("SetPiece: %s beat %d step %d %s GAVE UP after %.0f s: %s, best %.0f m of %.0f along, try %d."), *Scene, Beat, Step,
+			*Kind, FieldElapsed, bRides && PieceVan && !PieceVan->IsAboard(&Player) ? TEXT("never seated") : TEXT("its goal not reached"), PieceRun.bestAlong(),
+			PieceCourse.distance, PieceRun.tries());
+		if (bQuitOnComplete)
+		{
+			FPlatformMisc::RequestExit(false, TEXT("ExploreDemo"));
+		}
+		return;
+	}
+	ftcore::SetPieceSample Sample;
+	if (bRides)
+	{
+		if (!PieceVan)
+		{
+			return;
+		}
+		if (!PieceVan->IsAboard(&Player))
+		{
+			// Into the driver's seat: the lead is set at the door and gets in (the followers walk to theirs).
+			PieceBoardWait -= DeltaSeconds;
+			if (PieceBoardWait <= 0.f)
+			{
+				PieceBoardWait = 0.5f;
+				const UCapsuleComponent* Capsule = Player.GetCapsuleComponent();
+				Player.SetActorLocation(PieceVan->DriverDoorPoint() + FVector(0.0, 0.0, (Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 90.0) + 5.0), false,
+					nullptr, ETeleportType::TeleportPhysics);
+				if (!PieceVan->TryEnter(&Player) && !bPieceBoardLogged)
+				{
+					bPieceBoardLogged = true;
+					UE_LOG(LogForgottenThird, Warning, TEXT("SetPiece: %s beat %d step %d: the lead can't get into the %s yet; trying again."), *Scene, Beat, Step,
+						*FT::ToFString(PieceRow.vehicle));
+				}
+			}
+			return;
+		}
+		LaySetPieceWater(); // once, with the lead seated (dry in the vehicle whatever the level)
+		const FVector At = PieceVan->GetActorLocation();
+		Sample.at = {static_cast<float>(At.X / 100.0), static_cast<float>(At.Y / 100.0)};
+		Sample.inMode = PieceVan->IsDriving();
+	}
+	else
+	{
+		Sample.at = ToGround(Player.GetActorLocation());
+		Sample.inMode = Player.IsSwimming();
+		if (bAutoPlay)
+		{
+			// Straight at the goal: the swim's course is open water (the walk pilot's navmesh and stall rule don't apply).
+			const FVector2D To(PieceCourse.goal.x - Sample.at.x, PieceCourse.goal.y - Sample.at.y);
+			const FVector2D Dir = To.GetSafeNormal();
+			Player.AddMovementInput(FVector(Dir.X, Dir.Y, 0.0), 1.f);
+		}
+	}
+	PieceLogAge += DeltaSeconds;
+	if (PieceLogAge >= 10.f)
+	{
+		PieceLogAge = 0.f;
+		UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s at %.0f m of %.0f after %.1f s (%s%s)."), *Scene, Beat, Step, *Kind,
+			ftcore::setPieceAlong(PieceCourse, Sample.at), PieceCourse.distance, PieceRun.time(), Sample.inMode ? TEXT("in its mode") : TEXT("out of its mode"),
+			PieceVan ? *FString::Printf(TEXT(", %.0f km/h%s"), PieceVan->SpeedKmh(), PieceVan->IsLatched() ? TEXT(" on the guide") : TEXT("")) : TEXT(""));
+	}
+	switch (PieceRun.tick(Sample, DeltaSeconds))
+	{
+	case ftcore::SetPieceEvent::Reached:
+		UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s reaches its goal after %.1f m %s and %.1f m out of it, %.1f s, try %d."), *Scene,
+			Beat, Step, *Kind, PieceRun.modeMetres(), bRides ? TEXT("seated") : TEXT("swimming"), PieceRun.otherMetres(), PieceRun.time(), PieceRun.tries());
+		if (bRides && PieceVan)
+		{
+			bPieceEnding = true;
+			PieceEndWait = 0.f;
+			PieceVan->RequestSetPieceExit();
+		}
+		else
+		{
+			EndSetPiece();
+		}
+		break;
+	case ftcore::SetPieceEvent::TimedOut:
+		UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s runs out of time at %.1f s, %.0f m along; again from the start (try %d)."), *Scene,
+			Beat, Step, *Kind, PieceRun.time(), PieceRun.bestAlong(), PieceRun.tries() + 1);
+		PieceRun.restart();
+		if (PieceVan)
+		{
+			PieceVan->RestartSetPiece();
+		}
+		else
+		{
+			Player.SetActorLocation(FVector(PieceCourse.start.x * 100.0, PieceCourse.start.y * 100.0, Player.GetActorLocation().Z), false, nullptr,
+				ETeleportType::TeleportPhysics);
+		}
+		break;
+	case ftcore::SetPieceEvent::None:
+		break;
+	}
+}
 void AFTExploreDirector::ReturnToStory()
 {
 	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
@@ -1325,6 +1888,10 @@ void AFTExploreDirector::Interact()
 	}
 	if (bStoryWalk)
 	{
+		if (bPatrolFighting)
+		{
+			return; // the press is the patrol's fight's
+		}
 		// A door, stair or platform of the -Links tables in reach (or the open stop list) takes the press first.
 		UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;
 		const AFTExploreCharacter* Player = GetPlayerCharacter();

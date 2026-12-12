@@ -21,6 +21,7 @@
 #include "FTExploreCharacter.h"
 #include "FTNpcSubsystem.h"
 #include "FTPartyFollower.h"
+#include "FTText.h"
 #include "FTWorldClockSubsystem.h"
 #include "ForgottenThird.h"
 
@@ -524,9 +525,10 @@ void AFTPartyVan::TickSeats(float DeltaSeconds)
 	}
 	const float DriverSign = bRightHandDrive ? 1.f : -1.f;
 	// The doors' sides are only looked at while the way out is held.
-	const bool bDriverClear = !bExitHeld || SideClear(DriverSign);
-	const bool bPassengerClear = !bExitHeld || SideClear(-DriverSign);
-	ftcore::tickSeats(Rules.seats, Seats, DeltaSeconds, State.speed(), bExitHeld, bDriverClear, bPassengerClear);
+	const bool bExit = bExitHeld || bSetExit;
+	const bool bDriverClear = !bExit || SideClear(DriverSign);
+	const bool bPassengerClear = !bExit || SideClear(-DriverSign);
+	ftcore::tickSeats(Rules.seats, Seats, DeltaSeconds, State.speed(), bExit, bDriverClear, bPassengerClear);
 	if (Seats.phase == ftcore::SeatPhase::Exiting && LastPhase != ftcore::SeatPhase::Exiting)
 	{
 		ExitSign = Seats.side == ftcore::ExitSide::Passenger ? -DriverSign : DriverSign;
@@ -542,6 +544,7 @@ void AFTPartyVan::FinishExit()
 {
 	AFTExploreCharacter* Lead = Driver.Get();
 	Driver.Reset();
+	bSetExit = false;
 	ClearHeldInput(); // a handbrake or stick held through the exit goes to the foot path on release
 	if (!Lead)
 	{
@@ -711,7 +714,7 @@ void AFTPartyVan::PlaceOnGround(bool bFirst, float Moved)
 		FHitResult Hit;
 		if (GetWorld()->LineTraceSingleByChannel(Hit, FVector(P.X, P.Y, From), FVector(P.X, P.Y, To), ECC_Visibility, Params))
 		{
-			const float Z = static_cast<float>(Hit.ImpactPoint.Z);
+			const float Z = FMath::Max(static_cast<float>(Hit.ImpactPoint.Z), FloatZ); // a water ride floats
 			// A step under a front wheel going forward is a kerb edge (Core slows the van for it). A slope rises with the
 			// distance travelled, so only the rise beyond the wheel's last grade counts, whatever the frame rate.
 			if (bFirst)
@@ -756,6 +759,25 @@ void AFTPartyVan::MoveBody(float DeltaSeconds)
 		In.throttle = FMath::Max(0.f, static_cast<float>(DriveAxis.Y));
 		In.brake = FMath::Max(0.f, static_cast<float>(-DriveAxis.Y));
 		In.steer = FMath::Clamp(static_cast<float>(DriveAxis.X), -1.f, 1.f);
+	}
+	if (bSetPiece)
+	{
+		// The course's guide line (a skiff's channel, a rail bike's rail), and the unattended run's hands.
+		const ftcore::Vec2 At{State.x / 100.f, State.y / 100.f};
+		In.guide = ftcore::setPieceGuide(SetRow, SetCourse, At);
+		if (bSetPilot && bCanDrive)
+		{
+			const ftcore::SetPiecePilot Pilot = ftcore::setPiecePilot(SetRow, SetCourse, At, State.heading, State.speed() / 100.f);
+			In.throttle = Pilot.throttle;
+			In.brake = Pilot.brake;
+			In.steer = Pilot.steer;
+		}
+		if (bSetExit)
+		{
+			// Over: to a stop for the way out.
+			In.throttle = 0.f;
+			In.brake = 1.f;
+		}
 	}
 	In.handbrake = bHandbrake || !bCanDrive;
 	ftcore::holdForSeats(Seats, In);
@@ -1123,6 +1145,73 @@ AFTPartyVan* AFTPartyVan::SpawnAt(UWorld* World)
 	AFTPartyVan* Van = World->SpawnActor<AFTPartyVan>(FVector(X, Y, Z + 150.0), FRotator(0.0, Yaw, 0.0), P);
 	UE_LOG(LogForgottenThird, Display, TEXT("FTPartyVan: spawned at (%.0f, %.0f, %.0f) yaw %.0f"), X, Y, Z, Yaw);
 	return Van;
+}
+
+AFTPartyVan* AFTPartyVan::SpawnForSetPiece(UWorld* World, const FVector& AtCm, float YawDeg)
+{
+	if (!World)
+	{
+		return nullptr;
+	}
+	// The ground under it: the highest blocking surface from 100 m over the start down to 100 m under it.
+	double Z = AtCm.Z;
+	FHitResult Hit;
+	if (World->LineTraceSingleByChannel(Hit, FVector(AtCm.X, AtCm.Y, AtCm.Z + 10000.0), FVector(AtCm.X, AtCm.Y, AtCm.Z - 10000.0), ECC_Visibility))
+	{
+		Z = Hit.ImpactPoint.Z;
+	}
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AFTPartyVan* Van = World->SpawnActor<AFTPartyVan>(FVector(AtCm.X, AtCm.Y, Z + 150.0), FRotator(0.0, YawDeg, 0.0), P);
+	if (Van)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTPartyVan: spawned for a set piece at (%.0f, %.0f, %.0f) yaw %.0f."), AtCm.X, AtCm.Y, Z, YawDeg);
+	}
+	return Van;
+}
+
+void AFTPartyVan::BeginSetPiece(const ftcore::SetPieceRow& Row, const ftcore::SetPieceCourse& Course, bool bPilot)
+{
+	SetRow = Row;
+	SetCourse = Course;
+	bSetPiece = true;
+	bSetPilot = bPilot;
+	LimitKmh = 0.f; // a set piece's course has no road limit: the vehicle's own top speed, and its guide's
+	FString Text;
+	std::string Error;
+	const FString File = FPaths::ProjectDir() / TEXT("Data/Vehicles") / (FT::ToFString(Row.vehicle) + TEXT(".json"));
+	ftcore::VehicleTuning T;
+	if (FFileHelper::LoadFileToString(Text, *File) && ftcore::importVehicleTuning(TCHAR_TO_UTF8(*Text), T, &Error))
+	{
+		Drive.setTuning(T);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTPartyVan: the set piece's %s tuning: top %.0f km/h, on a guide %.0f km/h%s."), *FT::ToFString(Row.vehicle),
+			T.speedCap * 0.036f, T.guideSpeedCap * 0.036f, bPilot ? TEXT(", piloted") : TEXT(""));
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTPartyVan: %s not read (%s); the van's own tuning stays."), *File, UTF8_TO_TCHAR(Error.c_str()));
+	}
+	RestartSetPiece();
+}
+
+void AFTPartyVan::RestartSetPiece()
+{
+	if (!bSetPiece)
+	{
+		return;
+	}
+	const float Heading = FMath::Atan2(SetCourse.dir.y, SetCourse.dir.x);
+	State = Drive.parked(SetCourse.start.x * 100.f, SetCourse.start.y * 100.f, Heading);
+	const FVector At = GetActorLocation();
+	SetActorLocationAndRotation(FVector(State.x, State.y, At.Z), FRotator(0.0, FMath::RadiansToDegrees(Heading), 0.0), false, nullptr, ETeleportType::TeleportPhysics);
+	PlaceOnGround(true);
+}
+
+FVector AFTPartyVan::DriverDoorPoint() const
+{
+	const float Sign = bRightHandDrive ? 1.f : -1.f;
+	const FVector At = GetActorTransform().TransformPosition(FVector(30.0, Sign * (BodyBox.Y * 0.5 + 70.0), 0.0));
+	return FVector(At.X, At.Y, GroundZ);
 }
 
 AFTPartyVan* AFTPartyVan::SpawnCourse(UWorld* World)

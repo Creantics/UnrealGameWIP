@@ -59,8 +59,13 @@ struct FStepRoute
 	// An arena fight on a stage: the zone id and the line-up's enemy ids (FFTStoryCarry::Stage, Lineup).
 	FString Stage;
 	FString Lineup;
+	// The boss script the arena stage plays (the row's `boss`; empty: none, and never on the Beat stage).
+	FString BossScript;
 	// The battle step's fight id; the start the step opens at (engine frame), when its scene or step gives one.
 	FString FightId;
+	// A fight in stages: the stage routed here and how many the fight has (1 for every other step).
+	int32 FightStage = 0;
+	int32 FightStages = 1;
 	bool bHasStart = false;
 	FVector StartAt = FVector::ZeroVector;
 	float StartYaw = 0.f;
@@ -207,9 +212,14 @@ FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 		// One decision for every fight (ftcore::routeFight): its row by fight id, else by (scene, beat, step), else
 		// the default block; Turns only when the data says rhythm; a fight with nothing to play is refused, loudly.
 		const ftcore::EncounterTable& Table = GI.GetEncounters();
-		const ftcore::FightWant Want = ftcore::fightWant(Table, FightId, Scene, Beat, StepIndex);
+		const ftcore::FightWant Whole = ftcore::fightWant(Table, FightId, Scene, Beat, StepIndex);
+		// A fight in stages routes the stage it is on: the arena stage first, then the Beat stage (its `then`).
+		Route.FightStages = ftcore::fightStageCount(Whole);
+		Route.FightStage = FMath::Clamp(GI.FightStage, 0, Route.FightStages - 1);
+		const ftcore::FightWant Want = ftcore::fightWantAtStage(Whole, static_cast<uint8>(Route.FightStage));
 		Route.Wanted = Want.combat;
 		Route.FightId = FT::ToFString(FightId);
+		Route.BossScript = Want.entry && Want.combat == CombatKind::Arena ? FT::ToFString(Want.entry->boss) : FString();
 		std::string Ids;
 		const bool bLineup = ftcore::lineupIds(GI.GetRoster(), Want.entry ? Want.entry->lineup : Table.fallback, Ids);
 		FStepRoute Placed = Route;
@@ -375,6 +385,9 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	Carry.Stage = Route.Stage;
 	Carry.Lineup = Route.Lineup;
 	Carry.FightId = Route.FightId;
+	Carry.FightStage = Route.FightStage;
+	Carry.FightStages = Route.FightStages;
+	Carry.BossScript = Route.Combat == CombatKind::Arena ? Route.BossScript : FString();
 	Carry.bHasStart = Route.bHasStart;
 	Carry.StartAt = Route.StartAt;
 	Carry.StartYaw = Route.StartYaw;
@@ -423,9 +436,9 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	}
 	if (Route.Combat != CombatKind::Rhythm)
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d (fight id %s) plays the %s system on %s%s%s."), *Carry.Scene, Carry.Beat,
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d (fight id %s) plays the %s system on %s%s%s%s."), *Carry.Scene, Carry.Beat,
 			Carry.Step, Carry.FightId.IsEmpty() ? TEXT("none") : *Carry.FightId, *FT::ToFString(ftcore::combatKindName(Route.Combat)), *Route.Map, Route.Stage.IsEmpty() ? TEXT("") : TEXT(", stage "),
-			*Route.Stage);
+			*Route.Stage, Route.FightStages > 1 ? *FString::Printf(TEXT(" (fight stage %d of %d)"), Route.FightStage + 1, Route.FightStages) : TEXT(""));
 	}
 	if (Route.Screen == GameplayScreen::Cutscene && !Route.World.IsEmpty())
 	{
@@ -470,6 +483,7 @@ void FTStep::QuitToTitle(const UObject* WorldContext, const FString& FallbackMap
 		GI->ExploreCarry = FFTExploreCarry(); // a field fight left half way is over, so the next run starts clean
 		GI->Chain.reset();
 		GI->StepRetries = 0;
+		GI->FightStage = 0;
 	}
 	OpenMap(WorldContext, Map, TEXT("Title"));
 }
@@ -485,6 +499,7 @@ FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Ru
 		++GI.Alpha.warnings;
 		GI.FailedScene = Carry.Scene;
 		GI.FailedBeat = Carry.Beat;
+		GI.FightStage = 0;
 		Chain.reset();
 		return EFinish::Failed;
 	}
@@ -495,10 +510,24 @@ FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Ru
 		++GI.Alpha.warnings;
 		EndStoryStep(GI, ftcore::StepEnd::Keep); // the mark is spent; the writes stay where the story went
 		GI.StepRetries = 0;
+		GI.FightStage = 0;
 		Chain.reset();
 		return EFinish::Failed;
 	}
 	const FStepJudgement J = Judge(GI, Runner, Carry);
+	// A won stage of a fight in stages: the same step opens on its next stage. The stage's writes are kept and its
+	// win is the checkpoint, so a later stage's loss retries only that stage. The step is counted once, at its end.
+	if (ftcore::fightStageAfter(J.bFight, Carry.bWon, static_cast<uint8>(FMath::Clamp(Carry.FightStage, 0, 255)),
+			static_cast<uint8>(FMath::Clamp(Carry.FightStages, 1, 255))) == ftcore::FightStageNext::NextStage)
+	{
+		EndStoryStep(GI, ftcore::StepEnd::Keep);
+		GI.StepRetries = 0;
+		GI.FightStage = Carry.FightStage + 1;
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d won fight stage %d of %d (%s); fight stage %d opens next from that checkpoint."),
+			*Carry.Scene, Carry.Beat, Carry.Step + 1, Carry.FightStage + 1, Carry.FightStages, *FT::ToFString(ftcore::combatKindName(Carry.Combat)),
+			GI.FightStage + 1);
+		return EFinish::NextStage;
+	}
 	// A retry counts afresh from the step's start; a win or a loss branch keeps what the fight wrote.
 	EndStoryStep(GI, ftcore::stepEndFor(J.Verdict));
 	switch (J.Verdict)
@@ -515,6 +544,7 @@ FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Ru
 		GI.FailedScene = Carry.Scene;
 		GI.FailedBeat = Carry.Beat;
 		GI.StepRetries = 0;
+		GI.FightStage = 0;
 		Chain.reset();
 		return EFinish::Failed;
 	case ftcore::StepVerdict::LossBranch:
@@ -523,6 +553,7 @@ FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Ru
 	}
 	// Played to the end and its result used: counted once.
 	GI.StepRetries = 0;
+	GI.FightStage = 0;
 	GI.Alpha.addScreen(Carry.Screen);
 	if (J.bFight)
 	{
@@ -569,6 +600,14 @@ bool FTStep::ContinueHere(const UObject* WorldContext)
 	if (Judge(*GI, Runner, GI->StoryCarry).Verdict != ftcore::StepVerdict::Advance)
 	{
 		return false; // a lost fight: the director on the story map retries it or takes the loss branch
+	}
+	{
+		const FFTStoryCarry& C = GI->StoryCarry;
+		if (ftcore::fightStageAfter(true, C.bWon, static_cast<uint8>(FMath::Clamp(C.FightStage, 0, 255)), static_cast<uint8>(FMath::Clamp(C.FightStages, 1, 255)))
+			== ftcore::FightStageNext::NextStage)
+		{
+			return false; // a fight in stages goes on to its next stage: the director on the story map opens it
+		}
 	}
 	// Peek at the next step on a copy: the chain moves on only if the step plays here.
 	ftcore::StoryChain Peek = GI->Chain;

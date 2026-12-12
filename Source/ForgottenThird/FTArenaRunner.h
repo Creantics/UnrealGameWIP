@@ -46,6 +46,9 @@
 #include "FTArenaBossVfx.h"
 #include "FTFightSession.h"
 #include "FTKiteHost.h"
+#include "ftcore/StoryBoss.h"
+#include "ftcore/FightRules.h"
+#include "ftcore/ArenaLineup.h"
 #include "FTKiteVfx.h"
 #include "FTLeadWeapons.h"
 #include "FTSpecialCine.h"
@@ -489,6 +492,25 @@ private:
 	void EndKite();
 	// The host's new notes, one log line each.
 	void LogKiteNotes();
+	// A story boss's own script (row 2.2): the fight's row names it (FFTStoryCarry::BossScript); read, then run beside the
+	// boss's arena body (slot 0) on the fight clock by ftcore::StoryBossRun: its hp floor, its hits on the lead
+	// (ArenaFight::ruleHurt), and one run line for its load, each phase, each rule's first act and its end.
+	void BeginStoryBoss();
+	void StoryBossAfterTick(const ftcore::ArenaInput& In, const ftcore::ArenaOutput& Out);
+	// A special fight's own rule (row 2.3): the fight's row names it (EncounterEntry::rule); run beside the fight by
+	// ftcore::FightRuleRun: the foes kept up, the lead's aim taken (by hand), and the end it calls (ArenaFight::ruleEnd),
+	// with one run line for its start, its first act and its end.
+	void BeginFightRule();
+	void FightRuleAfterTick(const ftcore::ArenaOutput& Out);
+	// Waves (row 2.4): a story fight's later waves (its row's `waves`, ftcore::waveIds). Core holds the victory back
+	// (ArenaFight::waveCleared); a second later, before a step's tick, the next wave comes in. A restart puts the first
+	// wave's slots and figures back right after Fight.restart, before anything reads Def.
+	void BeginWaves(bool bRestart);
+	void WavesBeforeTick();
+	void WavesAfterTick();
+	void BringNextWave();
+	void RefitWaveFigures(const ftcore::ArenaDef& Old);
+	void ResetWaveSlot(int32 I);
 	// -ArenaBossLoop (review only): finds the boss's slot and the clip's table index once, then logs the loop's start (at each
 	// fight's begin). DriveSkin plays that clip looped from the fight's start whatever the fight does, one log line a wrap.
 	void BeginBossLoop();
@@ -1641,6 +1663,25 @@ private:
 	FFTKiteHost Kite;
 	int32 KiteSlot = -1;
 	int32 KiteLogged = 0;
+	// The story boss's script (BeginStoryBoss): its def (the run keeps it by reference), the run, the slot it rides, its id.
+	ftcore::BossScriptDef StoryBossDef;
+	ftcore::StoryBossRun StoryBoss;
+	int32 StoryBossSlot = -1;
+	FString StoryBossId;
+	bool bStoryBossOverLogged = false;
+	ftcore::FightRuleRun FightRule;
+	FString FightRuleFight;
+	bool bFightRuleSeenLogged = false;
+	bool bFightRuleKeptUp = false;
+	std::string WaveText;        // the later waves, "a,b;c" (ftcore::lineupWave); empty: one wave
+	int32 WaveCount = 0;         // later waves
+	int32 WaveAt = 0;            // later waves brought in this attempt
+	int32 WaveFoes = 0;          // foes in all the waves
+	double WaveDueAt = -1.0;     // fight time the next wave comes in (-1: none due)
+	bool bWavesOverLogged = false;
+	FString WaveFight;
+	int32 KnockbacksLogged = 0;  // heavy throws logged this fight (the first three)
+	ftcore::ArenaDef FirstWave;  // the first wave's slots, put back on a restart
 	FFTKiteVfx KiteFx;
 	// The lead's weapon on the player's figure (begun as it is spawned, when it wears a look).
 	FFTLeadWeapons LeadWeapons;

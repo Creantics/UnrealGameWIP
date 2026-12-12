@@ -1,5 +1,9 @@
 #include "FTMapLinkSubsystem.h"
 
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -70,6 +74,19 @@ void UFTMapLinkSubsystem::Load()
 	{
 		return;
 	}
+	std::string StatesText;
+	if (ReadTable(Folder, TEXT("world_states.csv"), StatesText) && !StatesText.empty())
+	{
+		std::string StatesError;
+		if (ftcore::importWorldStates(StatesText, States, &StatesError))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("WorldState: loaded %d boxes from %s."), static_cast<int32>(States.boxes.size()), *Folder);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s refused; every map stays as built: %s"), *Folder, *FT::ToFString(StatesError));
+		}
+	}
 	std::string LinksText, MapsText, PlacesText;
 	if (!ReadTable(Folder, TEXT("links.csv"), LinksText) || !ReadTable(Folder, TEXT("link_maps.csv"), MapsText)
 		|| !ReadTable(Folder, TEXT("scene_places.csv"), PlacesText))
@@ -113,6 +130,135 @@ ftcore::MapFlagState UFTMapLinkSubsystem::ReadFlag(const void* Ctx, std::string_
 		return ftcore::MapFlagState::Unknown;
 	}
 	return Story->GetRunner().flag(Flag).truthy() ? ftcore::MapFlagState::Set : ftcore::MapFlagState::Unset;
+}
+
+ftcore::MapFlagState UFTMapLinkSubsystem::ReadSceneReached(const void* Ctx, std::string_view Scene)
+{
+	const UFTStorySubsystem* Story = static_cast<const UFTStorySubsystem*>(Ctx);
+	if (!Story || !Story->IsLoaded())
+	{
+		return ftcore::MapFlagState::Unknown;
+	}
+	const std::uint32_t At = Story->GetDatabase().findScene(Scene);
+	if (At == ftcore::kNone)
+	{
+		return ftcore::MapFlagState::Unknown;
+	}
+	return Story->GetRunner().sceneIndex() >= At ? ftcore::MapFlagState::Set : ftcore::MapFlagState::Unset;
+}
+
+void UFTMapLinkSubsystem::LayWorldStates()
+{
+	Table(); // loads the tables (the states with them) on first use
+	UWorld* World = GetWorld();
+	if (States.empty() || !World || StatesLaidIn.Get() == World)
+	{
+		return;
+	}
+	StatesLaidIn = World;
+	const FString Map = CurrentMap();
+	const FTCHARToUTF8 MapUtf8(*Map);
+	const std::string_view MapName(MapUtf8.Get(), static_cast<size_t>(MapUtf8.Length()));
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	ftcore::MapInfo Info;
+	if (!GI || !ftcore::mapInfo(Links, GI->GetWorlds(), MapName, Info))
+	{
+		bool bAny = false;
+		for (const ftcore::WorldStateBox& B : States.boxes)
+		{
+			bAny = bAny || B.map == MapName;
+		}
+		if (bAny)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s has state rows but no plan side (not a world's map nor in link_maps); left as built."), *Map);
+		}
+		return;
+	}
+	const UFTStorySubsystem* Story = GI->GetSubsystem<UFTStorySubsystem>();
+	ftcore::WorldStateRead Read;
+	Read.flags = Flags();
+	Read.sceneReached = &UFTMapLinkSubsystem::ReadSceneReached;
+	Read.sceneCtx = Story;
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static const FName kStateTag(TEXT("FTWorldState"));
+	// One line per state on this map, in the table's order.
+	TArray<FString> Done;
+	for (const ftcore::WorldStateBox& First : States.boxes)
+	{
+		const FString State = FT::ToFString(First.state);
+		if (First.map != MapName || Done.Contains(State))
+		{
+			continue;
+		}
+		Done.Add(State);
+		int32 Added = 0, AddRows = 0, HideRows = 0, Hidden = 0, Kept = 0;
+		// The state's condition as its first row writes it (its other rows test the same flag or scene, some negated).
+		const ftcore::MapFlagState Holds = ftcore::worldStateHolds(First.when, Read);
+		for (const ftcore::WorldStateBox& B : States.boxes)
+		{
+			if (B.state != First.state || B.map != MapName)
+			{
+				continue;
+			}
+			const ftcore::MapFlagState Now = ftcore::worldStateHolds(B.when, Read);
+			const bool bAdd = B.kind == ftcore::WorldStateBoxKind::Add;
+			AddRows += bAdd ? 1 : 0;
+			HideRows += bAdd ? 0 : 1;
+			if (Now != ftcore::MapFlagState::Set)
+			{
+				continue;
+			}
+			const ftcore::EngineStart E = ftcore::planStartToEngine(ftcore::PlanStart{B.at[0], B.at[1], B.at[2], B.yaw}, Info.side);
+			if (bAdd)
+			{
+				FActorSpawnParameters Params;
+				Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				AStaticMeshActor* Box = World->SpawnActor<AStaticMeshActor>(FVector(E.x, E.y, E.z), FRotator(0.0, E.yaw, 0.0), Params);
+				if (Box && Cube)
+				{
+					UStaticMeshComponent* Mesh = Box->GetStaticMeshComponent();
+					Mesh->SetMobility(EComponentMobility::Movable);
+					Mesh->SetStaticMesh(Cube);
+					Box->SetActorScale3D(FVector(B.size[0], B.size[1], B.size[2])); // the cube is 1 m
+					Box->Tags.Add(kStateTag);
+					++Added;
+				}
+				continue;
+			}
+			// Hide: each built piece whose centre lies inside, if it is no larger than the volume (never the ground).
+			const double Centre[3] = {E.x, E.y, E.z};
+			const double Largest = FMath::Max3(B.size[0], B.size[1], B.size[2]) * 100.0;
+			for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+			{
+				AStaticMeshActor* Piece = *It;
+				if (Piece->ActorHasTag(kStateTag) || Piece->IsHidden())
+				{
+					continue;
+				}
+				FVector Origin, Extent;
+				Piece->GetActorBounds(true, Origin, Extent);
+				const double Point[3] = {Origin.X, Origin.Y, Origin.Z};
+				if (!ftcore::worldStateBoxCovers(Centre, E.yaw, B.size, Point))
+				{
+					continue;
+				}
+				if (Extent.GetMax() * 2.0 > Largest)
+				{
+					++Kept;
+					continue;
+				}
+				Piece->SetActorHiddenInGame(true);
+				Piece->SetActorEnableCollision(false);
+				++Hidden;
+			}
+		}
+		const FString When = !First.when.flag.empty() ? FT::ToFString(First.when.flag) : TEXT("@") + FT::ToFString(First.when.scene);
+		const TCHAR* Said = Holds == ftcore::MapFlagState::Set ? TEXT("holds") : Holds == ftcore::MapFlagState::Unset ? TEXT("does not hold")
+			: TEXT("can't be told (the map as built)");
+		UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s on %s %s (%s%s): %d of %d boxes shown, %d map pieces hidden by %d volumes%s."), *State, *Map, Said,
+			First.when.negate ? TEXT("!") : TEXT(""), *When, Added, AddRows, Hidden, HideRows,
+			Kept > 0 ? *FString::Printf(TEXT(" (%d larger pieces kept)"), Kept) : TEXT(""));
+	}
 }
 
 ftcore::MapFlagRead UFTMapLinkSubsystem::Flags() const
@@ -399,6 +545,7 @@ void UFTMapLinkSubsystem::TickField(AFTExploreDirector& Director, const FVector&
 
 void UFTMapLinkSubsystem::FieldStepBegan(AFTExploreDirector& Director)
 {
+	LayWorldStates();
 	if (!HasLinks())
 	{
 		return;

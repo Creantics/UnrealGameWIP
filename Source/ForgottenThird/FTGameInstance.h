@@ -73,6 +73,12 @@ struct FFTStoryCarry
 	FString Lineup;
 	// A battle step's fight id (the beat's `fight` param); empty when the beat names none.
 	FString FightId;
+	// A fight in stages (its encounter's `then`): the stage this carry plays (0 the arena stage, 1 the Beat stage) and
+	// how many the fight has (1 for every other step).
+	int32 FightStage = 0;
+	int32 FightStages = 1;
+	// The boss script an arena fight plays (its encounter row's `boss`: Data/Battle/boss_script/<id>.json); empty: none.
+	FString BossScript;
 	// Where the party stands when the step opens (the scene's or the step's `start`, worlds.json), in the engine frame
 	// (cm, ftcore::planStartToEngine): the step starts there, never at a district spawn and never after a walk.
 	bool bHasStart = false;
@@ -141,6 +147,9 @@ public:
 	ftcore::StoryChain Chain;
 	// Losses of the chain's current fight step that opened it again (FTStep::FinishCarried); 0 on a new step.
 	int32 StepRetries = 0;
+	// The stage the chain's current fight step is on (ftcore::fightStageAfter): a won stage moves it on and is kept
+	// through a later stage's retries (the checkpoint); 0 on a new step, and whenever a step ends or is left.
+	int32 FightStage = 0;
 	// The tallies of an -AlphaAutoPlay run, kept across map changes.
 	ftcore::AlphaCounters Alpha;
 	// The beat a screen gave up on (alpha runs skip it instead of retrying it forever).

@@ -7966,9 +7966,9 @@ private:
 		{
 			P.Text(X0, Y, JournalBeforeWord, NoteFont, Tok(UiToken::Ink, Hud::NoteInk));
 			Y += NoteAsc + 12.f * S;
-			for (const FString& Line : Pause->GetJournalBefore())
+			for (const FString& Entry : Pause->GetJournalBefore())
 			{
-				P.Text(X0, Y, Line, RowFont, Tok(UiToken::Ink, kMenuRestInk));
+				P.Text(X0, Y, Entry, RowFont, Tok(UiToken::Ink, kMenuRestInk));
 				Y += Step;
 			}
 		}

@@ -15,6 +15,9 @@
 // The explore director spawns one on every map it hosts steps on and starts it when the map was opened for an arena
 // step. -ArenaHere starts one without a story step (a standalone fight in the lead's district, for headless checks);
 // -ArenaAutoPlay, -ArenaIdle and -ArenaQuitOnFinish work as on the arena demo.
+//
+// A field patrol's fight (row 2.8, StartFieldFight) plays the same way in a plain zone about the lead, with the patrol's
+// line-up, during a field step: it leaves the story step alone and, at the end, tells the director (FieldFightEnded).
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
@@ -43,6 +46,8 @@ public:
 	void HostSteps(AFTExploreDirector* Explore);
 	// Begins the carried arena step (or, with no step, a standalone fight) around the lead.
 	void StartStepHere();
+	// Begins a field patrol's fight around the lead: `Lineup` is its arena kinds, comma-separated.
+	void StartFieldFight(const FString& Lineup);
 
 	// The running fight, for AFTArenaHUD; null between fights.
 	const UFTArenaRunner* GetRunner() const;
@@ -85,4 +90,7 @@ private:
 	float StepShotClock = 0.f;
 	bool bStepShotTaken = false;
 	bool bHasStep = false;
+	// The fight under way is a field patrol's (StartFieldFight), with this line-up.
+	bool bFieldFight = false;
+	FString FieldLineup;
 };

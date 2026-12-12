@@ -25,6 +25,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 
+#include "ftcore/SetPieces.h"
 #include "ftcore/VehicleDrive.h"
 #include "ftcore/VehicleRules.h"
 
@@ -90,6 +91,25 @@ public:
 	// -PartyVanAt: spawns the van there unless one is already in the world. Returns it, or null.
 	static AFTPartyVan* SpawnAt(UWorld* World);
 
+	// A story set piece's vehicle (ftcore::SetPieces, row 2.6): spawned on the ground under AtCm facing YawDeg. Then
+	// BeginSetPiece gives it the row's own tuning (Data/Vehicles/<vehicle>.json), the course's guide line (a skiff's
+	// channel, a rail bike's rail) each frame, no road limit, and with bPilot the course's pilot in place of the seated
+	// lead's input. RestartSetPiece puts it back at the course's start, at rest (a race run out of time).
+	static AFTPartyVan* SpawnForSetPiece(UWorld* World, const FVector& AtCm, float YawDeg);
+	void BeginSetPiece(const ftcore::SetPieceRow& Row, const ftcore::SetPieceCourse& Course, bool bPilot);
+	void RestartSetPiece();
+	// The set piece is over: the seated lead gets out (as if the way out were held) at the next clear door.
+	void RequestSetPieceExit() { bSetExit = true; }
+	// A ride on water (the skiff): the wheels' ground is never under this height (cm), so it rides on the surface over a
+	// deeper bed. Unset (the default), the ground is what the traces hit.
+	void SetFloatLevel(float LevelCm) { FloatZ = LevelCm; }
+	// Seated and able to drive (the boarding done).
+	bool IsDriving() const { return Driver.IsValid() && Seats.canDrive(); }
+	bool IsLatched() const { return State.latched; }
+	float SpeedKmh() const { return State.speed() * 0.036f; }
+	// Where the lead stands to get in: beside the driver's door, on the ground (cm).
+	FVector DriverDoorPoint() const;
+
 private:
 	void LoadData();
 	void PlaceOnGround(bool bFirst, float Moved = 0.f);
@@ -141,6 +161,14 @@ private:
 	ftcore::VehicleRules Rules;
 	ftcore::WearState Wear;
 	ftcore::PartySeats Seats;
+
+	// The set piece it plays, if any (BeginSetPiece).
+	bool bSetPiece = false;
+	bool bSetPilot = false;
+	bool bSetExit = false;
+	float FloatZ = -1.0e30f;
+	ftcore::SetPieceRow SetRow;
+	ftcore::SetPieceCourse SetCourse;
 
 	TWeakObjectPtr<AFTExploreCharacter> Driver;
 	FVector2D DriveAxis = FVector2D::ZeroVector;

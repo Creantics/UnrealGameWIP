@@ -7,6 +7,8 @@
 //   - Interact near a platform: the stop list (the open stops: their world open by the story so far, their flag rule
 //     holding); TargetPrev and TargetNext step it, Interact rides, walking out of reach closes it;
 //   - a closed link says why on the HUD.
+// The worlds' story states (world_states.csv, ftcore/WorldStates.h; row 2.7) are laid when a field step begins on a map:
+// each row on the map whose condition holds adds its grey box, or hides the map's pieces inside it.
 // Scene and step places (scene_places.csv) are read by FTStepHost's routing. -LinkTest=<link id>[,<link id>...] (a test
 // run): the field step's director uses those links in turn, one per field step opened, as if the player had walked to
 // each and pressed Interact (a stop list rides to the next link of the list).
@@ -15,6 +17,7 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 
 #include "ftcore/MapLinks.h"
+#include "ftcore/WorldStates.h"
 
 #include "FTMapLinkSubsystem.generated.h"
 
@@ -52,6 +55,9 @@ private:
 	void Load();
 	ftcore::MapFlagRead Flags() const;
 	static ftcore::MapFlagState ReadFlag(const void* Ctx, std::string_view Flag);
+	static ftcore::MapFlagState ReadSceneReached(const void* Ctx, std::string_view Scene);
+	// The story states of the current map, once per map opened (a second step on the same map leaves them be).
+	void LayWorldStates();
 	FString CurrentMap() const;
 	bool PlanPoint(const FString& Map, const FVector& At, double& X, double& Y, double& Z);
 	void Hop(int32 LinkIndex, const ftcore::MapPlace& To, const TCHAR* Kind);
@@ -61,6 +67,8 @@ private:
 
 	bool bLoaded = false;
 	ftcore::MapLinkTable Links;
+	ftcore::WorldStateTable States;
+	TWeakObjectPtr<UWorld> StatesLaidIn;
 	ftcore::MapTravelPicker Picker;
 	FString PickerMap;
 	// The link last used, until the target map's field step says where it arrived.
