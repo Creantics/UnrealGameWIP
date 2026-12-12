@@ -1,4 +1,5 @@
 #include "ftcore/ArenaBoss.h"
+#include "ftcore/StoryBoss.h"
 #include "ftcore/ArenaFight.h"
 #include "ftcore/OptionalFight.h"
 
@@ -288,4 +289,39 @@ TEST_CASE("optional fights: a fight counts as its boss beaten only when built, i
     CHECK(optionalRunStatus(3, 2) == 1);
     CHECK(optionalRunStatus(0, 0) == 1); // a map with no optional fight proves nothing
     CHECK(optionalRunStatus(1, 1) == 0);
+}
+
+TEST_CASE("optional fights: autoplay takes every shipped optional boss through its script well inside the run's 600 s cap") {
+    std::string why;
+    double longest = 0.0;
+    for (int n = 1; n <= 22; ++n) {
+        const std::string boss = std::string(n < 10 ? "opt_boss_0" : "opt_boss_") + std::to_string(n);
+        INFO("boss ", boss);
+        std::string script;
+        REQUIRE(ftcore_test::readProjectData("Battle/boss_script/" + boss + ".json", script));
+        BossScriptDef def;
+        REQUIRE_MESSAGE(importBossScript(script, def, &why), why);
+        StoryBossRun run;
+        REQUIRE(run.reset(def, 0.0, 400)); // the stand-in's hp is the run's own, whatever the script's
+        StoryBossTick in;
+        in.autoplay = true;
+        in.bossHp = 400; // the lead stands at the arena's middle, as the run places it
+        bool lastPhase = false;
+        int i = 0;
+        for (; i < 30000 && !run.over(); ++i) { // 600 s at 50 ticks a second
+            in.t = i * 0.02;
+            if (i % 50 == 0 && in.bossHp > 1) in.bossHp -= 20; // the autopilot's blows on the stand-in
+            const StoryBossOut& o = run.tick(in);
+            CHECK(o.hpFloor >= 0);
+            for (const BossEvent& e : o.events)
+                if (e.type == BossEventType::PhaseChanged) lastPhase = true;
+        }
+        CHECK(run.over());
+        CHECK(lastPhase);
+        CHECK((run.marks() & storyBossMarkBit(StoryBossMark::WeakPointOpened)) != 0); // a countered move opened the weak point
+        const double seconds = i * 0.02;
+        CHECK(seconds < 300.0); // half the cap: room for a lost try and the walk-on
+        if (seconds > longest) longest = seconds;
+    }
+    MESSAGE("longest optional boss script under autoplay: ", longest, " s");
 }

@@ -61,17 +61,17 @@
   "phases": [
     {
       "moves": [
+        "tack",
         "haul",
         "spike",
-        "lash",
-        "tack"
+        "lash"
       ]
     },
     {
       "enterAt": 0.6,
       "moves": [
-        "heave",
-        "tack"
+        "tack",
+        "heave"
       ]
     },
     {

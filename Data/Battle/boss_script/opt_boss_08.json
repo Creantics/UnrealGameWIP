@@ -60,17 +60,17 @@
   "phases": [
     {
       "moves": [
+        "lay",
         "kick",
         "pen",
-        "crack",
-        "lay"
+        "crack"
       ]
     },
     {
       "enterAt": 0.6,
       "moves": [
-        "hop",
-        "lay"
+        "lay",
+        "hop"
       ]
     }
   ],

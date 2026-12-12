@@ -61,18 +61,18 @@
   "phases": [
     {
       "moves": [
+        "stitch",
         "elbow",
         "toll",
-        "fling",
-        "stitch"
+        "fling"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "stitch",
         "elbow",
-        "stomp",
-        "stitch"
+        "stomp"
       ]
     }
   ],

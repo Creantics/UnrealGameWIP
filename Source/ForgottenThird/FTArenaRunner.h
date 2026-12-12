@@ -160,7 +160,7 @@ struct FFTArenaRunSetup
 	// result ids.
 	bool bFieldFight = false;
 	// An optional fight's boss script (AFTArenaHost::StartOptionalFight; Data/Battle/boss_script/<id>.json), played on
-	// slot 0 as a story boss's is. Read only when no story step carries one. A script that can't be read, is refused or
+	// slot 0 as a story boss's is, and over any story carry. A script that can't be read, is refused or
 	// doesn't start is an Error then, and the fight is no boss beaten (BossScriptStarted). Empty: none.
 	FString BossScript;
 };

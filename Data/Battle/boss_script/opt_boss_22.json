@@ -60,24 +60,24 @@
   "phases": [
     {
       "moves": [
+        "slam",
         "fling",
         "whirl",
-        "butt",
-        "slam"
+        "butt"
       ]
     },
     {
       "enterAt": 0.6,
       "moves": [
-        "lunge",
-        "slam"
+        "slam",
+        "lunge"
       ]
     },
     {
       "enterAt": 0.25,
       "moves": [
-        "fling",
-        "slam"
+        "slam",
+        "fling"
       ]
     }
   ],

@@ -61,17 +61,17 @@
   "phases": [
     {
       "moves": [
+        "flood",
         "roll",
         "thrust",
-        "shower",
-        "flood"
+        "shower"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
-        "lean",
-        "flood"
+        "flood",
+        "lean"
       ]
     }
   ],

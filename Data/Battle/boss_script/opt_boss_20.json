@@ -60,24 +60,24 @@
   "phases": [
     {
       "moves": [
+        "close",
         "sweep",
         "drop",
-        "touch",
-        "close"
+        "touch"
       ]
     },
     {
       "enterAt": 0.65,
       "moves": [
-        "spin",
-        "close"
+        "close",
+        "spin"
       ]
     },
     {
       "enterAt": 0.3,
       "moves": [
-        "touch",
-        "close"
+        "close",
+        "touch"
       ]
     }
   ],

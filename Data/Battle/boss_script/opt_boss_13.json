@@ -61,30 +61,29 @@
   "phases": [
     {
       "moves": [
+        "seal",
         "skid",
         "throw",
-        "deal",
-        "seal"
+        "deal"
       ]
     },
     {
       "enterAt": 0.55,
       "moves": [
-        "ram",
-        "seal"
+        "seal",
+        "ram"
       ]
     },
     {
       "enterAt": 0.15,
       "moves": [
-        "deal",
-        "seal"
+        "seal",
+        "deal"
       ]
     }
   ],
   "checkpointAtPhase": true,
   "rules": {
-    "unhurt": true,
     "survivalSeconds": 60.0
   }
 }

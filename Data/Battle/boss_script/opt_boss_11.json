@@ -61,18 +61,18 @@
   "phases": [
     {
       "moves": [
+        "seep",
         "surge",
         "shoot",
-        "roll",
-        "seep"
+        "roll"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "seep",
         "surge",
-        "fling",
-        "seep"
+        "fling"
       ]
     }
   ],

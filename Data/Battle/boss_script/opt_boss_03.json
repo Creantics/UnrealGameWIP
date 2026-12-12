@@ -60,6 +60,7 @@
   "phases": [
     {
       "moves": [
+        "flick",
         "swoop",
         "haul",
         "sweep",
@@ -69,15 +70,16 @@
     {
       "enterAt": 0.65,
       "moves": [
+        "flick",
         "suck"
       ]
     },
     {
       "enterAt": 0.3,
       "moves": [
+        "flick",
         "haul",
         "sweep",
-        "flick",
         "suck"
       ]
     }

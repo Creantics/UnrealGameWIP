@@ -60,26 +60,26 @@
   "phases": [
     {
       "moves": [
+        "press",
         "rock",
         "swing",
-        "shove",
-        "press"
+        "shove"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "press",
         "skim",
-        "swing",
-        "press"
+        "swing"
       ]
     },
     {
       "enterAt": 0.15,
       "moves": [
+        "press",
         "skim",
-        "shove",
-        "press"
+        "shove"
       ]
     }
   ],

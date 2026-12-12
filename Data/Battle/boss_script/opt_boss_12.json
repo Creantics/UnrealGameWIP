@@ -59,18 +59,18 @@
   "phases": [
     {
       "moves": [
+        "encircle",
         "follow",
         "sweep",
-        "poke",
-        "encircle"
+        "poke"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "encircle",
         "follow",
-        "rain",
-        "encircle"
+        "rain"
       ]
     }
   ],

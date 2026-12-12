@@ -59,24 +59,23 @@
   "phases": [
     {
       "moves": [
+        "wring",
         "dunk",
         "swing",
-        "stake",
-        "wring"
+        "stake"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "wring",
         "swing",
-        "volley",
-        "wring"
+        "volley"
       ]
     }
   ],
   "checkpointAtPhase": true,
   "rules": {
-    "unhurt": true,
     "survivalSeconds": 120
   }
 }

@@ -60,25 +60,25 @@
   "phases": [
     {
       "moves": [
+        "jab",
         "fan",
         "dart",
-        "flank",
-        "jab"
+        "flank"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
-        "clap",
-        "jab"
+        "jab",
+        "clap"
       ]
     },
     {
       "enterAt": 0.15,
       "moves": [
+        "jab",
         "flank",
-        "clap",
-        "jab"
+        "clap"
       ]
     }
   ],

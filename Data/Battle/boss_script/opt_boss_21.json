@@ -59,30 +59,29 @@
   "phases": [
     {
       "moves": [
+        "wrap",
         "swing",
         "ram",
-        "thrust",
-        "wrap"
+        "thrust"
       ]
     },
     {
       "enterAt": 0.65,
       "moves": [
-        "burst",
-        "wrap"
+        "wrap",
+        "burst"
       ]
     },
     {
       "enterAt": 0.3,
       "moves": [
-        "swing",
-        "wrap"
+        "wrap",
+        "swing"
       ]
     }
   ],
   "checkpointAtPhase": true,
   "rules": {
-    "unhurt": true,
     "survivalSeconds": 30
   }
 }

@@ -61,18 +61,18 @@
   "phases": [
     {
       "moves": [
+        "crash",
         "surge",
         "curl",
-        "spray",
-        "crash"
+        "spray"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "crash",
         "surge",
-        "hurl",
-        "crash"
+        "hurl"
       ]
     }
   ],

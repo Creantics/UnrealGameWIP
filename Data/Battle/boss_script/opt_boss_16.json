@@ -61,24 +61,24 @@
   "phases": [
     {
       "moves": [
+        "close",
         "scythe",
         "drop",
-        "sling",
-        "close"
+        "sling"
       ]
     },
     {
       "enterAt": 0.6,
       "moves": [
-        "stab",
-        "close"
+        "close",
+        "stab"
       ]
     },
     {
       "enterAt": 0.15,
       "moves": [
-        "drop",
-        "close"
+        "close",
+        "drop"
       ]
     }
   ],

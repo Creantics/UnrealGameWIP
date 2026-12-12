@@ -61,17 +61,17 @@
   "phases": [
     {
       "moves": [
+        "sink",
         "whip",
         "flip",
-        "tilt",
-        "sink"
+        "tilt"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
-        "coil",
-        "sink"
+        "sink",
+        "coil"
       ]
     }
   ],

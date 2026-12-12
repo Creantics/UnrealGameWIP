@@ -59,18 +59,18 @@
   "phases": [
     {
       "moves": [
+        "heave",
         "lash",
         "snap",
-        "spout",
-        "heave"
+        "spout"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "heave",
         "roll",
-        "snap",
-        "heave"
+        "snap"
       ]
     }
   ],

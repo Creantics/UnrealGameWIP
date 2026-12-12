@@ -61,18 +61,18 @@
   "phases": [
     {
       "moves": [
+        "spring",
         "chop",
         "ram",
-        "snap",
-        "spring"
+        "snap"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
+        "spring",
         "chop",
-        "swing",
-        "spring"
+        "swing"
       ]
     }
   ],

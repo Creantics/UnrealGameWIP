@@ -8320,9 +8320,10 @@ void UFTArenaRunner::BeginStoryBoss()
 	bStoryBossStarted = false;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
 	const bool bStoryHolds = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
-	// No story step carries a script: an optional fight's own, from its setup. Its failures are errors, not fallbacks.
-	const bool bOptionalBoss = !bStoryHolds && !SetupBossScript.IsEmpty();
-	const FString Id = bStoryHolds ? GI->StoryCarry.BossScript : SetupBossScript;
+	// An optional fight's own script, from its setup, wins over any story carry (the fight is not the story's). Its
+	// failures are errors, not fallbacks.
+	const bool bOptionalBoss = !SetupBossScript.IsEmpty();
+	const FString Id = bOptionalBoss ? SetupBossScript : (bStoryHolds ? GI->StoryCarry.BossScript : FString());
 	if (Id.IsEmpty())
 	{
 		return;

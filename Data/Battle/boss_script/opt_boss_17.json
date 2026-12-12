@@ -61,25 +61,25 @@
   "phases": [
     {
       "moves": [
+        "stamp",
         "swipe",
         "hop",
-        "drop",
-        "stamp"
+        "drop"
       ]
     },
     {
       "enterAt": 0.5,
       "moves": [
-        "bounce",
-        "stamp"
+        "stamp",
+        "bounce"
       ]
     },
     {
       "enterAt": 0.15,
       "moves": [
+        "stamp",
         "swipe",
-        "bounce",
-        "stamp"
+        "bounce"
       ]
     }
   ],
