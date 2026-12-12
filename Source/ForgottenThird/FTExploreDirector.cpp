@@ -589,6 +589,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	StepFollowFrames = 0;
 	bStepLeadSeen = false;
 	bStepSwitchPressed = false;
+	bGoalAtNextPlace = false;
 	const FFTStoryCarry& Carry = GI->StoryCarry;
 	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
 	const size_t GoalIndex = ftcore::demo::fieldGoalIndex(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())), Carry.Beat, Carry.Step);
@@ -648,6 +649,8 @@ void AFTExploreDirector::BeginStoryWalk()
 				const double Away = FVector::Dist2D(Next, Carry.StartAt) / 100.0;
 				if (Away <= kNextPlaceReach)
 				{
+					FieldGoalNear = FieldGoal; // the fallback if the walk can't reach the place
+					bGoalAtNextPlace = true;
 					FieldGoal = ftcore::Vec2{static_cast<float>(Next.X / 100.0), static_cast<float>(Next.Y / 100.0)};
 					GoalSource = FString::Printf(TEXT("the scene's next place, %.0f m from the start"), Away);
 				}
@@ -676,7 +679,10 @@ void AFTExploreDirector::BeginStoryWalk()
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: field step for %s at %s beat %d step %d, marker %d%s."), *Carry.Kind, *Carry.Scene, Carry.Beat, Carry.Step, static_cast<int32>(GoalIndex), bFromTable ? TEXT(" (table)") : TEXT(""));
 	if (!GoalSource.IsEmpty())
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the goal at (%.1f, %.1f) m, %s."), FieldGoal.x, FieldGoal.y, *GoalSource);
+		// A set piece runs its own course (TickSetPiece): its marker is not walked to.
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the goal at (%.1f, %.1f) m, %s%s."), FieldGoal.x, FieldGoal.y, *GoalSource,
+			bPiece ? TEXT("; unused: the step is a set piece on its own course") : TEXT(""));
+		bGoalAtNextPlace = bGoalAtNextPlace && !bPiece;
 	}
 	if (UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr)
 	{
@@ -1295,6 +1301,26 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	{
 		Interact();
 		return;
+	}
+	if (bGoalAtNextPlace && bPilotGaveUp)
+	{
+		// Row 2.13: a next place the unattended walk can't reach must not hold the step for good: said as an error, and the
+		// marker falls back to a few steps ahead of the start.
+		bGoalAtNextPlace = false;
+		const UFTGameInstance* GoalGI = GetGameInstance<UFTGameInstance>();
+		UE_LOG(LogForgottenThird, Error, TEXT("ExploreDemo: the goal at the scene's next place, (%.1f, %.1f) m, was NOT reached at %s beat %d step %d; it falls back to %.0f m ahead of the start."),
+			FieldGoal.x, FieldGoal.y, GoalGI ? *GoalGI->StoryCarry.Scene : TEXT("?"), GoalGI ? GoalGI->StoryCarry.Beat : -1, GoalGI ? GoalGI->StoryCarry.Step : -1, kStartGoalAhead);
+		FieldGoal = FieldGoalNear;
+		SpawnFieldGoal();
+		PilotTarget = -1;
+		PilotBestDist = 0.f;
+		PilotStuck = 0.f;
+		PilotStall = 0.f;
+		PilotPath.Reset();
+		PilotPathTarget = -1;
+		PilotPathNext = -1;
+		PilotPathRefreshAt = 0.0;
+		bPilotGaveUp = false;
 	}
 	const ftcore::Vec2 Aim = ftcore::demo::fieldPilotTarget(Pos, FieldGoal, FieldVia, bFieldHasVia, bFieldViaDone);
 	// The waypoint and the marker count as separate targets for the stuck detection.

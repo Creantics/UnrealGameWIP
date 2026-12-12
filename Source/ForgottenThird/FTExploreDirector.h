@@ -249,6 +249,10 @@ private:
 	bool bStepLeadSeen = false;
 	bool bStepSwitchPressed = false; // -LeadSwitchTest pressed on this step
 	float StepSwitchAt = 0.f;
+	// Row 2.13: the field goal is the scene's next place (BeginStoryWalk); the near marker it falls back to when the
+	// unattended walk gives up on it (TickStoryWalk).
+	bool bGoalAtNextPlace = false;
+	ftcore::Vec2 FieldGoalNear{0.f, 0.f};
 	// Walks the pawn toward Goal (metres) and runs the stuck detection for TargetId; straight at it
 	// without the navmesh when !bUseNav. GoalFloor (cm), when set, is the floor at Goal for the navmesh query;
 	// otherwise that of the district Goal stands in. With bPathProgress (a pinned world tour, which caps its legs),
