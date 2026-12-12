@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "fights": [
+    { "id": "opt_01", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_02", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_03", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_04", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_05", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_06", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_07", "world": "solhaven", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_08", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_09", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_10", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_11", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_12", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_13", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_14", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_15", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_16", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_17", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_18", "world": "lattice", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_19", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_20", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_21", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] },
+    { "id": "opt_22", "world": "unwritten", "enemies": ["maw_pup", "skirmisher", "maw_pup"] }
+  ]
+}

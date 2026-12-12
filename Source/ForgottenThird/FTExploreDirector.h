@@ -56,6 +56,7 @@
 #include "ftcore/Explore.h"
 #include "ftcore/Guard.h"
 #include "ftcore/LeadWet.h"
+#include "ftcore/OptionalFight.h"
 #include "ftcore/Overworld.h"
 #include "ftcore/PartyTrail.h"
 #include "ftcore/FieldPatrols.h"
@@ -184,6 +185,9 @@ public:
 	// The arena host's word that the field patrol's fight (AFTArenaHost::StartFieldFight) is over: won, the guard is gone
 	// and the way is open; lost, it goes back to its route. Refused (no fight could be built): the way opens, with an error.
 	void FieldFightEnded(bool bWon, bool bRefused);
+	// The arena host's word that the optional fight (AFTArenaHost::StartOptionalFight) is over: won, lost, or refused (no
+	// fight could be built). The run goes on to the map's next arena.
+	void OptionalFightEnded(bool bWon, bool bRefused);
 	const TArray<TObjectPtr<AFTPartyFollower>>& GetFollowers() const { return Followers; }
 	// Each follower's place in the party (its PartyLooks index), beside GetFollowers.
 	const ftcore::leadwet::FollowerRoster& GetFollowerRoster() const { return Roster; }
@@ -369,6 +373,27 @@ private:
 	// without a step).
 	bool bStepCarry = false;
 	EFTStepHost PendingHost = EFTStepHost::None;
+
+	// -OptionalFights (an unattended check of row 3.3, with no story step; -Links=<folder> holds optional_arenas.csv,
+	// ftcore/OptionalFight.h): this map's optional fights in the table's order, one after another, each with the lead set
+	// on its arena's floor. A lost fight is fought again, up to kOptionalTries times. With -ArenaAutoPlay the run quits
+	// when the last one ends: status 0 when every fight on the map is won, else 1.
+	bool LoadOptionalRun();
+	void TickOptionalRun(AFTExploreCharacter& Player, float DeltaSeconds);
+	void EndOptionalRun();
+	bool bOptionalRun = false;
+	bool bOptionalLoaded = false;
+	bool bOptionalFighting = false;
+	bool bOptionalPlaced = false;
+	ftcore::OptionalFightTable OptionalFights;
+	std::vector<ftcore::OptionalArena> OptionalArenas;
+	std::vector<size_t> OptionalOrder; // this map's, indices into OptionalArenas
+	int32 OptionalNext = 0;            // into OptionalOrder
+	int32 OptionalTry = 0;             // the attempts at the fight under way, from 1
+	int32 OptionalWon = 0;
+	int32 OptionalFailed = 0;
+	float OptionalWait = 0.f;          // seconds before the next placing or start
+	float OptionalClock = 0.f;         // seconds of the fight under way
 
 	// The party following the lead on a field step, a big world and the overworld, and on the demo
 	// walk when the pawn has a party in config: the pawn's PartyLooks after the lead it wears, else

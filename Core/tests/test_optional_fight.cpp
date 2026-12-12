@@ -1,0 +1,241 @@
+#include "ftcore/ArenaFight.h"
+#include "ftcore/OptionalFight.h"
+
+#include "TestAssets.h"
+
+#include <doctest/doctest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace ftcore;
+
+namespace {
+
+// Two made-up worlds, "alpha" (its grey map Grey_A) and "beta" (Grey_B), and two small made-up arena maps, one each.
+WorldTable twoWorlds() {
+    WorldTable w;
+    WorldSpec a;
+    a.id = "alpha";
+    a.map = "World_A";
+    a.grey = "Grey_A";
+    a.side = 1000.f;
+    WorldSpec b;
+    b.id = "beta";
+    b.map = "World_B";
+    b.grey = "Grey_B";
+    b.side = 1000.f;
+    w.worlds.push_back(a);
+    w.worlds.push_back(b);
+    return w;
+}
+
+constexpr std::string_view kMaps =
+    "map,world,side,station\n"
+    "Arena_A,alpha,160,\n"
+    "Arena_B,beta,160,\n";
+
+const std::vector<std::string> kKinds{"brute", "skirmisher", "breaker"};
+
+constexpr std::string_view kFights = R"({ "version": 1, "fights": [
+    { "id": "opt_01", "world": "alpha", "enemies": ["brute"] },
+    { "id": "opt_02", "world": "alpha", "enemies": ["brute", "skirmisher"] },
+    { "id": "opt_03", "world": "beta", "enemies": ["breaker"] },
+    { "id": "opt_04", "world": "alpha", "enemies": ["skirmisher"] } ] })";
+
+// Two arenas on Arena_A (listed out of fight order), one on Arena_B, one in alpha's own grey map.
+constexpr std::string_view kArenas =
+    "# made-up arenas\n"
+    "arena,fight,map,x,y,z,yaw,ring\n"
+    "AR-1,opt_02,Arena_A,40,40,5,90,11\n"
+    "AR-2,opt_01,Arena_A,80,40,5,0,13\n"
+    "\n"
+    "AR-3,opt_03,Arena_B,40,40,5,0,0\n"
+    "AR_4,opt_04,Grey_A,500,600,2.5,180,12\n";
+
+MapLinkTable linksFor(const WorldTable& w) {
+    MapLinkTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importMapLinks("", kMaps, "", w, t, &error), error);
+    return t;
+}
+
+OptionalFightTable fightsFor(const WorldTable& w) {
+    OptionalFightTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importOptionalFights(kFights, kKinds, w, t, &error), error);
+    return t;
+}
+
+// The arenas table with one line replaced (or, with an empty `with`, dropped).
+std::string arenasWith(std::string_view line, std::string_view with) {
+    std::string s(kArenas);
+    const std::size_t at = s.find(line);
+    REQUIRE(at != std::string::npos);
+    s.replace(at, line.size() + 1, with.empty() ? std::string() : std::string(with) + "\n");
+    return s;
+}
+
+bool fightsRefused(std::string_view json, std::string_view why) {
+    const WorldTable w = twoWorlds();
+    OptionalFightTable t;
+    t.fights.push_back(OptionalFight{});
+    std::string error;
+    const bool ok = importOptionalFights(json, kKinds, w, t, &error);
+    CHECK_MESSAGE(error.find(why) != std::string::npos, error);
+    return !ok && t.fights.empty();
+}
+
+bool arenasRefused(const std::string& csv, std::string_view why) {
+    const WorldTable w = twoWorlds();
+    const MapLinkTable links = linksFor(w);
+    const OptionalFightTable fights = fightsFor(w);
+    std::vector<OptionalArena> out(1);
+    std::string error;
+    const bool ok = importOptionalArenas(csv, fights, links, w, out, &error);
+    CHECK_MESSAGE(error.find(why) != std::string::npos, error);
+    return !ok && out.empty();
+}
+
+} // namespace
+
+TEST_CASE("optional fights: each fight's world and line-up are read, the line-up also as the host's comma list") {
+    const WorldTable w = twoWorlds();
+    const OptionalFightTable t = fightsFor(w);
+    REQUIRE(t.fights.size() == 4);
+    CHECK(t.fights[1].id == "opt_02");
+    CHECK(t.fights[1].world == "alpha");
+    CHECK(t.fights[1].worldIndex == 0);
+    CHECK(t.fights[2].worldIndex == 1);
+    CHECK(t.fights[1].enemies == std::vector<std::string>{"brute", "skirmisher"});
+    CHECK(t.fights[1].lineup == "brute,skirmisher");
+    CHECK(t.fights[0].lineup == "brute");
+    CHECK(t.find("opt_03") == 2);
+    CHECK(t.find("opt_09") == -1);
+}
+
+TEST_CASE("optional fights: a bad table is refused whole, naming the fight") {
+    CHECK(fightsRefused(R"({ "fights": [] })", "version"));
+    CHECK(fightsRefused(R"({ "version": 1 })", "fights: expected an array"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "Opt-1", "world": "alpha", "enemies": ["brute"] } ] })",
+                        "fights[0].id"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": ["brute"] },
+                                                       { "id": "a", "world": "beta", "enemies": ["brute"] } ] })",
+                        "fight a given twice"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "gamma", "enemies": ["brute"] } ] })",
+                        "fights[0].world"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": [] } ] })",
+                        "fights[0].enemies: expected 1..5"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha",
+                           "enemies": ["brute", "brute", "brute", "brute", "brute", "brute"] } ] })",
+                        "fights[0].enemies: expected 1..5"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": ["brute", "dragon"] } ] })",
+                        "fights[0].enemies[1]: 'dragon'"));
+    CHECK(fightsRefused("{ not json", "optional fights: "));
+}
+
+TEST_CASE("optional arenas: every fight is linked to one arena on a map of its world") {
+    const WorldTable w = twoWorlds();
+    const MapLinkTable links = linksFor(w);
+    const OptionalFightTable fights = fightsFor(w);
+    std::vector<OptionalArena> a;
+    std::string error;
+    REQUIRE_MESSAGE(importOptionalArenas(kArenas, fights, links, w, a, &error), error);
+    REQUIRE(a.size() == 4);
+    CHECK(a[0].arena == "AR-1");
+    CHECK(a[0].fight == "opt_02");
+    CHECK(a[0].fightIndex == 1);
+    CHECK(a[0].map == "Arena_A");
+    CHECK(a[0].side == doctest::Approx(160.0));
+    CHECK(a[0].ring == doctest::Approx(11.0));
+    CHECK(a[0].line == 3);
+    CHECK(a[2].ring == 0.0);
+    CHECK(a[2].line == 6);
+    // A world's own grey map takes the world's side.
+    CHECK(a[3].map == "Grey_A");
+    CHECK(a[3].side == doctest::Approx(1000.0));
+}
+
+TEST_CASE("optional arenas: a map's arenas come in table order, and the floor's middle goes to the engine frame") {
+    const WorldTable w = twoWorlds();
+    const MapLinkTable links = linksFor(w);
+    const OptionalFightTable fights = fightsFor(w);
+    std::vector<OptionalArena> a;
+    REQUIRE(importOptionalArenas(kArenas, fights, links, w, a));
+    std::vector<std::size_t> order;
+    CHECK(optionalArenasOn(a, "Arena_A", order) == 2);
+    CHECK(order == std::vector<std::size_t>{0, 1});
+    CHECK(fights.fights[static_cast<std::size_t>(a[order[0]].fightIndex)].lineup == "brute,skirmisher");
+    CHECK(optionalArenasOn(a, "Arena_B", order) == 1);
+    CHECK(order == std::vector<std::size_t>{2});
+    CHECK(optionalArenasOn(a, "Arena_C", order) == 0);
+    CHECK(order.empty());
+    // (40, 40) on a 160 m square: 40 m west and 40 m south of its middle; the engine's Y points south.
+    const EngineStart e = planStartToEngine(a[0].at, a[0].side);
+    CHECK(e.x == doctest::Approx(-4000.0));
+    CHECK(e.y == doctest::Approx(4000.0));
+    CHECK(e.z == doctest::Approx(500.0));
+    CHECK(e.yaw == doctest::Approx(-90.0));
+}
+
+TEST_CASE("optional arenas: a bad row, or a fight with no arena, refuses the whole table") {
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", ""), "fight opt_03 has no arena"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_01,Arena_B,40,40,5,0,0"), "line 6"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_01,Arena_A,40,90,5,0,0"),
+                        "fight opt_01 has a second arena"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-2,opt_03,Arena_B,40,40,5,0,0"), "arena AR-2 given twice"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_09,Arena_B,40,40,5,0,0"),
+                        "fight 'opt_09' is not an optional fight"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_A,40,90,5,0,0"),
+                        "map Arena_A is not in fight opt_03's world beta"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_X,40,40,5,0,0"), "map 'Arena_X'"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,40,40,5,0,3"), "ring is not 0 or 6..80"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,40,40,5,0,81"), "ring is not 0 or 6..80"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,200,40,5,0,0"), "outside the map's plan square"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,40,40,five,0,0"), "z is not a number"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,40,40,5,400,0"), "yaw"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR-3,opt_03,Arena_B,40,40,5,0"), "want 8 columns, got 7"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "AR 3,opt_03,Arena_B,40,40,5,0,0"), "not an arena id"));
+    CHECK(arenasRefused(arenasWith("AR-3,opt_03,Arena_B,40,40,5,0,0", "\"AR-3\",opt_03,Arena_B,40,40,5,0,0"), "quotes"));
+    CHECK(arenasRefused(arenasWith("arena,fight,map,x,y,z,yaw,ring", "arena,fight,map,x,y,z,yaw"), "the header"));
+}
+
+TEST_CASE("optional arenas: an empty table links no fight, so it is refused while fights wait; no fights and no arenas is fine") {
+    const WorldTable w = twoWorlds();
+    const MapLinkTable links = linksFor(w);
+    const OptionalFightTable fights = fightsFor(w);
+    std::vector<OptionalArena> a;
+    std::string error;
+    CHECK_FALSE(importOptionalArenas("# nothing yet\n", fights, links, w, a, &error));
+    CHECK(error.find("fight opt_01 has no arena") != std::string::npos);
+    const OptionalFightTable none;
+    CHECK(importOptionalArenas("", none, links, w, a, &error));
+    CHECK(a.empty());
+}
+
+TEST_CASE("optional fights: the shipped table reads against the shipped arena kinds and worlds, and moves no story fight") {
+    std::string text;
+    std::string err;
+    if (!ftcore_test::readProjectData("Battle/arena.json", text)) FAIL("Data/Battle/arena.json not found");
+    ArenaTable arena;
+    REQUIRE_MESSAGE(importArenaTable(text, arena, &err), err);
+    if (!ftcore_test::readProjectData("Field/worlds.json", text)) FAIL("Data/Field/worlds.json not found");
+    WorldTable worlds;
+    REQUIRE_MESSAGE(importWorldTable(text, worlds, &err), err);
+    if (!ftcore_test::readProjectData("Battle/optional_fights.json", text)) FAIL("Data/Battle/optional_fights.json not found");
+    OptionalFightTable fights;
+    REQUIRE_MESSAGE(importOptionalFights(text, arena.enemyIds, worlds, fights, &err), err);
+    CHECK(fights.fights.size() == 22);
+    // No optional fight shares an id with a story fight (encounters.json), so no story count or lookup can take one.
+    if (!ftcore_test::readProjectData("Battle/encounters.json", text)) FAIL("Data/Battle/encounters.json not found");
+    JsonDocument doc;
+    REQUIRE(doc.parse(text));
+    const JsonValue rows = doc.root()["encounters"];
+    for (std::uint32_t i = 0; i < rows.size(); ++i) {
+        const std::string_view id = rows[i]["fight"].string();
+        CHECK_MESSAGE(fights.find(id) < 0, id);
+    }
+}

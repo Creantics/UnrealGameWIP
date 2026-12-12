@@ -456,6 +456,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_greybox.cpp
         tests/test_grey_room.cpp
         tests/test_grey_ground_cut.cpp
+        tests/test_optional_fight.cpp
         tests/test_grey_links.cpp
         tests/test_import_gate.cpp
         tests/test_import_replace.cpp

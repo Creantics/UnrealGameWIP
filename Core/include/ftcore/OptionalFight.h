@@ -1,0 +1,203 @@
+#pragma once
+// OptionalFight: the fights no story step plays (the optional bosses' own arenas), and the arena each one plays in.
+//
+// Two tables:
+//   fights  Data/Battle/optional_fights.json, shared:
+//             { "version": 1, "fights": [ { "id": "opt_01", "world": "solhaven", "enemies": ["brute", "skirmisher"] } ] }
+//           id: lower-case letters, digits and _; world: a worlds.json id; enemies: 1..kMaxOptionalFoes arena kinds
+//           (arena.json `enemies` ids). Every fight here is optional: no story step names it, none waits on it, and
+//           it moves no story count (it is not a row of encounters.json).
+//   arenas  CSV beside the map links (-Links=<folder>/optional_arenas.csv); it names maps and places, so it stays out
+//           of the shared data, as they do:
+//             arena,fight,map,x,y,z,yaw,ring
+//           arena: the arena's id (letters, digits, _ and -); fight: a fight of the fights table: each fight plays in
+//           one arena, each arena holds one fight; map: a map MapLinks.h's mapInfo knows (a world's own map or a row
+//           of the maps table), of the fight's world; x, y, z: the middle of the arena's floor in that map's plan
+//           frame (m), where the fight's ring is centred and its figures stand; yaw: the way the lead faces there
+//           (plan degrees, counter-clockwise from east); ring: the ring's radius (m), sized to the arena's walls or
+//           edge (kOptionalRingMin..kOptionalRingMax; 0: sized by the fight's foes).
+//           A header line exactly as above, then rows; '#' lines and blank lines skipped; no quoting.
+//
+//   ftcore::OptionalFightTable fights;
+//   if (!ftcore::importOptionalFights(json, arena.enemyIds, worlds, fights, &error)) ...;    // allocates: at load
+//   if (!ftcore::importOptionalArenas(csv, fights, links, worlds, arenas, &error)) ...;     // allocates: at load
+//   ftcore::optionalArenasOn(arenas, "World_Grey_X", order);                                // this map's, in order
+//
+// Header-only. All or nothing: a refused row leaves the output empty and *error names the table, the row and why.
+
+#include "ftcore/Json.h"
+#include "ftcore/MapLinks.h"
+#include "ftcore/SceneStart.h"
+#include "ftcore/WorldLayout.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace ftcore {
+
+inline constexpr std::size_t kMaxOptionalFoes = 5;
+inline constexpr double kOptionalRingMin = 6.0;
+inline constexpr double kOptionalRingMax = 80.0;
+
+struct OptionalFight {
+    std::string id;
+    std::string world;
+    int worldIndex = -1;                // into the WorldTable
+    std::vector<std::string> enemies;   // arena kinds, in line-up order
+    std::string lineup;                 // the same, comma-separated (what the arena host reads)
+};
+
+struct OptionalFightTable {
+    std::vector<OptionalFight> fights;
+
+    int find(std::string_view id) const {
+        for (std::size_t i = 0; i < fights.size(); ++i)
+            if (fights[i].id == id) return static_cast<int>(i);
+        return -1;
+    }
+};
+
+struct OptionalArena {
+    std::string arena;
+    std::string fight;
+    int fightIndex = -1;  // into OptionalFightTable::fights
+    std::string map;
+    PlanStart at;         // the floor's middle and the lead's facing, plan frame
+    double side = 0.0;    // the map's plan side (mapInfo), for planStartToEngine
+    double ring = 0.0;    // m; 0: sized by the foes
+    int line = 0;         // its line in the table
+};
+
+namespace optfight_detail {
+
+inline bool arenaId(std::string_view s) {
+    if (s.empty() || s.size() > 64) return false;
+    for (const char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+    return true;
+}
+
+inline bool listed(const std::vector<std::string>& ids, std::string_view id) {
+    for (const std::string& s : ids)
+        if (s == id) return true;
+    return false;
+}
+
+} // namespace optfight_detail
+
+// Reads the fights table, each kind checked against `arenaKinds` (arena.json's enemy ids) and each world against
+// `worlds`. False, `out` empty, with *error naming the first refused fight.
+inline bool importOptionalFights(std::string_view json, const std::vector<std::string>& arenaKinds, const WorldTable& worlds,
+                                 OptionalFightTable& out, std::string* error = nullptr) {
+    using namespace maplinks_detail;
+    out = OptionalFightTable{};
+    auto fail = [&](const std::string& why) {
+        if (error) *error = "optional fights: " + why;
+        return false;
+    };
+    JsonDocument doc;
+    std::string parseError;
+    if (!doc.parse(json, &parseError)) return fail(parseError);
+    const JsonValue root = doc.root();
+    if (!root.isObject()) return fail("expected an object");
+    if (const JsonValue v = root["version"]; !(v.isInteger() && v.integer() == 1)) return fail("version: expected 1");
+    const JsonValue list = root["fights"];
+    if (!list.isArray()) return fail("fights: expected an array");
+    OptionalFightTable t;
+    for (std::uint32_t i = 0; i < list.size(); ++i) {
+        const JsonValue j = list[i];
+        const std::string path = "fights[" + std::to_string(i) + "]";
+        if (!j.isObject()) return fail(path + ": expected an object");
+        OptionalFight f;
+        f.id = std::string(j["id"].string());
+        if (!j["id"].isString() || !lowerId(f.id)) return fail(path + ".id: expected a fight id (lower-case letters, digits and _)");
+        if (t.find(f.id) >= 0) return fail(path + ".id: fight " + f.id + " given twice");
+        f.world = std::string(j["world"].string());
+        f.worldIndex = worldById(worlds, f.world);
+        if (!j["world"].isString() || f.worldIndex < 0) return fail(path + ".world: '" + f.world + "' is not a world of worlds.json");
+        const JsonValue foes = j["enemies"];
+        if (!foes.isArray() || foes.size() == 0 || foes.size() > kMaxOptionalFoes)
+            return fail(path + ".enemies: expected 1.." + std::to_string(kMaxOptionalFoes) + " arena kinds");
+        for (std::uint32_t k = 0; k < foes.size(); ++k) {
+            const std::string kind(foes[k].string());
+            if (!foes[k].isString() || !optfight_detail::listed(arenaKinds, kind))
+                return fail(path + ".enemies[" + std::to_string(k) + "]: '" + kind + "' is not an arena kind (arena.json enemies)");
+            f.lineup += (f.lineup.empty() ? "" : ",") + kind;
+            f.enemies.push_back(kind);
+        }
+        t.fights.push_back(std::move(f));
+    }
+    out = std::move(t);
+    return true;
+}
+
+// Reads the arenas table against `fights`, the map links (`links`, for the maps' worlds and sides) and `worlds`.
+// Every fight must have its arena and every arena its fight. False, `out` empty, with *error naming the first refused
+// line, or the first fight left without an arena.
+inline bool importOptionalArenas(std::string_view csv, const OptionalFightTable& fights, const MapLinkTable& links,
+                                 const WorldTable& worlds, std::vector<OptionalArena>& out, std::string* error = nullptr) {
+    using namespace maplinks_detail;
+    out.clear();
+    std::vector<OptionalArena> rows;
+    std::vector<int> used(fights.fights.size(), 0);
+    std::string why;
+    const bool ok = eachRow(csv, "optional arenas", "arena,fight,map,x,y,z,yaw,ring",
+        [&](int line, const std::vector<std::string_view>& f) -> std::string {
+            if (f.size() != 8) return "want 8 columns, got " + std::to_string(f.size());
+            OptionalArena a;
+            a.line = line;
+            a.arena = std::string(f[0]);
+            if (!optfight_detail::arenaId(a.arena)) return "arena '" + a.arena + "' is not an arena id (letters, digits, _ and -)";
+            for (const OptionalArena& r : rows)
+                if (r.arena == a.arena) return "arena " + a.arena + " given twice";
+            a.fight = std::string(f[1]);
+            a.fightIndex = fights.find(a.fight);
+            if (a.fightIndex < 0) return "fight '" + a.fight + "' is not an optional fight";
+            if (used[static_cast<std::size_t>(a.fightIndex)]++ > 0) return "fight " + a.fight + " has a second arena";
+            a.map = std::string(f[2]);
+            MapInfo info;
+            if (!word(a.map) || !mapInfo(links, worlds, a.map, info) || info.side <= 0.0)
+                return "map '" + a.map + "' is not a known map with a plan side (a world's own map or a maps table row)";
+            if (info.world != fights.fights[static_cast<std::size_t>(a.fightIndex)].worldIndex)
+                return "map " + a.map + " is not in fight " + a.fight + "'s world " + fights.fights[static_cast<std::size_t>(a.fightIndex)].world;
+            a.side = info.side;
+            double v[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
+            const char* const names[5] = {"x", "y", "z", "yaw", "ring"};
+            for (int c = 0; c < 5; ++c)
+                if (!number(f[static_cast<std::size_t>(3 + c)], v[c])) return std::string(names[c]) + " is not a number";
+            if (v[0] < 0.0 || v[1] < 0.0 || v[0] > a.side || v[1] > a.side) return "x, y lie outside the map's plan square";
+            if (v[3] < -360.0 || v[3] > 360.0) return "yaw is not in -360..360";
+            if (v[4] != 0.0 && (v[4] < kOptionalRingMin || v[4] > kOptionalRingMax)) return "ring is not 0 or 6..80 m";
+            a.at = PlanStart{v[0], v[1], v[2], v[3]};
+            a.ring = v[4];
+            rows.push_back(std::move(a));
+            return std::string();
+        },
+        &why);
+    if (!ok) {
+        if (error) *error = why;
+        return false;
+    }
+    for (std::size_t i = 0; i < used.size(); ++i)
+        if (used[i] == 0) {
+            if (error) *error = "optional arenas: fight " + fights.fights[i].id + " has no arena";
+            return false;
+        }
+    out = std::move(rows);
+    return true;
+}
+
+// The arenas on `map`, as indices into `arenas` in table order (the order one start fights them in); `out` replaced.
+// Allocates only when `out` must grow.
+inline std::size_t optionalArenasOn(const std::vector<OptionalArena>& arenas, std::string_view map, std::vector<std::size_t>& out) {
+    out.clear();
+    for (std::size_t i = 0; i < arenas.size(); ++i)
+        if (arenas[i].map == map) out.push_back(i);
+    return out.size();
+}
+
+} // namespace ftcore

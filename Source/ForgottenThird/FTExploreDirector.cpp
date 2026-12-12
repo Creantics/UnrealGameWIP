@@ -344,6 +344,11 @@ void AFTExploreDirector::BeginPlay()
 		{
 			PendingHost = EFTStepHost::Arena;
 		}
+		else if (!Step && FParse::Param(FCommandLine::Get(), TEXT("OptionalFights")))
+		{
+			bOptionalRun = true;
+			OptionalWait = 2.f; // the map settles before the first arena
+		}
 	}
 	// Back from the last fight: everything may be done already.
 	CheckComplete();
@@ -1703,6 +1708,209 @@ bool AFTExploreDirector::TickPatrol(AFTExploreCharacter& Player, float DeltaSeco
 	return true;
 }
 
+namespace
+{
+// An optional fight lost this many times is given up (an error), and the run goes on to the next arena.
+constexpr int32 kOptionalTries = 3;
+// Seconds one optional fight may run before the run calls it stuck (an error) and ends.
+constexpr float kOptionalFightCap = 600.f;
+// Seconds the lead stands on an arena's floor before its fight begins, and between one fight's end and the next placing.
+constexpr float kOptionalSettle = 1.f;
+constexpr float kOptionalBetween = 2.f;
+// How far (cm) the lead's feet may stand from the arena floor's height and still be on it.
+constexpr double kOptionalFloorSlackCm = 50.0;
+} // namespace
+
+bool AFTExploreDirector::LoadOptionalRun()
+{
+	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	UFTMapLinkSubsystem* MapLinks = GI ? GI->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;
+	const std::vector<std::string>* Kinds = ArenaHost ? ArenaHost->ArenaKinds() : nullptr;
+	if (!GI || !MapLinks || !Kinds)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: no arena host or no arena.json; no optional fight is run."));
+		return false;
+	}
+	TArray<uint8> Bytes;
+	std::string Error;
+	const FString FightsFile = FPaths::ProjectDir() / TEXT("Data/Battle/optional_fights.json");
+	if (!FFileHelper::LoadFileToArray(Bytes, *FightsFile) || !ftcore::importOptionalFights(FT::BytesAsText(Bytes), *Kinds, GI->GetWorlds(), OptionalFights, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: Data/Battle/optional_fights.json can't be read or is refused: %s"), *FT::ToFString(Error));
+		return false;
+	}
+	// The arenas sit beside the map links, which name maps and places (-Links=<folder>).
+	FString Folder;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("-Links="), Folder))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: -OptionalFights needs -Links=<folder> (its optional_arenas.csv); no optional fight is run."));
+		return false;
+	}
+	Folder = Folder.TrimQuotes();
+	if (FPaths::IsRelative(Folder))
+	{
+		Folder = FPaths::Combine(FPaths::ProjectDir(), Folder);
+	}
+	FString ArenasText;
+	const FString ArenasFile = FPaths::Combine(Folder, TEXT("optional_arenas.csv"));
+	if (!FFileHelper::LoadFileToString(ArenasText, *ArenasFile)
+		|| !ftcore::importOptionalArenas(FT::ToUtf8(ArenasText), OptionalFights, MapLinks->Table(), GI->GetWorlds(), OptionalArenas, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: %s can't be read or is refused: %s"), *ArenasFile, *FT::ToFString(Error));
+		return false;
+	}
+	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
+	ftcore::optionalArenasOn(OptionalArenas, FT::ToUtf8(Map), OptionalOrder);
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %d optional fights, %d arenas; %d on %s, fought in turn."),
+		static_cast<int32>(OptionalFights.fights.size()), static_cast<int32>(OptionalArenas.size()), static_cast<int32>(OptionalOrder.size()), *Map);
+	if (OptionalOrder.empty())
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: no optional arena is on %s."), *Map);
+		return false;
+	}
+	return true;
+}
+
+void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float DeltaSeconds)
+{
+	if (bOptionalFighting)
+	{
+		OptionalClock += DeltaSeconds;
+		if (OptionalClock > kOptionalFightCap)
+		{
+			const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
+			UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s did not end in %.0f s; the run stops."),
+				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), kOptionalFightCap);
+			OptionalFailed += static_cast<int32>(OptionalOrder.size()) - OptionalNext;
+			OptionalNext = static_cast<int32>(OptionalOrder.size());
+			bOptionalFighting = false;
+			EndOptionalRun();
+		}
+		return;
+	}
+	if (OptionalWait > 0.f)
+	{
+		OptionalWait -= DeltaSeconds;
+		return;
+	}
+	if (!bOptionalLoaded)
+	{
+		bOptionalLoaded = true;
+		if (!LoadOptionalRun())
+		{
+			OptionalOrder.clear();
+			EndOptionalRun();
+			return;
+		}
+	}
+	if (OptionalNext >= static_cast<int32>(OptionalOrder.size()))
+	{
+		EndOptionalRun();
+		return;
+	}
+	const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
+	const ftcore::EngineStart E = ftcore::planStartToEngine(A.at, A.side);
+	if (!bOptionalPlaced)
+	{
+		// On the arena's floor, facing the way the table gives; the fight begins once the lead has stood there a moment.
+		const FRotator Facing(0.f, static_cast<float>(E.yaw), 0.f);
+		Player.SetActorLocationAndRotation(FVector(E.x, E.y, E.z + Player.GetSimpleCollisionHalfHeight() + 2.0), Facing, false, nullptr,
+			ETeleportType::TeleportPhysics);
+		SnapExploreBoomLag(Player);
+		if (AController* Controller = Player.GetController())
+		{
+			Controller->SetControlRotation(Facing);
+		}
+		bOptionalPlaced = true;
+		OptionalWait = kOptionalSettle;
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %d of %d: fight %s in arena %s, the lead set on its floor at plan (%.2f, %.2f, %.2f) m."),
+			OptionalNext + 1, static_cast<int32>(OptionalOrder.size()), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), A.at.x,
+			A.at.y, A.at.z);
+		return;
+	}
+	// Stood there a moment: the feet must be on the floor (not fallen through it, nor held up on something), or the
+	// fight would stand its figures in the air or under the deck.
+	const double Feet = Player.GetActorLocation().Z - Player.GetSimpleCollisionHalfHeight();
+	const ftcore::OptionalFight& F = OptionalFights.fights[static_cast<size_t>(A.fightIndex)];
+	if (FMath::Abs(Feet - E.z) > kOptionalFloorSlackCm)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s is NOT started: the lead's feet stand at %.2f m, not on the "
+			"arena floor at %.2f m."), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), Feet / 100.0, E.z / 100.0);
+		++OptionalFailed;
+		++OptionalNext;
+		bOptionalPlaced = false;
+		OptionalTry = 0;
+		return;
+	}
+	++OptionalTry;
+	bOptionalFighting = true;
+	OptionalClock = 0.f;
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s begins (try %d of %d), feet %.2f m on the floor at %.2f m, %s."),
+		UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries, Feet / 100.0, E.z / 100.0,
+		UTF8_TO_TCHAR(F.lineup.c_str()));
+	if (ArenaHost)
+	{
+		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.world), static_cast<float>(A.ring), E.z);
+	}
+	else
+	{
+		OptionalFightEnded(false, true);
+	}
+}
+
+void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused)
+{
+	if (!bOptionalRun || !bOptionalFighting || OptionalNext >= static_cast<int32>(OptionalOrder.size()))
+	{
+		return;
+	}
+	bOptionalFighting = false;
+	const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
+	OptionalWait = kOptionalBetween;
+	if (bWon)
+	{
+		++OptionalWon;
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s WON on try %d (%d of %d on this map)."),
+			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, OptionalNext + 1, static_cast<int32>(OptionalOrder.size()));
+	}
+	else if (!bRefused && OptionalTry < kOptionalTries)
+	{
+		// Fought again from where the lead stands, on the same floor.
+		UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s lost on try %d of %d; it is fought again."),
+			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries);
+		return;
+	}
+	else
+	{
+		++OptionalFailed;
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s is %s."), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()),
+			bRefused ? TEXT("REFUSED (no fight could be built)") : TEXT("LOST on every try (GAVE UP)"));
+	}
+	++OptionalNext;
+	OptionalTry = 0;
+	bOptionalPlaced = false;
+}
+
+void AFTExploreDirector::EndOptionalRun()
+{
+	bOptionalRun = false;
+	const int32 Count = static_cast<int32>(OptionalOrder.size());
+	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
+	const bool bAll = Count > 0 && OptionalWon == Count;
+	if (bAll)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %s: %d of %d optional fights won."), *Map, OptionalWon, Count);
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: %s: %d of %d optional fights won (%d not)."), *Map, OptionalWon, Count, Count - OptionalWon);
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("ArenaAutoPlay")))
+	{
+		FPlatformMisc::RequestExitWithStatus(false, static_cast<uint8>(bAll ? 0 : 1), TEXT("OptionalFight"));
+	}
+}
+
 void AFTExploreDirector::FieldFightEnded(bool bWon, bool bRefused)
 {
 	bPatrolFighting = false;
@@ -2171,6 +2379,11 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			FTStep::OpenMap(this, Stage);
 			return;
 		}
+	}
+	if (bOptionalRun)
+	{
+		TickOptionalRun(*Player, DeltaSeconds);
+		return;
 	}
 	if (Overworld)
 	{
