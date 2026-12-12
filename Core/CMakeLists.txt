@@ -448,6 +448,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_world_states.cpp
         tests/test_field_patrols.cpp
         tests/test_arena_rewards.cpp
+        tests/test_shop_places.cpp
         tests/test_world_layout.cpp
         tests/test_terrain.cpp
         tests/test_massing_plan.cpp
