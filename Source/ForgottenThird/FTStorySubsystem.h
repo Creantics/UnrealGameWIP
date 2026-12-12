@@ -11,6 +11,7 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Tickable.h"
 
+#include "ftcore/ArenaRewards.h"
 #include "ftcore/Backlog.h"
 #include "ftcore/Seen.h"
 #include "ftcore/Settings.h"
@@ -252,6 +253,17 @@ public:
 	int32 GetPartyLevel() const;
 	// Adds a won fight's reward and logs it, with the level up if there is one.
 	ftcore::AwardResult AwardBattle(const ftcore::Reward& Reward);
+	// The Lattice lead's licence (ftcore/LicenceRating.h): its Brief (Count: none chosen) and its xp and spends.
+	// StartStory starts it over; the story slot carries it (UFTStorySaveGame).
+	const ftcore::LicenceRating& GetLicence() const { return Licence; }
+	ftcore::BriefId GetLicenceBrief() const { return LicenceBrief; }
+	void SetLicence(ftcore::BriefId Brief, const ftcore::LicenceRating& InLicence)
+	{
+		LicenceBrief = Brief;
+		Licence = InLicence;
+	}
+	// Pays a won Lattice arena fight's licence xp (ftcore/ArenaRewards.h) and logs it.
+	ftcore::LicenceGain AwardLicence(const ftcore::LicenceFight& Fight);
 
 	// ---- events ----
 
@@ -297,6 +309,8 @@ private:
 	ftcore::DialogueBacklog Backlog;
 	ftcore::SeenLines Seen;
 	ftcore::PartyProgress Party;
+	ftcore::LicenceRating Licence;
+	ftcore::BriefId LicenceBrief = ftcore::BriefId::Count;
 	bool bPaused = false;
 	int32 RunMoves = 0;
 	int32 RunScenes = 0;

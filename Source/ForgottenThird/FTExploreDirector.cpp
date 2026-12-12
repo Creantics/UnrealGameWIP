@@ -47,6 +47,7 @@
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
 #include "FTStyleController.h"
+#include "ftcore/ArenaRewards.h"
 #include "ftcore/LeadWet.h"
 #include "FTText.h"
 
@@ -1667,6 +1668,15 @@ void AFTExploreDirector::FieldFightEnded(bool bWon, bool bRefused)
 		{
 			SetBanner(TEXT("Patrol beaten"));
 			UE_LOG(LogForgottenThird, Display, TEXT("Patrol: won on fight %d; the guard is gone and the way to the marker is open."), PatrolFights);
+			// A won patrol pays its kinds (ftcore/ArenaRewards.h). A step played again lays its patrol again, and it pays again.
+			UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+			UFTStorySubsystem* Story = GI ? GI->GetSubsystem<UFTStorySubsystem>() : nullptr;
+			if (Story)
+			{
+				const ftcore::Reward Reward = ftcore::patrolWinReward(GI->GetRoster(), PatrolRow);
+				UE_LOG(LogForgottenThird, Display, TEXT("Patrol: the win pays %d xp and %d gold."), Reward.xp, Reward.gold);
+				Story->AwardBattle(Reward);
+			}
 		}
 		else
 		{

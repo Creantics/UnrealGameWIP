@@ -12,6 +12,7 @@
 #include "FTStorySubsystem.h"
 #include "FTText.h"
 
+#include "ftcore/ArenaRewards.h"
 #include "ftcore/FightRoute.h"
 #include "ftcore/GameplayPlan.h"
 #include "ftcore/GiftSlot.h"
@@ -488,6 +489,37 @@ void FTStep::QuitToTitle(const UObject* WorldContext, const FString& FallbackMap
 	OpenMap(WorldContext, Map, TEXT("Title"));
 }
 
+namespace
+{
+// A won story fight whose row plays in the arena pays the party that row's line-up, and a Lattice one the licence
+// (ftcore/ArenaRewards.h). The row decides, not the stage that ended it: a world final's Beat stage after its arena
+// stage pays the arena row. A Turns fight pays on its own map (AFTBattleDemoActor). FinishCarried comes here once a
+// played step, after its last stage.
+void PayArenaWin(UFTGameInstance& GI, const FFTStoryCarry& Carry)
+{
+	const ftcore::EncounterEntry* Row = Carry.FightId.IsEmpty() ? nullptr : GI.GetEncounters().findFight(FT::ToUtf8(Carry.FightId));
+	if (!Row || Row->combat != ftcore::CombatKind::Arena)
+	{
+		return;
+	}
+	UFTStorySubsystem* Story = GI.GetSubsystem<UFTStorySubsystem>();
+	if (!Story)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Story: the arena win %s pays nothing: no story."), *Carry.FightId);
+		return;
+	}
+	const ftcore::Reward Reward = ftcore::arenaWinReward(GI.GetRoster(), *Row);
+	UE_LOG(LogForgottenThird, Display, TEXT("Story: the arena fight %s at %s beat %d step %d was won; it pays %d xp and %d gold."), *Carry.FightId,
+		*Carry.Scene, Carry.Beat, Carry.Step + 1, Reward.xp, Reward.gold);
+	Story->AwardBattle(Reward);
+	ftcore::LicenceFight Fight;
+	if (ftcore::licenceFightFor(GI.GetEncounters(), GI.GetWorlds(), Row->fight, Fight))
+	{
+		Story->AwardLicence(Fight);
+	}
+}
+} // namespace
+
 FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Runner, const FFTStoryCarry& Carry)
 {
 	ftcore::StoryChain& Chain = GI.Chain;
@@ -570,6 +602,10 @@ FTStep::EFinish FTStep::FinishCarried(UFTGameInstance& GI, const StoryRunner& Ru
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("Story: the fight at %s beat %d step %d was lost and cannot be; it counts as won."), *Carry.Scene,
 			Carry.Beat, Carry.Step + 1);
+	}
+	else if (J.bFight)
+	{
+		PayArenaWin(GI, Carry);
 	}
 	const bool bLast = !(Chain.active() && Chain.finishStep(true) == ftcore::StoryChain::Next::Open);
 	// Every fight of a "branch" beat was won (a loss would have ended it above).

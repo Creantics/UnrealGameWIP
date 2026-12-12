@@ -1043,7 +1043,7 @@ private:
 	// rules (ftcore/Hallucination.h). The hold slows the lead's stick and a full one stills the lead; the enemies go on.
 	// 0 off, 1 accept (the partner pulls back), 2 refuse after a second, 3 let it expire, 4 accept, then refuse with
 	// the guard a second into the hold and keep it down a second after
-	int32 HallMode = 0;
+	int32 HallMode = 0; // 0 none; 1 accept, 2 refuse, 3 expire, 4 refuse held (-ArenaHallucination); 5 the story fight's own offer
 	float HallAt = 5.f;            // no offer before this fight time (-ArenaHallucinationAt=S)
 	ftcore::HallucinationTuning HallTuning{};
 	ftcore::TragedyTable HallTable;

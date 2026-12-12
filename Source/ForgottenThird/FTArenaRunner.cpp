@@ -676,6 +676,21 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 		FParse::Value(FCommandLine::Get(), TEXT("ArenaHallucinationAt="), HallAt);
 	}
 #endif
+	// A story fight whose row asks for one (ftcore/Encounter.h `hallucination`) opens an offer as it plays (mode 5): the
+	// player's guard refuses it, and an unattended run refuses it 1 s after it shows. Never a field patrol's fight.
+	if (HallMode == 0 && !bFieldFight)
+	{
+		const UFTGameInstance* HallGI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
+		const FFTStoryCarry* HallCarry = HallGI && HallGI->StoryCarry.bValid ? &HallGI->StoryCarry : nullptr;
+		const ftcore::EncounterEntry* HallRow = HallCarry && HallCarry->Combat == ftcore::CombatKind::Arena && !HallCarry->FightId.IsEmpty()
+			? HallGI->GetEncounters().findFight(FT::ToUtf8(HallCarry->FightId))
+			: nullptr;
+		if (HallRow && HallRow->hallucination)
+		{
+			HallMode = 5;
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: the story fight %s opens a hallucination offer (from %.1f s)."), *HallCarry->FightId, HallAt);
+		}
+	}
 	if (HallMode != 0)
 	{
 		const FString Dir = FPaths::ProjectDir() / TEXT("Data/Unwritten/");
@@ -694,8 +709,8 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: no usable Data/Unwritten/tragedies.json; no offer can start.\n%s"), *FT::ToFString(Error));
 		}
 		BeginHallucination();
-		UE_LOG(LogForgottenThird, Display, TEXT("Arena: hallucination probe (-ArenaHallucination, mode %d, from %.1f s; %d keys; hold %.1f s, expire %.0f s, gap %.0f s)."),
-			HallMode, HallAt, static_cast<int32>(HallTable.keys.size()), HallTuning.holdSeconds, HallTuning.expireSeconds, HallTuning.gapSeconds);
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: hallucination %s (mode %d, from %.1f s; %d keys; hold %.1f s, expire %.0f s, gap %.0f s)."),
+			HallMode == 5 ? TEXT("in the story fight") : TEXT("probe (-ArenaHallucination)"), HallMode, HallAt, static_cast<int32>(HallTable.keys.size()), HallTuning.holdSeconds, HallTuning.expireSeconds, HallTuning.gapSeconds);
 	}
 	// Before begin, and only a stance the session will accept: the chairs' heal charges are left out from the start.
 	Fight.setLone(LoneAccepted(SessionLeadOf(Setup.Lead)), LoneTuning);
@@ -6818,12 +6833,20 @@ void UFTArenaRunner::LogFeatureChecks() const
 		UE_LOG(LogForgottenThird, Display, TEXT("Arena check: third slot %s (fight %d, session %d, refusal %d)."),
 			bSlotOk ? TEXT("PASS") : TEXT("FAIL"), static_cast<int32>(Want), static_cast<int32>(GetThirdSlot()), static_cast<int32>(Why));
 	}
-	if (HallMode != 0)
+	if (HallMode == 5 && !bAutoPlay)
+	{
+		// A played story fight's offer: what happened, no check (the player chose).
+		using EV = ftcore::HallucinationEventType;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: hallucination in the story fight: %d started, %d held, %d refused, %d pulled back, %d expired, %d torn."),
+			HallSeen[static_cast<int32>(EV::Started)], HallSeen[static_cast<int32>(EV::Held)], HallSeen[static_cast<int32>(EV::Refused)],
+			HallSeen[static_cast<int32>(EV::PulledBack)], HallSeen[static_cast<int32>(EV::Expired)], HallSeen[static_cast<int32>(EV::Torn)]);
+	}
+	else if (HallMode != 0)
 	{
 		using EV = ftcore::HallucinationEventType;
 		const auto N = [this](EV E) { return HallSeen[static_cast<int32>(E)]; };
 		const bool bOk = (HallMode == 1 ? N(EV::Held) > 0 && N(EV::PulledBack) > 0
-			: HallMode == 2 ? N(EV::Refused) > 0 && N(EV::Held) == 0
+			: HallMode == 2 || HallMode == 5 ? N(EV::Started) > 0 && N(EV::Refused) > 0 && N(EV::Held) == 0
 			: HallMode == 3 ? N(EV::Expired) > 0 && N(EV::Held) == 0
 			: N(EV::Held) > 0 && N(EV::Refused) > 0 && N(EV::PulledBack) == 0 && HallGuardHeld > 0 && HallGuardKept > 0)
 			&& HallBlocksHeld == 0;
@@ -7262,7 +7285,7 @@ void UFTArenaRunner::StepHallucination(ftcore::ArenaInput& In)
 			|| (HallRefusedAt >= 0.0 && Hall.now() - HallRefusedAt < 1.0));
 	In.guard = In.guard || bProbeGuard;
 	H.refuse = !bAutoPlay ? In.guard
-		: HallMode == 2 ? Hall.active() && Hall.now() - HallShownAt >= 1.0 : bProbeGuard;
+		: HallMode == 2 || HallMode == 5 ? Hall.active() && Hall.now() - HallShownAt >= 1.0 : bProbeGuard;
 	Hall.tick(static_cast<double>(StepSeconds), H);
 	Count();
 	// Held's one cost: a share of the lead's max health on the step Held began (hostHurt never kills: 1 hp stays).

@@ -54,6 +54,8 @@ bool UFTStorySaveGame::CaptureFrom(const UFTStorySubsystem* Story)
 	}
 	ftcore::captureSeen(Story->GetSeen(), Save); // the read-state rides along (format 2)
 	Save.party = Story->GetParty();
+	Save.licence = ftcore::encodeLicence(Story->GetLicenceBrief(), Story->GetLicence());
+	Save.hasLicence = true;
 	if (const UFTWorldClockSubsystem* Clock = ClockOf(Story))
 	{
 		Save.clock = Clock->GetClock();
@@ -127,6 +129,21 @@ bool UFTStorySaveGame::ApplyTo(UFTStorySubsystem* Story, FString& OutError, TArr
 	}
 	ftcore::applySeen(Save, Story->GetSeen()); // an old (format 1) save has none: nothing seen
 	Story->SetParty(Save.party);               // a save from before progression: xp and gold 0
+	{
+		// A save from before the licence, or one whose licence was dropped: a fresh licence.
+		ftcore::BriefId Brief = ftcore::BriefId::Count;
+		ftcore::LicenceRating Licence;
+		if (Save.hasLicence && !ftcore::decodeLicence(Save.licence, Brief, Licence))
+		{
+			Brief = ftcore::BriefId::Count; // decodeStorySave already checked it; never reached
+			Licence = ftcore::LicenceRating();
+		}
+		if (Save.licenceDropped)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Save: the licence was dropped (%s); a fresh licence."), *FT::ToFString(Save.licenceProblem));
+		}
+		Story->SetLicence(Brief, Licence);
+	}
 	if (UFTWorldClockSubsystem* Clock = ClockOf(Story); Clock && Save.hasClock)
 	{
 		ftcore::WorldClock SavedClock = Save.clock;

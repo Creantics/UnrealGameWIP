@@ -168,6 +168,8 @@ bool UFTStorySubsystem::StartStory(const FString& SceneId)
 	Backlog.clear(); // a new game (or a headless start): nothing shown yet
 	bPaused = false;
 	Party = ftcore::PartyProgress();
+	Licence = ftcore::LicenceRating();
+	LicenceBrief = ftcore::BriefId::Count;
 	if (UFTStoryStateSubsystem* StoryState = GetGameInstance()->GetSubsystem<UFTStoryStateSubsystem>())
 	{
 		StoryState->NewGame(); // the story state starts over with the story
@@ -197,6 +199,17 @@ ftcore::AwardResult UFTStorySubsystem::AwardBattle(const ftcore::Reward& Reward)
 	UE_LOG(LogFTStory, Display, TEXT("Party: +%d xp, +%d gold (%d xp, %d gold, level %d%s)."), Reward.xp, Reward.gold, Party.xp,
 		Party.gold, Result.levelAfter, Result.levelAfter > Result.levelBefore ? TEXT(", LEVEL UP") : TEXT(""));
 	return Result;
+}
+
+ftcore::LicenceGain UFTStorySubsystem::AwardLicence(const ftcore::LicenceFight& Fight)
+{
+	const ftcore::LicenceGain Gain = ftcore::awardLicence(Licence, Fight);
+	static const TCHAR* const Kinds[] = {TEXT("standard"), TEXT("elite"), TEXT("tutorial"), TEXT("boss")};
+	const int32 Kind = static_cast<int32>(Fight.kind);
+	UE_LOG(LogFTStory, Display, TEXT("Licence: +%d xp (Lattice arena fight %d of %d, %s, target Rating %d); Rating %d -> %d (%d xp)%s."), Gain.xp,
+		Fight.index + 1, Fight.count, Kind < 4 ? Kinds[Kind] : TEXT("?"), Fight.target, Gain.ratingBefore, Gain.ratingAfter, Licence.xp,
+		Gain.ratingAfter > Gain.ratingBefore ? TEXT(", RATING UP") : TEXT(""));
+	return Gain;
 }
 
 bool UFTStorySubsystem::Advance()
