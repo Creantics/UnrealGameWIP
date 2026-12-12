@@ -146,6 +146,9 @@ public:
 	// It outlives the trip to the title's map, and the title clears it as it reads it.
 	int32 PendingLoadSlot = -1;
 	// -SaveSlotTest's stage and what it saw at the manual save (FTGameMode), kept across that same trip.
+	// -ScreenKindsTest (row 2.14): the next of the four screens to open (0: none opened yet), and how many came back done.
+	int32 ScreenKindsStage = 0;
+	int32 ScreenKindsDone = 0;
 	int32 SaveSlotTestStage = 0;
 	FString SaveSlotTestBefore;
 

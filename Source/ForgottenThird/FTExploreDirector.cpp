@@ -66,6 +66,9 @@ namespace
 constexpr float kEncounterDelay = 1.2f;
 // A field step at a scene's start: its one marker this far ahead of the start (metres).
 constexpr float kStartGoalAhead = 3.f;
+// The farthest the scene's next place may be from a field step's start to be its goal (row 2.13): an unattended walk
+// of a few hundred metres would outrun the proof's caps, so a farther place is logged and the marker stays near.
+constexpr float kNextPlaceReach = 120.f; // m
 // The autopilot gives up when it hasn't got 10 cm closer to its target for this long, or has walked slower than
 // kPilotStallSpeed for this long. On a pinned world tour's full navmesh path, getting kPilotPathGain closer along the path
 // that is left also counts as closer, so a lead walking a detour runs on, under kTourLegCapSeconds.
@@ -581,6 +584,10 @@ void AFTExploreDirector::BeginStoryWalk()
 	}
 	FieldElapsed = 0.f;
 	bFieldReached = false;
+	StepLeadWalkedCm = 0.0;
+	StepFollowMaxCm = 0.0;
+	StepFollowFrames = 0;
+	bStepLeadSeen = false;
 	const FFTStoryCarry& Carry = GI->StoryCarry;
 	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
 	const size_t GoalIndex = ftcore::demo::fieldGoalIndex(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())), Carry.Beat, Carry.Step);
@@ -588,6 +595,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	bFieldHasVia = false;
 	bFieldViaDone = false;
 	bool bFromTable = false;
+	FString GoalSource;
 	{
 		// Data/Field/goals.json: this step's own marker (and waypoint); the hashed default when the
 		// file or the entry is missing.
@@ -630,6 +638,27 @@ void AFTExploreDirector::BeginStoryWalk()
 			FieldGoal = ftcore::Vec2{static_cast<float>(Carry.StartAt.X / 100.0) + kStartGoalAhead * FMath::Cos(Yaw),
 				static_cast<float>(Carry.StartAt.Y / 100.0) + kStartGoalAhead * FMath::Sin(Yaw)};
 			bFieldHasVia = false;
+			// Row 2.13: the where-next marker at the scene's next place on this map (the places table's next row after this
+			// step), when it is within kNextPlaceReach of the start; else the marker stays a few steps ahead.
+			FVector Next;
+			UFTMapLinkSubsystem* Places = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;
+			if (Places && Places->NextPlaceFor(Carry.Scene, Carry.Beat, Carry.Step, Next))
+			{
+				const double Away = FVector::Dist2D(Next, Carry.StartAt) / 100.0;
+				if (Away <= kNextPlaceReach)
+				{
+					FieldGoal = ftcore::Vec2{static_cast<float>(Next.X / 100.0), static_cast<float>(Next.Y / 100.0)};
+					GoalSource = FString::Printf(TEXT("the scene's next place, %.0f m from the start"), Away);
+				}
+				else
+				{
+					GoalSource = FString::Printf(TEXT("%.0f m ahead: the scene's next place is %.0f m off, past the %.0f m reach"), kStartGoalAhead, Away, kNextPlaceReach);
+				}
+			}
+			else
+			{
+				GoalSource = FString::Printf(TEXT("%.0f m ahead: no later place for the scene on this map"), kStartGoalAhead);
+			}
 		}
 	}
 	SpawnFieldGoal();
@@ -644,6 +673,10 @@ void AFTExploreDirector::BeginStoryWalk()
 		UGameplayStatics::SetGlobalTimeDilation(this, 8.f);
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: field step for %s at %s beat %d step %d, marker %d%s."), *Carry.Kind, *Carry.Scene, Carry.Beat, Carry.Step, static_cast<int32>(GoalIndex), bFromTable ? TEXT(" (table)") : TEXT(""));
+	if (!GoalSource.IsEmpty())
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the goal at (%.1f, %.1f) m, %s."), FieldGoal.x, FieldGoal.y, *GoalSource);
+	}
 	if (UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr)
 	{
 		MapLinks->FieldStepBegan(*this);
@@ -1232,6 +1265,7 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	}
 	FieldElapsed += DeltaSeconds;
 	TickFollowers(Player, DeltaSeconds);
+	NoteStepWalk(Player);
 	if (bPiece)
 	{
 		TickSetPiece(Player, DeltaSeconds);
@@ -1844,6 +1878,9 @@ void AFTExploreDirector::ReturnToStory()
 	GI->StoryCarry.bDone = true;
 	GI->StoryCarry.bWon = true;
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: field step done at %s beat %d step %d after %.1f s."), *GI->StoryCarry.Scene, GI->StoryCarry.Beat, GI->StoryCarry.Step, FieldElapsed);
+	// Row 2.15's field lines: the lead walked the step (field movement) and the party kept with it (party follow).
+	UE_LOG(LogForgottenThird, Display, TEXT("Party: over the step the lead walked %.1f m; follower 0 kept within %.1f m of the lead (%d frames seen, %d following)."),
+		StepLeadWalkedCm / 100.0, StepFollowMaxCm / 100.0, StepFollowFrames, Followers.Num());
 	// The beat's next step plays on this map when it can (a field step, or a CG step around the lead).
 	if (FTStep::ContinueHere(this))
 	{
@@ -3704,3 +3741,29 @@ void AFTExploreDirector::EnterWorld(int32 World)
 	FTStep::OpenMap(this, Map);
 }
 
+void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
+{
+	const FVector At = Player.GetActorLocation();
+	if (bStepLeadSeen)
+	{
+		StepLeadWalkedCm += FVector::Dist2D(At, StepLeadLast);
+	}
+	StepLeadLast = At;
+	bStepLeadSeen = true;
+	if (Followers.Num() > 0 && Followers[0])
+	{
+		StepFollowMaxCm = FMath::Max(StepFollowMaxCm, FVector::Dist2D(At, Followers[0]->GetActorLocation()));
+		++StepFollowFrames;
+	}
+	// -LeadSwitchTest (row 2.15): the first field step of the run presses the lead switch once, 1.5 s in; the switch
+	// itself logs "ExploreDemo: lead is <name>." (OnLeadChanged).
+	static const bool bSwitchTest = FParse::Param(FCommandLine::Get(), TEXT("LeadSwitchTest"));
+	static bool bSwitchTried = false;
+	if (bSwitchTest && !bSwitchTried && FieldElapsed > 1.5f)
+	{
+		bSwitchTried = true;
+		const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+		UE_LOG(LogForgottenThird, Display, TEXT("Party: -LeadSwitchTest presses the lead switch (the lead is %s)."), GI ? *GI->ExploreLead : TEXT("unknown"));
+		Player.SwitchLeadForTest();
+	}
+}

@@ -313,6 +313,24 @@ bool UFTMapLinkSubsystem::PlaceFor(const FString& Scene, int32 Beat, int32 Step,
 	return true;
 }
 
+bool UFTMapLinkSubsystem::NextPlaceFor(const FString& Scene, int32 Beat, int32 Step, FVector& OutAt)
+{
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	if (!GI)
+	{
+		return false;
+	}
+	const FString Map = CurrentMap();
+	const ftcore::MapPlace* Place = ftcore::mapNextScenePlace(Table(), FT::ToUtf8(Scene), Beat, Step, FT::ToUtf8(Map));
+	ftcore::MapInfo Info;
+	if (!Place || !ftcore::mapInfo(Links, GI->GetWorlds(), Place->map, Info) || Info.world < 0)
+	{
+		return false;
+	}
+	const ftcore::EngineStart E = ftcore::planStartToEngine(Place->at, Info.side);
+	OutAt = FVector(E.x, E.y, E.z);
+	return true;
+}
 uint32 UFTMapLinkSubsystem::WorldsOpenNow() const
 {
 	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());

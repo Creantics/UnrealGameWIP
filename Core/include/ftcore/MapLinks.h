@@ -422,6 +422,19 @@ inline const MapPlace* mapScenePlace(const MapLinkTable& t, std::string_view sce
     return beatRow ? beatRow : sceneRow;
 }
 
+// The scene's next place after a step (the where-next marker, row 2.13): of the scene's rows on `map` that come after
+// (beat, step) in play order (a beat's own row, step -1, before its steps; the scene's row, beat -1, first of all), the
+// earliest; null when the scene has none left on that map. No allocation.
+inline const MapPlace* mapNextScenePlace(const MapLinkTable& t, std::string_view scene, int beat, int step, std::string_view map) {
+    const MapScenePlace* best = nullptr;
+    for (const MapScenePlace& p : t.places) {
+        if (p.scene != scene || p.place.map != map) continue;
+        const bool after = p.beat > beat || (p.beat == beat && p.step > step);
+        if (!after) continue;
+        if (!best || p.beat < best->beat || (p.beat == best->beat && p.step < best->step)) best = &p;
+    }
+    return best ? &best->place : nullptr;
+}
 // Fast travel: the platform links whose map's world is open (bit w of `worldsOpen`, Overworld.h's worldsOpen) and
 // whose flag rule holds, in table order. Writes at most `capacity` link indices; returns how many. No allocation.
 inline std::size_t mapTravelStops(const MapLinkTable& t, const WorldTable& worlds, std::uint32_t worldsOpen,

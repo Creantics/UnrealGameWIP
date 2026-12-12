@@ -69,6 +69,11 @@ void AFTGameMode::StartPlay()
 {
 	Super::StartPlay();
 
+	if (RunScreenKindsTest())
+	{
+		return; // the test owns this map: no title, no story
+	}
+
 	if (!bStartStoryOnPlay)
 	{
 		return;
@@ -255,7 +260,14 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 				const FDateTime AutoStamp = IFileManager::Get().GetTimeStamp(*AutoPath);
 				const int64 AutoSize = IFileManager::Get().FileSize(*AutoPath);
 				const FString Before = SaveSlotState();
+				// The save goes through the open pause menu (row 2.15's pause line, "Pause: opened."), which shuts again after it.
+				const bool bMenu = Pause->Open(GetWorld());
 				const bool bSaved = Pause->SaveTo(2);
+				if (bMenu)
+				{
+					Pause->Close();
+				}
+				UE_LOG(LogForgottenThird, Log, TEXT("SAVESLOT the pause menu %s for the save."), bMenu ? TEXT("opened and shut") : TEXT("did NOT open"));
 				const bool bAutoSame = IFileManager::Get().GetTimeStamp(*AutoPath) == AutoStamp && IFileManager::Get().FileSize(*AutoPath) == AutoSize;
 				UE_LOG(LogForgottenThird, Log, TEXT("SAVESLOT saved to slot 2: %s at %s; the autosave %s."), bSaved ? TEXT("ok") : TEXT("FAILED"),
 					*Before, bAutoSame ? TEXT("untouched") : TEXT("WRITTEN"));
@@ -540,4 +552,61 @@ void AFTGameMode::ReturnToTitle()
 	bReturning = true;
 	UE_LOG(LogForgottenThird, Log, TEXT("Title: back to the title."));
 	FTStep::OpenMap(this, TitleMap, TEXT("Title"));
+}
+
+bool AFTGameMode::RunScreenKindsTest()
+{
+	if (!FParse::Param(FCommandLine::Get(), TEXT("ScreenKindsTest")))
+	{
+		return false;
+	}
+	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	if (!GI)
+	{
+		return false;
+	}
+	// The four kinds the beta script has no marker for (row 2.14), as their tokens route (ftcore::gameplayTokenScreen).
+	static const ftcore::GameplayScreen Kinds[] = {ftcore::GameplayScreen::Choice, ftcore::GameplayScreen::Banter,
+		ftcore::GameplayScreen::Qte, ftcore::GameplayScreen::Mini};
+	static const TCHAR* const Tokens[] = {TEXT("CHC"), TEXT("BNT"), TEXT("QTE"), TEXT("MINI")};
+	constexpr int32 KindCount = UE_ARRAY_COUNT(Kinds);
+	int32& Stage = GI->ScreenKindsStage;
+	if (Stage > 0)
+	{
+		const FFTStoryCarry& Back = GI->StoryCarry;
+		const bool bDone = Back.bValid && Back.bDone && Back.Screen == Kinds[Stage - 1];
+		GI->ScreenKindsDone += bDone ? 1 : 0;
+		UE_LOG(LogForgottenThird, Display, TEXT("SCREENKINDS %s: the %s screen came back %s."), Tokens[Stage - 1],
+			FTStep::ScreenMap(Kinds[Stage - 1]), bDone ? TEXT("done") : TEXT("NOT done"));
+	}
+	if (Stage >= KindCount)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("SCREENKINDS %d of %d screens opened and came back done."), GI->ScreenKindsDone, KindCount);
+		GI->StoryCarry = FFTStoryCarry();
+		FTRequestExit(GI->ScreenKindsDone == KindCount ? 0 : 1, TEXT("ScreenKindsTest"));
+		return true;
+	}
+	// A made-up step of this kind that plays itself and comes back here (no story chain runs, so nothing goes on after it).
+	FFTStoryCarry Carry;
+	Carry.bValid = true;
+	Carry.bAutoPlay = true;
+	Carry.Screen = Kinds[Stage];
+	Carry.Kind = Tokens[Stage];
+	Carry.StepToken = Tokens[Stage];
+	Carry.Scene = TEXT("screen_kinds_test");
+	Carry.Beat = 0;
+	Carry.Step = 0;
+	Carry.StepCount = 1;
+	Carry.ReturnMap = UGameplayStatics::GetCurrentLevelName(this, true);
+	GI->StoryCarry = Carry;
+	const TCHAR* Map = FTStep::ScreenMap(Kinds[Stage]);
+	UE_LOG(LogForgottenThird, Display, TEXT("SCREENKINDS %s: opening the %s screen (%d of %d)."), Tokens[Stage], Map, Stage + 1, KindCount);
+	++Stage;
+	const FString MapName(Map);
+	FTimerHandle Timer;
+	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, MapName]()
+	{
+		FTStep::OpenMap(this, MapName);
+	}), 0.5f, false);
+	return true;
 }

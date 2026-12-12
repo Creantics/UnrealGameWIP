@@ -20,6 +20,7 @@
 #include "FTUiText.h"
 
 #include "ftcore/UiFirstUse.h"
+#include "ftcore/UiStyle.h"
 
 #include <string>
 
@@ -78,6 +79,7 @@ void UFTSettingsSubsystem::Load()
 	if (!FFileHelper::LoadFileToArray(Bytes, *GetFilePath()))
 	{
 		UE_LOG(LogForgottenThird, Log, TEXT("Settings: no file, using defaults."));
+		LogAccess();
 		return;
 	}
 	ftcore::Settings Loaded;
@@ -89,6 +91,7 @@ void UFTSettingsSubsystem::Load()
 	}
 	Values = Loaded;
 	UE_LOG(LogForgottenThird, Log, TEXT("Settings: loaded."));
+	LogAccess();
 }
 
 bool UFTSettingsSubsystem::Save() const
@@ -477,8 +480,25 @@ void UFTSettingsSubsystem::RunRowsTest()
 	const bool bMoved = Rebind(Action, EKeys::G);
 	const FString Now = FT::ToFString(ftcore::inputKey(FTInputBindings::Get(), Action, ftcore::InputDevice::Keys));
 	UE_LOG(LogForgottenThird, Log, TEXT("SETROWS rebind interact: %s -> %s (%s)."), *Was, *Now, bMoved && Now == TEXT("G") ? TEXT("ok") : TEXT("FAILED"));
-	const FKey Back(FName(*Was));
+	const FKey Back{FName(*Was)};
 	const bool bBack = !Was.IsEmpty() && Back.IsValid() && Rebind(Action, Back);
 	UE_LOG(LogForgottenThird, Log, TEXT("SETROWS rebind interact back to %s: %s."), *Was, bBack ? TEXT("ok") : TEXT("FAILED"));
 	Save();
+}
+
+void UFTSettingsSubsystem::LogAccess() const
+{
+	// Row 2.15's proof lines: the settings file as read, the access options and the HUD text's smallest size.
+	UE_LOG(LogForgottenThird, Display, TEXT("Settings: file %s; access: text size %d%%, subtitles %d, reduce flashes %s, reduce motion %s, palette %d, QTE auto %s, hold toggle %s, prompts %d."),
+		FPaths::FileExists(GetFilePath()) ? TEXT("read") : TEXT("absent (defaults)"), Values.textScale, static_cast<int32>(Values.subtitleSize),
+		Values.reduceFlashes ? TEXT("on") : TEXT("off"), Values.reduceMotion ? TEXT("on") : TEXT("off"), static_cast<int32>(Values.palette),
+		Values.qteAutoComplete ? TEXT("on") : TEXT("off"), Values.holdToggle ? TEXT("on") : TEXT("off"), static_cast<int32>(Values.glyphMode));
+	const ftcore::UiStyle Style = ftcore::defaultUiStyle();
+	float Smallest = 1e9f;
+	for (int32 Role = 0; Role < static_cast<int32>(ftcore::kUiTextRoleCount); ++Role)
+	{
+		Smallest = FMath::Min(Smallest, ftcore::uiTextPx(Style, static_cast<ftcore::UiTextRole>(Role), 1080.f, Values.textScale / 100.f));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Settings: HUD text at 1080p: the smallest role %.1f px at text size %d%% (floor %.0f px): %s."), Smallest,
+		Values.textScale, Style.minTextPx, Smallest >= Style.minTextPx ? TEXT("meets it") : TEXT("BELOW IT"));
 }

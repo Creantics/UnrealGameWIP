@@ -51,6 +51,9 @@ public:
 	// A scene's, gameplay beat's or step's own place (scene_places.csv: scene,beat,step,...), as the routing needs it: the
 	// map, the engine start, the map's world id. False when the table has none or its map is not built.
 	bool PlaceFor(const FString& Scene, int32 Beat, int32 Step, FString& OutMap, FVector& OutAt, float& OutYaw, FString& OutWorld);
+	// The scene's next place after this step on the map shown (ftcore::mapNextScenePlace), in engine cm: the field step's
+	// goal (row 2.13). False when the scene has no later row on this map.
+	bool NextPlaceFor(const FString& Scene, int32 Beat, int32 Step, FVector& OutAt);
 
 	// Interact on the field at Pawn's location: true when a link (or the open stop list) took the press.
 	bool TryUse(AFTExploreDirector& Director, const FVector& PawnAt);

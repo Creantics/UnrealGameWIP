@@ -461,10 +461,23 @@ void UFTAudioSubsystem::TickPlaceholder(float DeltaTime)
 	Moment.menu = Mode && Mode->IsTitleShown();
 	Moment.fight = FightWorld.IsValid() && FightWorld.Get() == World;
 	Moment.world = MomentWorldIndex;
-	Moment.storyMusic = !CurrentMusicId.IsEmpty() && !CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive);
+	// Only story music that sounds holds the moment: a story cue with no imported sound leaves the placeholder in.
+	Moment.storyMusic = Music && !CurrentMusicId.IsEmpty() && !CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive);
 	Moment.storySilenced = bStorySilenced;
 	bStorySilenced = false;
-	if (Placeholder.update(Moment))
+	const ftcore::MusicChoice Pick = ftcore::pickPlaceholderMusic(Moment);
+	const bool bStarts = Placeholder.update(Moment);
+	if (Pick.pick != ftcore::MusicPick::None && !(Pick == LastPick))
+	{
+		LastPick = Pick;
+		if (!bStarts)
+		{
+			// A new moment the story's music or silence holds: said, so every moment change has a line.
+			UE_LOG(LogForgottenThird, Display, TEXT("Music: %hs's moment held by the story's %s."), ftcore::placeholderMusicId(Pick),
+				CurrentMusicId.IsEmpty() ? TEXT("silence") : *CurrentMusicId);
+		}
+	}
+	if (bStarts)
 	{
 		const char* Id = ftcore::placeholderMusicId(Placeholder.current());
 		const ftcore::MusicChoice Now = Placeholder.current();

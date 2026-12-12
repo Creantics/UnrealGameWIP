@@ -121,6 +121,8 @@ private:
 	void MarkChanged();
 	// The Rebind row's value: the action and its keys, or the waiting prompt.
 	void RefreshRebindRow();
+	// The file as read, the access options and the HUD text's smallest size at 1080p, logged at load (row 2.15).
+	void LogAccess() const;
 	// One step of `Row` as Left / Right would (-SettingsRowsTest), logged old to new.
 	void StepRowForTest(ftcore::SettingsRow Row, int32 Dir);
 	int32 HitRow(const FVector2D& Point) const;

@@ -133,6 +133,9 @@ class FORGOTTENTHIRD_API AFTExploreCharacter : public ACharacter
 public:
 	AFTExploreCharacter();
 
+	// -LeadSwitchTest (row 2.15): the lead switch as the key press does it (HandleSwitchLead), from the director.
+	void SwitchLeadForTest() { HandleSwitchLead(); }
+
 	// The look worn when PartyLooks is empty, as Devin (FFTLeadLook): empty keeps the built-in Devin.
 	UPROPERTY(Config, EditAnywhere, Category = "Explore|Look")
 	FSoftObjectPath BodyMeshPath;

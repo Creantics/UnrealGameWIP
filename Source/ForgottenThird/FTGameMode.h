@@ -100,6 +100,9 @@ private:
 	// The title's Continue on save slot Slot (0 the autosave; the pause menu's Load asks for any of the four through
 	// UFTGameInstance::PendingLoadSlot): loads it and enters the story, else greys Continue and stays on the title.
 	void ContinueFrom(int32 Slot);
+	// -ScreenKindsTest (row 2.14): opens the choice, banter, QTE and mini-game screens in turn, each with a made-up step that
+	// plays itself, and logs each one's return ("SCREENKINDS ..."); the run quits after the fourth. True when it took StartPlay.
+	bool RunScreenKindsTest();
 	// -SaveSlotTest (with -SaveRunTest): the scene, beat, xp and gold now, for its log lines.
 	FString SaveSlotState() const;
 	// Leaves the title state for the story (already started or loaded) and spawns its director.

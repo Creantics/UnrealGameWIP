@@ -308,3 +308,43 @@ TEST_CASE("map links: a bad row is refused with its line and reason") {
     CHECK(importMapLinks("", "", "", twoWorlds(), t, &error));
     CHECK(t.empty());
 }
+
+TEST_CASE("map links: a step's next place is the scene's next row on the same map") {
+    MapLinkTable t;
+    const auto row = [&t](const char* scene, int beat, int step, const char* map, double x) {
+        MapScenePlace p;
+        p.scene = scene;
+        p.beat = beat;
+        p.step = step;
+        p.place.map = map;
+        p.place.at.x = x;
+        t.places.push_back(p);
+    };
+    row("s05", -1, -1, "Grey_A", 1.0); // the scene's start
+    row("s05", 2, 1, "Grey_A", 3.0);
+    row("s05", 2, -1, "Grey_A", 2.0); // beat 2's start, before its steps whatever the row order
+    row("s05", 4, 0, "Grey_B", 9.0);  // another map
+    row("s05", 6, 0, "Grey_A", 6.0);
+    row("s06", 0, 0, "Grey_A", 7.0);  // another scene
+    const MapPlace* p = mapNextScenePlace(t, "s05", 1, 0, "Grey_A");
+    REQUIRE(p);
+    CHECK(p->at.x == doctest::Approx(2.0));
+    p = mapNextScenePlace(t, "s05", 2, -1, "Grey_A");
+    REQUIRE(p);
+    CHECK(p->at.x == doctest::Approx(3.0));
+    // Past beat 2 step 1, the other map's row is passed over for the next row on this one.
+    p = mapNextScenePlace(t, "s05", 2, 1, "Grey_A");
+    REQUIRE(p);
+    CHECK(p->at.x == doctest::Approx(6.0));
+    p = mapNextScenePlace(t, "s05", 2, 1, "Grey_B");
+    REQUIRE(p);
+    CHECK(p->at.x == doctest::Approx(9.0));
+    // From the scene's start the next is beat 2's own row.
+    p = mapNextScenePlace(t, "s05", -1, -1, "Grey_A");
+    REQUIRE(p);
+    CHECK(p->at.x == doctest::Approx(2.0));
+    // None left, another scene's rows don't count, nor an unknown scene.
+    CHECK(mapNextScenePlace(t, "s05", 6, 0, "Grey_A") == nullptr);
+    CHECK(mapNextScenePlace(t, "s06", 0, 0, "Grey_A") == nullptr);
+    CHECK(mapNextScenePlace(t, "s99", -1, -1, "Grey_A") == nullptr);
+}

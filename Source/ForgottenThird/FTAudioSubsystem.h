@@ -27,8 +27,9 @@
 //
 // Placeholder music (row 2.11, ftcore/MusicPlaceholder.h): where no story music plays, a placeholder music cue plays for
 // the moment: the title's menus (MUS-PH-MENU) over a fight (MUS-PH-FIGHT, told by UFTArenaRunner) over the world of the
-// map shown (MUS-PH-W1.., by its place in worlds.json, read through the links' map table). The story's music, or its
-// silence, holds the moment until it changes. Each change logs "Music: placeholder <id> for <moment> (was <id>)."; the
+// map shown (MUS-PH-W1.., by its place in worlds.json, read through the links' map table). The story's music (one that
+// sounds: a cue with no imported sound doesn't count), or its silence, holds the moment until it changes; a held moment
+// logs "Music: <placeholder>'s moment held by the story's <cue>.". Each change logs "Music: placeholder <id> for <moment> (was <id>)."; the
 // cues have no sounds yet, so they play silent. The music ducks under a shown line or choice (ftcore::MusicDuck),
 // logged as it goes fully down and comes back up.
 
@@ -155,6 +156,7 @@ private:
 	uint32 SettingsRevision = MAX_uint32;
 
 	ftcore::PlaceholderMusic Placeholder;
+	ftcore::MusicChoice LastPick; // the last moment's pick, for the held-moment line
 	ftcore::MusicDuck Duck;
 	float DuckGain = 1.f;      // the gain last put on the music for the duck
 	bool bDuckLoggedDown = false;

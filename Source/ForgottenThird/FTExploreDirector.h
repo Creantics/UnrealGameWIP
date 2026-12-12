@@ -239,6 +239,14 @@ private:
 	// in the focus cone; gives up when the lead moves off or out of reach. True while it holds the tick.
 	bool TickFace(AFTExploreCharacter& Player, ftcore::Vec2 Pos, float DeltaSeconds);
 	void TickStoryWalk(AFTExploreCharacter& Player, float DeltaSeconds);
+	// Each field step's walk for the step-done line (row 2.15): the lead's walked distance and follower 0's widest gap;
+	// -LeadSwitchTest presses the lead switch once on the run's first field step.
+	void NoteStepWalk(AFTExploreCharacter& Player);
+	double StepLeadWalkedCm = 0.0;
+	double StepFollowMaxCm = 0.0;
+	int32 StepFollowFrames = 0;
+	FVector StepLeadLast = FVector::ZeroVector;
+	bool bStepLeadSeen = false;
 	// Walks the pawn toward Goal (metres) and runs the stuck detection for TargetId; straight at it
 	// without the navmesh when !bUseNav. GoalFloor (cm), when set, is the floor at Goal for the navmesh query;
 	// otherwise that of the district Goal stands in. With bPathProgress (a pinned world tour, which caps its legs),
