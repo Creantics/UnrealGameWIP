@@ -87,6 +87,7 @@ void UFTMapLinkSubsystem::Load()
 			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s refused; every map stays as built: %s"), *Folder, *FT::ToFString(StatesError));
 		}
 	}
+	LoadShops(Folder);
 	std::string LinksText, MapsText, PlacesText;
 	if (!ReadTable(Folder, TEXT("links.csv"), LinksText) || !ReadTable(Folder, TEXT("link_maps.csv"), MapsText)
 		|| !ReadTable(Folder, TEXT("scene_places.csv"), PlacesText))
@@ -407,6 +408,17 @@ void UFTMapLinkSubsystem::ShowPicker(AFTExploreDirector& Director)
 
 bool UFTMapLinkSubsystem::TryUse(AFTExploreDirector& Director, const FVector& PawnAt)
 {
+	// The shop takes the press first: a deal on its open screen, or opening it within reach of its counter.
+	if (ShopView.isOpen())
+	{
+		DealShop(Director);
+		return true;
+	}
+	if (!Picker.isOpen() && ShopInReach(PawnAt))
+	{
+		OpenShop(Director);
+		return true;
+	}
 	if (!HasLinks())
 	{
 		return false;
@@ -453,6 +465,7 @@ bool UFTMapLinkSubsystem::TryUse(AFTExploreDirector& Director, const FVector& Pa
 
 void UFTMapLinkSubsystem::TickField(AFTExploreDirector& Director, const FVector& PawnAt, float DeltaSeconds)
 {
+	TickShop(Director, PawnAt, DeltaSeconds);
 	if (Picker.isOpen())
 	{
 		const ftcore::MapLink& Here = Links.links[static_cast<size_t>(Picker.here())];
@@ -546,6 +559,7 @@ void UFTMapLinkSubsystem::TickField(AFTExploreDirector& Director, const FVector&
 void UFTMapLinkSubsystem::FieldStepBegan(AFTExploreDirector& Director)
 {
 	LayWorldStates();
+	ShopStepBegan();
 	if (!HasLinks())
 	{
 		return;
@@ -560,4 +574,302 @@ void UFTMapLinkSubsystem::FieldStepBegan(AFTExploreDirector& Director)
 	}
 	Picker.close();
 	(void)Director;
+}
+
+void UFTMapLinkSubsystem::LoadShops(const FString& Folder)
+{
+	bShopTest = FParse::Param(FCommandLine::Get(), TEXT("ShopTest"));
+	ShopPlaces = ftcore::ShopPlaceTable{};
+	std::string PlacesText;
+	if (!ReadTable(Folder, TEXT("shop_places.csv"), PlacesText) || PlacesText.empty())
+	{
+		if (bShopTest)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Shop: -ShopTest, but %s has no shop_places.csv; no shop opens."), *Folder);
+		}
+		return;
+	}
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	std::string Error;
+	ftcore::ShopPlaceTable Read;
+	if (!GI || !ftcore::importShopPlaces(PlacesText, GI->GetWorlds(), Read, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: %s's shop_places.csv refused; no shop opens: %s"), *Folder, *FT::ToFString(Error));
+		return;
+	}
+	// The prices and the stock lists, from the game's own data.
+	FString ItemsText, StockText;
+	const FString ItemsFile = FPaths::Combine(FPaths::ProjectDir(), TEXT("Data/Battle/items.json"));
+	const FString StockFile = FPaths::Combine(FPaths::ProjectDir(), TEXT("Data/Battle/shops.json"));
+	if (!FFileHelper::LoadFileToString(ItemsText, *ItemsFile) || !ftcore::importItemTable(FT::ToUtf8(ItemsText), ShopItems, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: no usable %s; no shop opens: %s"), *ItemsFile, *FT::ToFString(Error));
+		return;
+	}
+	if (!FFileHelper::LoadFileToString(StockText, *StockFile))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: couldn't read %s; no shop opens."), *StockFile);
+		return;
+	}
+	ShopStockJson = FT::ToUtf8(StockText);
+	// Each shop's stock is read now too, so a bad list shows at load, not at the counter.
+	for (const ftcore::ShopPlace& P : Read.places)
+	{
+		ftcore::ShopStock Check;
+		if (!ftcore::importWorldShopStock(ShopStockJson, ShopItems, P.world, Check, &Error))
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Shop: %s refused for %s's shop; no shop opens: %s"), *StockFile, *FT::ToFString(P.world),
+				*FT::ToFString(Error));
+			return;
+		}
+	}
+	ShopPlaces = std::move(Read);
+	UE_LOG(LogForgottenThird, Display, TEXT("Shop: loaded %d shop places from %s (%d items priced)%s."), static_cast<int32>(ShopPlaces.places.size()),
+		*Folder, static_cast<int32>(ShopItems.size()), bShopTest ? TEXT("; a -ShopTest run") : TEXT(""));
+}
+
+void UFTMapLinkSubsystem::ShopStepBegan()
+{
+	Table(); // loads the tables (the shops with them) on first use
+	ShopView.close();
+	bShopHint = false;
+	ShopTestWait = -1.f;
+	ShopHere = -1;
+	UWorld* World = GetWorld();
+	if (ShopPlaces.empty() || !World)
+	{
+		return;
+	}
+	const FString Map = CurrentMap();
+	const int32 Here = ftcore::shopPlaceOnMap(ShopPlaces, FT::ToUtf8(Map));
+	if (Here < 0)
+	{
+		return;
+	}
+	const ftcore::ShopPlace& P = ShopPlaces.places[static_cast<size_t>(Here)];
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	ftcore::MapInfo Info;
+	if (!GI || !ftcore::mapInfo(Links, GI->GetWorlds(), P.map, Info) || Info.side <= 0.0)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: %s's shop is on %s, which has no plan side (not a world's map nor in link_maps); no shop here."),
+			*FT::ToFString(P.world), *Map);
+		return;
+	}
+	std::string Error;
+	if (!ftcore::importWorldShopStock(ShopStockJson, ShopItems, P.world, ShopStockHere, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: %s's stock refused; no shop here: %s"), *FT::ToFString(P.world), *FT::ToFString(Error));
+		return;
+	}
+	ShopHere = Here;
+	ShopWorld = World;
+	const ftcore::EngineStart E = ftcore::planStartToEngine(ftcore::PlanStart{P.at[0], P.at[1], P.at[2], P.yaw}, Info.side);
+	ShopAt = FVector(E.x, E.y, E.z);
+	// The marker: a small grey block head-high over the counter spot, with no collision (the built shopfront is the
+	// shop; the block only shows where to stand). One per map: a second field step on the same map keeps it.
+	if (!ShopMarker.IsValid() || ShopMarker->GetWorld() != World)
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AStaticMeshActor* Marker = World->SpawnActor<AStaticMeshActor>(ShopAt + FVector(0.0, 0.0, 220.0), FRotator(0.0, E.yaw, 0.0), Params);
+		UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+		if (Marker && Cube)
+		{
+			UStaticMeshComponent* Mesh = Marker->GetStaticMeshComponent();
+			Mesh->SetMobility(EComponentMobility::Movable);
+			Mesh->SetStaticMesh(Cube);
+			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Marker->SetActorScale3D(FVector(0.3, 0.3, 0.3)); // the cube is 1 m
+			Marker->Tags.Add(FName(TEXT("FTShopMarker")));
+			ShopMarker = Marker;
+		}
+	}
+	FString Ids;
+	for (size_t I = 0; I < ShopStockHere.size(); ++I)
+	{
+		Ids += (I ? TEXT(", ") : TEXT("")) + FT::ToFString(ShopStockHere[I].view());
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Shop: %s's shop on %s at (%.2f, %.2f, %.2f) m, yaw %.1f; %d items stocked: %s."), *FT::ToFString(P.world),
+		*Map, P.at[0], P.at[1], P.at[2], P.yaw, static_cast<int32>(ShopStockHere.size()), *Ids);
+	if (bShopTest && !ShopTestedWorlds.Contains(FT::ToFString(P.world)))
+	{
+		ShopTestWait = kLinkTestDelay * 0.5f; // before a -LinkTest press, which waits kLinkTestDelay
+	}
+}
+
+bool UFTMapLinkSubsystem::ShopInReach(const FVector& PawnAt) const
+{
+	// Engine frame (cm): the plan frame's distances, with no conversion and no allocation per frame.
+	return ShopHere >= 0 && ShopWorld.Get() == GetWorld() && FVector::Dist2D(PawnAt, ShopAt) <= ftcore::kShopReach * 100.0
+		&& FMath::Abs(PawnAt.Z - ShopAt.Z) <= ftcore::kShopRise * 100.0;
+}
+
+void UFTMapLinkSubsystem::OpenShop(AFTExploreDirector& Director)
+{
+	UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (!Story || ShopHere < 0)
+	{
+		return;
+	}
+	const ftcore::PartyProgress& Party = Story->GetParty();
+	ShopView.open(ShopStockHere, Party.items, ShopItems);
+	bShopHint = false;
+	UE_LOG(LogForgottenThird, Display, TEXT("Shop: %s's shop opened (gold %d): %d to buy, %d to sell."),
+		*FT::ToFString(ShopPlaces.places[static_cast<size_t>(ShopHere)].world), Party.gold,
+		static_cast<int32>(ShopView.countOf(ftcore::ShopRowKind::Buy)), static_cast<int32>(ShopView.countOf(ftcore::ShopRowKind::Sell)));
+	ShowShop(Director);
+}
+
+void UFTMapLinkSubsystem::ShowShop(AFTExploreDirector& Director)
+{
+	const UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	FString Text = FString::Printf(TEXT("Shop  (%d gold)"), Story ? Story->GetParty().gold : 0);
+	for (size_t I = 0; I < ShopView.count(); ++I)
+	{
+		const ftcore::ShopRow& R = ShopView.row(I);
+		const TCHAR* RowMark = I == ShopView.cursor() ? TEXT("> ") : TEXT("");
+		if (R.kind == ftcore::ShopRowKind::Leave)
+		{
+			Text += FString::Printf(TEXT("    %sLeave"), RowMark);
+			continue;
+		}
+		Text += FString::Printf(TEXT("    %s%s %s %d"), RowMark, R.kind == ftcore::ShopRowKind::Buy ? TEXT("Buy") : TEXT("Sell"),
+			*FT::ToFString(R.id.view()), R.price);
+	}
+	Director.ShowNotice(Text);
+}
+
+ftcore::ShopDeal UFTMapLinkSubsystem::DealShop(AFTExploreDirector& Director)
+{
+	UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (!Story || ShopHere < 0)
+	{
+		ShopView.close();
+		ShopLastDeal = ftcore::ShopDeal{};
+		ShopLastDeal.closed = true;
+		return ShopLastDeal;
+	}
+	const FString World = FT::ToFString(ShopPlaces.places[static_cast<size_t>(ShopHere)].world);
+	const ftcore::ShopDeal D = Story->DealAtShop(ShopView, ShopItems, ShopStockHere);
+	ShopLastDeal = D;
+	if (D.closed)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Shop: %s's shop closed (gold %d)."), *World, D.goldAfter);
+		Director.ShowNotice(FString());
+		return D;
+	}
+	const FString Id = FT::ToFString(D.id.view());
+	const bool bBuy = D.kind == ftcore::ShopRowKind::Buy;
+	if (D.result == ftcore::ShopResult::Ok)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Shop: %s 1 %s for %d gold at %s's shop (gold %d -> %d; %d carried)."), bBuy ? TEXT("bought") : TEXT("sold"),
+			*Id, D.price, *World, D.goldBefore, D.goldAfter, Story->GetParty().items.count(D.id.view()));
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Shop: %s 1 %s at %s's shop refused: %s (gold %d)."), bBuy ? TEXT("buying") : TEXT("selling"), *Id, *World,
+			ANSI_TO_TCHAR(ftcore::shopResultName(D.result)), D.goldAfter);
+	}
+	ShowShop(Director);
+	return D;
+}
+
+void UFTMapLinkSubsystem::TickShop(AFTExploreDirector& Director, const FVector& PawnAt, float DeltaSeconds)
+{
+	if (ShopHere < 0)
+	{
+		return;
+	}
+	const bool bIn = ShopInReach(PawnAt);
+	if (ShopView.isOpen())
+	{
+		if (!bIn)
+		{
+			ShopView.close();
+			UE_LOG(LogForgottenThird, Display, TEXT("Shop: walked away; the shop screen closed."));
+			Director.ShowNotice(FString());
+		}
+		else if (const APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			const int32 Dir = FTInputBindings::WasJustPressed(*PC, ftcore::InputAction::TargetNext) ? 1
+				: FTInputBindings::WasJustPressed(*PC, ftcore::InputAction::TargetPrev) ? -1 : 0;
+			if (Dir != 0)
+			{
+				ShopView.step(Dir);
+				ShowShop(Director);
+			}
+		}
+	}
+	else if (bIn != bShopHint)
+	{
+		bShopHint = bIn;
+		Director.ShowNotice(bIn ? FString(TEXT("Shop: Interact to trade")) : FString());
+	}
+	if (ShopTestWait >= 0.f)
+	{
+		ShopTestWait -= DeltaSeconds;
+		if (ShopTestWait < 0.f)
+		{
+			RunShopTest(Director);
+		}
+	}
+}
+
+void UFTMapLinkSubsystem::RunShopTest(AFTExploreDirector& Director)
+{
+	const UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (!Story || ShopHere < 0)
+	{
+		return;
+	}
+	const ftcore::ShopPlace& P = ShopPlaces.places[static_cast<size_t>(ShopHere)];
+	const FString World = FT::ToFString(P.world);
+	// Every press goes through TryUse at the counter's spot (as -LinkTest presses at a link's point); the lead stays
+	// where it stands, so the next frame's reach test would close the screen: the whole try runs in this frame.
+	UE_LOG(LogForgottenThird, Display, TEXT("Shop: test at %s's shop on %s: presses Interact at its counter's spot (walk-free; the lead is not moved)."),
+		*World, *FT::ToFString(P.map));
+	TryUse(Director, ShopAt);
+	if (!ShopView.isOpen())
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Shop: test: Interact at %s's counter opened no shop."), *World);
+		return;
+	}
+	// The first item the gold covers; with none, the first stocked item, which is refused.
+	const int32 Gold = Story->GetParty().gold;
+	ftcore::ItemId Pick;
+	for (size_t I = 0; I < ShopView.count(); ++I)
+	{
+		const ftcore::ShopRow& R = ShopView.row(I);
+		if (R.kind == ftcore::ShopRowKind::Buy && R.price <= Gold)
+		{
+			Pick = R.id;
+			break;
+		}
+	}
+	bool bBought = false, bSold = false;
+	if (Pick.empty())
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Shop: test: %d gold covers no item here; the first stocked item is tried."), Gold);
+		ShopView.seek(ftcore::ShopRowKind::Buy, std::string_view());
+		TryUse(Director, ShopAt);
+	}
+	else
+	{
+		ShopView.seek(ftcore::ShopRowKind::Buy, Pick.view());
+		TryUse(Director, ShopAt);
+		bBought = ShopLastDeal.kind == ftcore::ShopRowKind::Buy && ShopLastDeal.result == ftcore::ShopResult::Ok;
+		if (bBought && ShopView.seek(ftcore::ShopRowKind::Sell, Pick.view()))
+		{
+			TryUse(Director, ShopAt);
+			bSold = ShopLastDeal.kind == ftcore::ShopRowKind::Sell && ShopLastDeal.result == ftcore::ShopResult::Ok;
+		}
+	}
+	ShopView.seek(ftcore::ShopRowKind::Leave, std::string_view());
+	TryUse(Director, ShopAt);
+	if (bBought && bSold)
+	{
+		ShopTestedWorlds.Add(World);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Shop: test at %s's shop done: %s."), *World,
+		bBought && bSold ? TEXT("bought and sold back") : TEXT("no buy and sell went through; tried again on this world's next field step here"));
 }

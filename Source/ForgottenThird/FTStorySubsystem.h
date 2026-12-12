@@ -15,6 +15,7 @@
 #include "ftcore/Backlog.h"
 #include "ftcore/Seen.h"
 #include "ftcore/Settings.h"
+#include "ftcore/ShopPlaces.h"
 #include "ftcore/StoryDatabase.h"
 #include "ftcore/StoryFaces.h"
 #include "ftcore/StoryRunner.h"
@@ -264,6 +265,13 @@ public:
 	}
 	// Pays a won Lattice arena fight's licence xp (ftcore/ArenaRewards.h) and logs it.
 	ftcore::LicenceGain AwardLicence(const ftcore::LicenceFight& Fight);
+	// One Interact on an open shop screen (ftcore/ShopPlaces.h): buys or sells one with the party's gold and inventory,
+	// or leaves. The party changes in memory, as with a fight's pay; the story slot keeps it at the next scene start's
+	// autosave.
+	ftcore::ShopDeal DealAtShop(ftcore::ShopScreen& Screen, const ftcore::ItemTable& Items, const ftcore::ShopStock& Stock)
+	{
+		return Screen.deal(Party, Items, Stock);
+	}
 
 	// ---- events ----
 

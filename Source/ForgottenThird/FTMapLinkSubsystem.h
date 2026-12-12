@@ -12,15 +12,25 @@
 // Scene and step places (scene_places.csv) are read by FTStepHost's routing. -LinkTest=<link id>[,<link id>...] (a test
 // run): the field step's director uses those links in turn, one per field step opened, as if the player had walked to
 // each and pressed Interact (a stop list rides to the next link of the list).
+// One shop per world (shop_places.csv in the same folder, ftcore/ShopPlaces.h; row 2.9): on its map a field step marks
+// its spot. Interact within reach opens the shop screen with that world's stock (Data/Battle/shops.json, prices from
+// items.json). TargetPrev and TargetNext step it, Interact buys or sells one (or leaves), and walking off closes it.
+// -ShopTest (a test run): a field step on a world's shop map presses Interact at its counter's spot walk-free (the lead
+// is not moved): it opens the shop, buys the first item the party's gold covers, sells it back and leaves, each deal
+// logged. A world counts as tried once both deals go through; a refused try is made again on its next field step there.
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 
 #include "ftcore/MapLinks.h"
+#include "ftcore/ShopPlaces.h"
 #include "ftcore/WorldStates.h"
+
+#include <string>
 
 #include "FTMapLinkSubsystem.generated.h"
 
+class AActor;
 class AFTExploreDirector;
 class UFTGameInstance;
 
@@ -47,9 +57,12 @@ public:
 	void FieldStepBegan(AFTExploreDirector& Director);
 
 	bool IsPickerOpen() const { return Picker.isOpen(); }
-	// The field step waits (no autoplay walk, no marker) while the stop list is open, an arrival is being measured, or
-	// a -LinkTest run has links left to use.
-	bool HoldsField() const { return Picker.isOpen() || Arriving >= 0 || TestNext < TestLinks.Num(); }
+	// The field step waits (no autoplay walk, no marker) while the stop list or the shop screen is open, an arrival is
+	// being measured, or a -LinkTest or -ShopTest run has work left here.
+	bool HoldsField() const
+	{
+		return Picker.isOpen() || ShopView.isOpen() || Arriving >= 0 || TestNext < TestLinks.Num() || ShopTestWait >= 0.f;
+	}
 
 private:
 	void Load();
@@ -64,6 +77,15 @@ private:
 	bool OpenStops(AFTExploreDirector& Director, int32 Here);
 	void ShowPicker(AFTExploreDirector& Director);
 	uint32 WorldsOpenNow() const;
+	// The shop: its tables (with the links), this map's shop when a field step begins, the screen, one deal.
+	void LoadShops(const FString& Folder);
+	void ShopStepBegan();
+	bool ShopInReach(const FVector& PawnAt) const;
+	void OpenShop(AFTExploreDirector& Director);
+	void ShowShop(AFTExploreDirector& Director);
+	ftcore::ShopDeal DealShop(AFTExploreDirector& Director);
+	void TickShop(AFTExploreDirector& Director, const FVector& PawnAt, float DeltaSeconds);
+	void RunShopTest(AFTExploreDirector& Director);
 
 	bool bLoaded = false;
 	ftcore::MapLinkTable Links;
@@ -78,4 +100,25 @@ private:
 	TArray<FString> TestLinks;
 	int32 TestNext = 0;
 	float TestWait = -1.f;
+
+	// The shops: their places, the item prices, shops.json's text (each world's stock is read from it when a field
+	// step begins on that world's shop map), and this map's shop (-1: none) with its stock, its spot in the engine
+	// frame and its marker.
+	ftcore::ShopPlaceTable ShopPlaces;
+	ftcore::ItemTable ShopItems;
+	std::string ShopStockJson;
+	int32 ShopHere = -1;
+	TWeakObjectPtr<UWorld> ShopWorld;
+	ftcore::ShopStock ShopStockHere;
+	FVector ShopAt = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> ShopMarker;
+	ftcore::ShopScreen ShopView;
+	// The last Interact's deal on the screen (a -ShopTest press reads it).
+	ftcore::ShopDeal ShopLastDeal;
+	// Whether the "Shop" hint shows (the walker is in reach with the screen closed).
+	bool bShopHint = false;
+	// -ShopTest: the worlds whose shop has been tried, and the wait before this map's try.
+	bool bShopTest = false;
+	TArray<FString> ShopTestedWorlds;
+	float ShopTestWait = -1.f;
 };
