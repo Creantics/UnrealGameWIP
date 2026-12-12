@@ -1771,21 +1771,27 @@ bool AFTExploreDirector::LoadOptionalRun()
 	return true;
 }
 
+void AFTExploreDirector::TickOptionalClock(float DeltaSeconds)
+{
+	OptionalClock += DeltaSeconds;
+	if (OptionalClock <= kOptionalFightCap || OptionalNext >= static_cast<int32>(OptionalOrder.size()))
+	{
+		return;
+	}
+	const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
+	UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s did not end in %.0f s; the run stops."),
+		UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), kOptionalFightCap);
+	OptionalFailed += static_cast<int32>(OptionalOrder.size()) - OptionalNext;
+	OptionalNext = static_cast<int32>(OptionalOrder.size());
+	bOptionalFighting = false;
+	EndOptionalRun();
+}
+
 void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float DeltaSeconds)
 {
 	if (bOptionalFighting)
 	{
-		OptionalClock += DeltaSeconds;
-		if (OptionalClock > kOptionalFightCap)
-		{
-			const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
-			UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s did not end in %.0f s; the run stops."),
-				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), kOptionalFightCap);
-			OptionalFailed += static_cast<int32>(OptionalOrder.size()) - OptionalNext;
-			OptionalNext = static_cast<int32>(OptionalOrder.size());
-			bOptionalFighting = false;
-			EndOptionalRun();
-		}
+		TickOptionalClock(DeltaSeconds);
 		return;
 	}
 	if (OptionalWait > 0.f)
@@ -1875,9 +1881,10 @@ void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused)
 	}
 	else if (!bRefused && OptionalTry < kOptionalTries)
 	{
-		// Fought again from where the lead stands, on the same floor.
+		// Fought again from the arena floor's middle: the lead comes back where its figure fell, which may be the ring's edge.
 		UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s lost on try %d of %d; it is fought again."),
 			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries);
+		bOptionalPlaced = false;
 		return;
 	}
 	else
@@ -2319,6 +2326,13 @@ void AFTExploreDirector::CheckComplete()
 void AFTExploreDirector::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (bOptionalRun && bOptionalFighting)
+	{
+		// The fighter holds the controller while an optional fight plays, so there is no explore character: the cap
+		// is kept here, ahead of it.
+		TickOptionalClock(DeltaSeconds);
+		return;
+	}
 	AFTExploreCharacter* Player = GetPlayerCharacter();
 	if (!Player)
 	{

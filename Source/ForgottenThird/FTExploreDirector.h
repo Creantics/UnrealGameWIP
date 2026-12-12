@@ -380,6 +380,8 @@ private:
 	// when the last one ends: status 0 when every fight on the map is won, else 1.
 	bool LoadOptionalRun();
 	void TickOptionalRun(AFTExploreCharacter& Player, float DeltaSeconds);
+	// The fight under way's clock, against kOptionalFightCap; needs no explore character (the fighter holds the controller).
+	void TickOptionalClock(float DeltaSeconds);
 	void EndOptionalRun();
 	bool bOptionalRun = false;
 	bool bOptionalLoaded = false;
