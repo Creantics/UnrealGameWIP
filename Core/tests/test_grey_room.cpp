@@ -886,3 +886,103 @@ TEST_CASE("a narrow door through a turned host leaves no sheet across it") {
         CHECK(std::min({p.box.sx, p.box.sy, p.box.z1 - p.box.z0}) >= 0.001);
     }
 }
+
+namespace {
+
+// Any piece but a run holds the point: what one walking up a run meets over its head.
+bool blockedAt(const GreyRooms& r, double x, double y, double z) {
+    for (const GreyPiece& p : r.pieces)
+        if (p.kind != GreyPieceKind::Run && interiorBoxHolds(p.box, x, y, z)) return true;
+    return false;
+}
+
+int liningsOf(const GreyRooms& r, std::size_t room) {
+    int n = 0;
+    for (const GreyPiece& p : r.pieces) n += p.kind == GreyPieceKind::Lining && p.room == room ? 1 : 0;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("grey room p: a stair rising into the room above cuts that room's floor lining over its hole") {
+    const auto boxes = world();
+    const std::string upper = "RM-02,-,HOST-A,8,10,3,-,-,-,-,-,host+4.15,-,-,box,-,yes\n";
+    const GreyRooms r = build(carvedRow("RM-01", "stair:ceiling:4:8:1.2:3:RM-02") + upper, boxes);
+    REQUIRE(r.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(r.plans[1].fate == GreyRoomFate::Carved);
+    const GreyPiece* run = nullptr;
+    for (const GreyPiece& p : r.pieces)
+        if (p.kind == GreyPieceKind::Run) run = &p;
+    REQUIRE(run != nullptr);
+    CHECK(run->box.slopeTo == doctest::Approx(4.15)); // the floor above
+    // Its top at the hole's far edge (w 4.5; turned 90 degrees, its u runs up +y): over the last 2.6 m, 1.8 m clear.
+    const double top = run->box.cy + run->box.sx * 0.5;
+    CHECK(top == doctest::Approx(4.5));
+    const double pitch = (run->box.slopeTo - run->box.slopeFrom) / run->box.sx;
+    int blocked = 0;
+    for (int b = 1; b <= 26; ++b)
+        for (int k = -1; k <= 1; ++k)
+            for (int up = 1; up <= 36; ++up) {
+                const double back = b * 0.1, z = run->box.slopeTo - back * pitch + up * 0.05;
+                blocked += blockedAt(r, k * 0.25, top - back, z) ? 1 : 0;
+            }
+    CHECK(blocked == 0);
+    // The lining above: /FLOOR, /FLOOR2 on, each where the whole lining was and clear of the hole, the hole's area less.
+    int parts = 0;
+    double area = 0.0;
+    for (const GreyPiece& p : r.pieces) {
+        if (p.kind != GreyPieceKind::Lining || p.room != 1) continue;
+        ++parts;
+        area += p.box.sx * p.box.sy;
+        INFO(p.box.id);
+        CHECK(p.box.id == (parts == 1 ? std::string("RM-02/FLOOR") : "RM-02/FLOOR" + std::to_string(parts)));
+        CHECK(p.box.z0 == doctest::Approx(4.15));
+        CHECK(p.box.z1 == doctest::Approx(4.17));
+        CHECK(std::fabs(p.box.cx) + p.box.sx * 0.5 <= 4.0 + 1e-9);
+        CHECK(std::fabs(p.box.cy) + p.box.sy * 0.5 <= 5.0 + 1e-9);
+        const bool clear = p.box.cx + p.box.sx * 0.5 <= -0.6 + 1e-9 || p.box.cx - p.box.sx * 0.5 >= 0.6 - 1e-9 ||
+                           p.box.cy + p.box.sy * 0.5 <= 1.5 + 1e-9 || p.box.cy - p.box.sy * 0.5 >= 4.5 - 1e-9;
+        CHECK(clear);
+    }
+    CHECK(parts == 4);
+    CHECK(area == doctest::Approx(80.0 - 1.2 * 3.0));
+    CHECK_FALSE(blockedAt(r, 0.0, 3.0, 4.16)); // over the hole
+    CHECK(blockedAt(r, 0.0, -3.0, 4.16));      // the rest of the floor above stays
+    CHECK(liningsOf(r, 0) == 1);               // the room below keeps its one lining
+
+    // No run below: each lining stays one whole piece, as before.
+    const GreyRooms plain = build(carvedRow("RM-01", "-") + upper, boxes);
+    REQUIRE(plain.plans[1].fate == GreyRoomFate::Carved);
+    for (const GreyPiece& p : plain.pieces) {
+        if (p.kind != GreyPieceKind::Lining) continue;
+        CHECK(p.box.id == (p.room == 0 ? "RM-01/FLOOR" : "RM-02/FLOOR"));
+        CHECK(p.box.sx == doctest::Approx(8.0));
+        CHECK(p.box.sy == doctest::Approx(10.0));
+    }
+    CHECK(liningsOf(plain, 0) == 1);
+    CHECK(liningsOf(plain, 1) == 1);
+    // A stair leading out or nowhere cuts no lining of the room above.
+    const GreyRooms nowhere = build(carvedRow("RM-01", "stair:ceiling:4:8:1.2:3:none") + upper, boxes);
+    CHECK(liningsOf(nowhere, 1) == 1);
+
+    // A stair that uses a built row as its run cuts the lining above as well.
+    auto withRun = world();
+    withRun.push_back(box("RUN-A", "ramp", 0.0, 0.0, 3.0, 1.0, 1.0, 4.0));
+    const GreyRooms uses = build(carvedRow("RM-01", "stair:ceiling:4:8:1.2:3:RM-02:RUN-A") + upper, withRun);
+    REQUIRE(uses.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(uses.plans[1].fate == GreyRoomFate::Carved);
+    CHECK_FALSE(blockedAt(uses, 0.0, 3.0, 4.16));
+    CHECK(liningsOf(uses, 1) == 4);
+
+    // In a turned host the hole is found in the room above's own frame.
+    const std::vector<MassingBox> turned{box("HOST-T", "slab", 100.0, 200.0, 20.0, 30.0, 0.0, 10.0, 30.0)};
+    const GreyRooms t = build("RM-01,-,HOST-T,8,10,3,-,-,-,-,-,host+1,stair:ceiling:4:8:1.2:3:RM-02,-,box,-,yes\n"
+                              "RM-02,-,HOST-T,8,10,3,-,-,-,-,-,host+4.15,-,-,box,-,yes\n",
+                              turned);
+    REQUIRE(t.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(t.plans[1].fate == GreyRoomFate::Carved);
+    const double a = t.plans[1].rot * 3.14159265358979323846 / 180.0;
+    CHECK_FALSE(blockedAt(t, 100.0 - 3.0 * std::sin(a), 200.0 + 3.0 * std::cos(a), 4.16));
+    CHECK(blockedAt(t, 100.0 + 3.0 * std::sin(a), 200.0 - 3.0 * std::cos(a), 4.16));
+    CHECK(liningsOf(t, 1) == 4);
+}
