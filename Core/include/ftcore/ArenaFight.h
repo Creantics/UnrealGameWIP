@@ -1432,6 +1432,10 @@ public:
     // never the last hp: a rule wears the lead down, the fight's own blows end it. Nothing before begin, after the end,
     // inside a hook or while a special plays. Returns the hp taken.
     FTCORE_API int ruleHurt(float share);
+    // A fight rule's end (FightRules.h): won, every foe still up goes down; lost, the lead does. The next tick settles it
+    // (Victory or Defeat, with its event; a lost lead with a standing playable partner is taken over, as any fall). False
+    // (nothing done) outside Fighting, inside a hook or while a special plays.
+    FTCORE_API bool ruleEnd(bool won);
     FTCORE_API int enemyHpFloor(std::size_t i) const;
     // Enemy i's picks may begin only the moves whose bit is set in `mask` (bit m: move m; every bit set, the
     // default). A move with its bit clear counts as one with weight 0 for the pick: never begun by it, and no band to

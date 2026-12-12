@@ -4603,6 +4603,20 @@ void ArenaFight::setEnemyHpFloor(std::size_t i, int hpFloor) {
     if (i < enemyCount_ && !special_.view.running) enemy_[i].hpFloor = std::max(0, hpFloor);
 }
 int ArenaFight::enemyHpFloor(std::size_t i) const { return i < enemyCount_ ? enemy_[i].hpFloor : 0; }
+bool ArenaFight::ruleEnd(bool won) {
+    if (phase_ != ArenaPhase::Fighting || inHook_.on || special_.view.running) return false;
+    if (won) {
+        for (std::size_t i = 0; i < enemyCount_; ++i) {
+            if (enemy_[i].hp <= 0) continue;
+            enemy_[i].hpFloor = 0;
+            enemy_[i].hp = 0;
+            enemy_[i].brain = ArenaBrain::Dead;
+        }
+    } else {
+        player_.hp = 0;
+    }
+    return true;
+}
 int ArenaFight::ruleHurt(float share) {
     if (!(share > 0.f) || phase_ != ArenaPhase::Fighting || inHook_.on || special_.view.running) return 0;
     const float want = std::min(share, 1.f) * static_cast<float>(def_.fighter.hp);

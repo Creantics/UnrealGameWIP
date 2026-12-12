@@ -70,6 +70,7 @@
 //   rows stay matched when a scene's beats shift:
 //     { "scene": "p03", "fight": "p03_f1", "combat": "arena", "enemies": ["brute"] }
 
+#include "ftcore/FightRules.h"
 #include "ftcore/Api.h"
 #include "ftcore/CombatKind.h"
 #include "ftcore/CombatTypes.h"
@@ -129,6 +130,9 @@ struct EncounterEntry {
     // The boss script this arena fight plays (`"boss": "<id>"`: Data/Battle/boss_script/<id>.json, BossScript.h);
     // empty: a fight with no boss script. An id of a-z, 0-9 and _, up to 15 characters.
     std::string boss;
+    // A special fight's own rule (`"rule": { "kind": "bout", "hits": 12 }`, FightRules.h): bout, hold, protect, race or
+    // by_hand; kind None for a plain fight. Arena rows only.
+    FightRuleDef rule{};
 };
 
 // A line-up no story step plays (a demo map's fight), by id.

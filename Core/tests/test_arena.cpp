@@ -10711,3 +10711,19 @@ TEST_CASE("arena ruleHurt: a boss rule's hit takes a share of the lead's hp, nev
     ArenaFight unstarted;
     CHECK(unstarted.ruleHurt(0.5f) == 0);
 }
+
+TEST_CASE("arena ruleEnd: a fight rule ends the fight won or lost on the next tick") {
+    Rig won(ruleFighter(), {dummyKind(), dummyKind()});
+    won.fight.setEnemyHpFloor(0, 1);
+    REQUIRE(won.fight.ruleEnd(true));
+    won.tick();
+    CHECK(won.fight.phase() == ArenaPhase::Victory);
+    CHECK(won.count(ArenaEventType::Victory) == 1);
+    CHECK_FALSE(won.fight.ruleEnd(false)); // over
+    Rig lost(ruleFighter(), {dummyKind()});
+    REQUIRE(lost.fight.ruleEnd(false));
+    lost.tick();
+    CHECK(lost.fight.phase() == ArenaPhase::Defeat);
+    ArenaFight unstarted;
+    CHECK_FALSE(unstarted.ruleEnd(true));
+}

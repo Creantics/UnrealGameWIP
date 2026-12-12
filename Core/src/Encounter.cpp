@@ -458,7 +458,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss", "rule"}, warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -517,6 +517,30 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                 errors.push_back(path + ".boss: only an arena fight (\"combat\": \"arena\") plays a boss script");
             else
                 e.boss = encStr(boss.string());
+        }
+        const JsonValue rule = j["rule"];
+        if (!rule.isAbsent()) {
+            const std::string rp = path + ".rule";
+            FightRuleDef r;
+            const JsonValue kind = rule.isObject() ? rule["kind"] : JsonValue();
+            if (!rule.isObject()) {
+                errors.push_back(rp + ": expected an object");
+            } else if (!kind.isString() || !fightRuleFromName(kind.string(), r.kind)) {
+                errors.push_back(rp + ".kind: expected bout, hold, protect, race or by_hand");
+            } else {
+                encUnknownKeys(rule, rp, {"kind", "hits", "seconds", "wardHp"}, warnings);
+                const JsonValue hits = rule["hits"], seconds = rule["seconds"], ward = rule["wardHp"];
+                if (!hits.isAbsent()) r.hits = hits.isInteger() ? static_cast<int>(hits.integer()) : -1;
+                if (!seconds.isAbsent()) r.seconds = seconds.isNumber() ? static_cast<float>(seconds.number(-1.0)) : -1.0f;
+                if (!ward.isAbsent()) r.wardHp = ward.isInteger() ? static_cast<int>(ward.integer()) : -1;
+                if (e.combat != CombatKind::Arena)
+                    errors.push_back(rp + ": only an arena fight (\"combat\": \"arena\") has a fight rule");
+                else if (!validFightRule(r))
+                    errors.push_back(rp + ": a bout needs hits 1..99, a hold or a race seconds 10..900, a protect wardHp "
+                                          "1..100000, and by_hand nothing; no other number");
+                else
+                    e.rule = r;
+            }
         }
         if (beat >= 0 && !e.scene.empty() && table.findEntry(e.scene, e.beat, e.step))
             errors.push_back(path + ": duplicate entry for " + e.scene + " beat " + std::to_string(e.beat) + " step " +
