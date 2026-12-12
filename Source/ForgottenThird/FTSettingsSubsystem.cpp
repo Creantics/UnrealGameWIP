@@ -499,6 +499,6 @@ void UFTSettingsSubsystem::LogAccess() const
 	{
 		Smallest = FMath::Min(Smallest, ftcore::uiTextPx(Style, static_cast<ftcore::UiTextRole>(Role), 1080.f, Values.textScale / 100.f));
 	}
-	UE_LOG(LogForgottenThird, Display, TEXT("Settings: HUD text at 1080p: the smallest role %.1f px at text size %d%% (floor %.0f px): %s."), Smallest,
+	UE_LOG(LogForgottenThird, Display, TEXT("Settings: HUD text at 1080p, worked out from the built-in type ramp as uiTextPx sizes it (not measured on screen): the smallest role %.1f px at text size %d%% (floor %.0f px): %s."), Smallest,
 		Values.textScale, Style.minTextPx, Smallest >= Style.minTextPx ? TEXT("meets it") : TEXT("BELOW IT"));
 }

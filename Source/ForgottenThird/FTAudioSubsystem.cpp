@@ -219,6 +219,12 @@ void UFTAudioSubsystem::HandleCue(const FString& CueId, EFTCueAction Action)
 		{
 			return; // already playing
 		}
+		if (CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive) && !FindSound(*Cue))
+		{
+			// A story cue with no imported sound yet: the placeholder plays on rather than going quiet with nothing to bring it back.
+			UE_LOG(LogForgottenThird, Display, TEXT("Music: the story's %s has no sound yet; the placeholder %s plays on."), *CueId, *CurrentMusicId);
+			return;
+		}
 		StopMusic(CurrentMusicFadeOut);
 		CurrentMusicId = CueId;
 		CurrentMusicFadeOut = Cue->fadeOutSeconds;
@@ -462,7 +468,7 @@ void UFTAudioSubsystem::TickPlaceholder(float DeltaTime)
 	Moment.fight = FightWorld.IsValid() && FightWorld.Get() == World;
 	Moment.world = MomentWorldIndex;
 	// Only story music that sounds holds the moment: a story cue with no imported sound leaves the placeholder in.
-	Moment.storyMusic = Music && !CurrentMusicId.IsEmpty() && !CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive);
+	Moment.storyMusic = Music && Music->IsPlaying() && !CurrentMusicId.IsEmpty() && !CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive);
 	Moment.storySilenced = bStorySilenced;
 	bStorySilenced = false;
 	const ftcore::MusicChoice Pick = ftcore::pickPlaceholderMusic(Moment);

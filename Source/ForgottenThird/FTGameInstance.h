@@ -149,6 +149,7 @@ public:
 	// -ScreenKindsTest (row 2.14): the next of the four screens to open (0: none opened yet), and how many came back done.
 	int32 ScreenKindsStage = 0;
 	int32 ScreenKindsDone = 0;
+	int32 ScreenKindsBack = 0; // the last stage that came back (its 90 s cap stands down)
 	int32 SaveSlotTestStage = 0;
 	FString SaveSlotTestBefore;
 

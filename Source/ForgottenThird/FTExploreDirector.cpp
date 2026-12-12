@@ -588,6 +588,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	StepFollowMaxCm = 0.0;
 	StepFollowFrames = 0;
 	bStepLeadSeen = false;
+	bStepSwitchPressed = false;
 	const FFTStoryCarry& Carry = GI->StoryCarry;
 	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
 	const size_t GoalIndex = ftcore::demo::fieldGoalIndex(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())), Carry.Beat, Carry.Step);
@@ -3755,15 +3756,48 @@ void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
 		StepFollowMaxCm = FMath::Max(StepFollowMaxCm, FVector::Dist2D(At, Followers[0]->GetActorLocation()));
 		++StepFollowFrames;
 	}
-	// -LeadSwitchTest (row 2.15): the first field step of the run presses the lead switch once, 1.5 s in; the switch
-	// itself logs "ExploreDemo: lead is <name>." (OnLeadChanged).
+	// -LeadSwitchTest (row 2.15): half a second into a field step it presses the lead switch (the switch logs "ExploreDemo:
+	// lead is <name>."); a step with no other playable lead tries again on the next one, up to five. Half a second after
+	// a switch it presses on until the first lead is back, so the rest of the run plays as before.
 	static const bool bSwitchTest = FParse::Param(FCommandLine::Get(), TEXT("LeadSwitchTest"));
-	static bool bSwitchTried = false;
-	if (bSwitchTest && !bSwitchTried && FieldElapsed > 1.5f)
+	static int32 SwitchStage = 0; // 0 to press, 1 switched (to press back), 2 done
+	static int32 SwitchTries = 0;
+	static FString SwitchFirst;   // the lead before the press (one string, set once)
+	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	if (!bSwitchTest || SwitchStage >= 2 || !GI || FieldElapsed <= 0.5f)
 	{
-		bSwitchTried = true;
-		const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
-		UE_LOG(LogForgottenThird, Display, TEXT("Party: -LeadSwitchTest presses the lead switch (the lead is %s)."), GI ? *GI->ExploreLead : TEXT("unknown"));
+		return;
+	}
+	if (SwitchStage == 0 && !bStepSwitchPressed)
+	{
+		bStepSwitchPressed = true;
+		SwitchFirst = GI->ExploreLead;
 		Player.SwitchLeadForTest();
+		if (GI->ExploreLead != SwitchFirst)
+		{
+			SwitchStage = 1;
+			StepSwitchAt = FieldElapsed;
+			UE_LOG(LogForgottenThird, Display, TEXT("Party: -LeadSwitchTest switched the lead from %s to %s."), *SwitchFirst, *GI->ExploreLead);
+		}
+		else if (++SwitchTries >= 5)
+		{
+			SwitchStage = 2;
+			UE_LOG(LogForgottenThird, Warning, TEXT("Party: -LeadSwitchTest found no other playable lead in %d field steps; no switch proven."), SwitchTries);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Party: -LeadSwitchTest: no other playable lead on this step (%s stays); tries the next."), *SwitchFirst);
+		}
+		return;
+	}
+	if (SwitchStage == 1 && (!bStepSwitchPressed || FieldElapsed > StepSwitchAt + 0.5f))
+	{
+		for (int32 Press = 0; Press < 4 && GI->ExploreLead != SwitchFirst; ++Press)
+		{
+			Player.SwitchLeadForTest();
+		}
+		SwitchStage = 2;
+		UE_LOG(LogForgottenThird, Display, TEXT("Party: -LeadSwitchTest switched back: the lead is %s (%s)."), *GI->ExploreLead,
+			GI->ExploreLead == SwitchFirst ? TEXT("the first again") : TEXT("NOT the first"));
 	}
 }

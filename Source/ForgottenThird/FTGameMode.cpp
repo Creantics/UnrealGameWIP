@@ -574,6 +574,7 @@ bool AFTGameMode::RunScreenKindsTest()
 	if (Stage > 0)
 	{
 		const FFTStoryCarry& Back = GI->StoryCarry;
+		GI->ScreenKindsBack = Stage; // came back: the stage's timeout stands down
 		const bool bDone = Back.bValid && Back.bDone && Back.Screen == Kinds[Stage - 1];
 		GI->ScreenKindsDone += bDone ? 1 : 0;
 		UE_LOG(LogForgottenThird, Display, TEXT("SCREENKINDS %s: the %s screen came back %s."), Tokens[Stage - 1],
@@ -597,11 +598,30 @@ bool AFTGameMode::RunScreenKindsTest()
 	Carry.Beat = 0;
 	Carry.Step = 0;
 	Carry.StepCount = 1;
-	Carry.ReturnMap = UGameplayStatics::GetCurrentLevelName(this, true);
+	Carry.ReturnMap = GetWorld() && GetWorld()->GetPackage() ? GetWorld()->GetPackage()->GetName() : FString(); // the full package: mapPackage keeps it
 	GI->StoryCarry = Carry;
 	const TCHAR* Map = FTStep::ScreenMap(Kinds[Stage]);
+	if (!FTStep::MapOpenable(Map) || Carry.ReturnMap.IsEmpty())
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("SCREENKINDS %s: the %s screen's map is not built, or this map has no package to come back to; stopped."), Tokens[Stage], Map);
+		GI->StoryCarry = FFTStoryCarry();
+		FTRequestExit(1, TEXT("ScreenKindsTest"));
+		return true;
+	}
 	UE_LOG(LogForgottenThird, Display, TEXT("SCREENKINDS %s: opening the %s screen (%d of %d)."), Tokens[Stage], Map, Stage + 1, KindCount);
 	++Stage;
+	// A screen that never comes back stops the run: 90 s of real time per screen (the game instance's timers outlive the map).
+	const int32 Waiting = Stage;
+	const TCHAR* const WaitToken = Tokens[Waiting - 1];
+	FTimerHandle Cap;
+	GI->GetTimerManager().SetTimer(Cap, FTimerDelegate::CreateWeakLambda(GI, [GI, Waiting, WaitToken]()
+	{
+		if (GI->ScreenKindsBack < Waiting)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("SCREENKINDS %s: the screen did NOT come back within 90 s; stopped."), WaitToken);
+			FTRequestExit(1, TEXT("ScreenKindsTest"));
+		}
+	}), 90.f, false);
 	const FString MapName(Map);
 	FTimerHandle Timer;
 	GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, MapName]()
