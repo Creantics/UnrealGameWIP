@@ -1316,6 +1316,11 @@ public:
                           std::uint32_t seed);
     // Back to the state begin() left (the same seed); stats keep counting, plus one restart.
     FTCORE_API void restart();
+    // The same, after nextWave has brought a later wave in: `first` is the def begin() was given, whose enemy kinds
+    // come back with the first wave's slots, count and starts (the fight keeps only those, not the kinds themselves).
+    // Plain restart() after a wave moved puts the slots, count and starts back but keeps the current kinds table.
+    // Before any wave moved, `first` is not read.
+    FTCORE_API void restart(const ArenaDef& first);
 
     // Advances the fight by dt seconds (dt <= 0 only refreshes the output). `bodies` are where the
     // host put everyone after the last output. Returns the fight's own output storage.
@@ -1436,6 +1441,20 @@ public:
     // (Victory or Defeat, with its event; a lost lead with a standing playable partner is taken over, as any fall). False
     // (nothing done) outside Fighting, inside a hook or while a special plays.
     FTCORE_API bool ruleEnd(bool won);
+    // Waves (a line-up longer than one wave, Encounter.h `waves`): while waves are held back, the last foe falling does
+    // not win the fight: it stays Fighting with waveCleared() true until the host brings the next one in (nextWave).
+    // begin holds none; restart holds back again the count set here, with the first wave's foes. A rule's win
+    // (ruleEnd(true)) wins the fight whatever is held back.
+    FTCORE_API void setWavesHeld(std::uint8_t n);
+    FTCORE_API std::uint8_t wavesHeld() const;
+    // Fighting, a wave held back, every foe down, and no special running: the host brings the next wave in.
+    FTCORE_API bool waveCleared() const;
+    // The next wave: `wave`'s enemies, enemyKind and enemyCount (1..kMaxArenaEnemies) take the slots, fresh (full hp and
+    // poise, no floor or hold), spread on the arc spawnDistance in front of where the player stands now, facing it,
+    // inside the ring; enemyStart reads their starts (the host puts the bodies there). One fewer wave held back.
+    // Refused (false, nothing changes) unless waveCleared(), or inside the blow hook. The player, the partner, the
+    // clock and the stats carry on. No allocation.
+    FTCORE_API bool nextWave(const ArenaDef& wave);
     FTCORE_API int enemyHpFloor(std::size_t i) const;
     // Enemy i's picks may begin only the moves whose bit is set in `mask` (bit m: move m; every bit set, the
     // default). A move with its bit clear counts as one with weight 0 for the pick: never begun by it, and no band to
@@ -1891,6 +1910,15 @@ private:
     Vec2 playerStartFacing_{1.f, 0.f};
     std::array<Vec2, kMaxArenaEnemies> enemyStart_{};
     std::array<Vec2, kMaxArenaEnemies> enemyStartFacing_{};
+    // Waves (nextWave): how many are held back now and as set (restart), and the first wave, put back by restart.
+    std::uint8_t wavesHeld_ = 0;
+    std::uint8_t wavesSet_ = 0;
+    bool waveMoved_ = false;
+    std::array<std::uint8_t, kMaxArenaEnemies> firstKinds_{};
+    void restartFrom(const ArenaDef* first); // restart() and restart(first)
+    std::size_t firstCount_ = 0;
+    std::array<Vec2, kMaxArenaEnemies> firstStart_{};
+    std::array<Vec2, kMaxArenaEnemies> firstStartFacing_{};
     PlayerState player_;
     std::array<EnemyState, kMaxArenaEnemies> enemy_{};
     ArenaOutput out_;

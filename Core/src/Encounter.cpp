@@ -458,7 +458,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss", "rule"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss", "rule", "waves"}, warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -542,6 +542,26 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                     e.rule = r;
             }
         }
+        const JsonValue waves = j["waves"];
+        if (!waves.isAbsent()) {
+            const std::string wp = path + ".waves";
+            if (!waves.isArray() || waves.size() == 0 || waves.size() > kMaxFightWaves) {
+                errors.push_back(wp + ": expected an array of 1.." + std::to_string(kMaxFightWaves) + " line-ups");
+            } else if (e.combat != CombatKind::Arena) {
+                errors.push_back(wp + ": only an arena fight (\"combat\": \"arena\") comes in waves");
+            } else if (!e.boss.empty()) {
+                errors.push_back(wp + ": a boss fight plays its boss script's line-up, in one wave");
+            } else if (e.rule.kind == FightRuleKind::Hold || e.rule.kind == FightRuleKind::Bout) {
+                errors.push_back(wp + ": a hold's or a bout's foes stay up to its end, so no later wave would come");
+            } else {
+                for (std::uint32_t w = 0; w < waves.size(); ++w) {
+                    EncounterLineup l;
+                    l.tier = e.lineup.tier;
+                    if (encLineup(waves[w], roster, wp + "[" + std::to_string(w) + "]", l, errors))
+                        e.waves.push_back(std::move(l));
+                }
+            }
+        }
         if (beat >= 0 && !e.scene.empty() && table.findEntry(e.scene, e.beat, e.step))
             errors.push_back(path + ": duplicate entry for " + e.scene + " beat " + std::to_string(e.beat) + " step " +
                              std::to_string(e.step));
@@ -603,6 +623,20 @@ bool lineupIds(const EnemyRoster& roster, const EncounterLineup& lineup, std::st
         out += roster.enemies[index].id;
     }
     return !out.empty();
+}
+
+bool waveIds(const EnemyRoster& roster, const std::vector<EncounterLineup>& waves, std::string& out) {
+    out.clear();
+    std::string one;
+    for (const EncounterLineup& w : waves) {
+        if (!lineupIds(roster, w, one)) {
+            out.clear();
+            return false;
+        }
+        if (!out.empty()) out += ';';
+        out += one;
+    }
+    return true;
 }
 
 std::string_view fightIdAt(std::string_view fightParam, std::uint32_t ordinal) {

@@ -640,7 +640,7 @@ struct ArenaFightImpl {
         if (pl.hp <= 0) {
             fight.phase_ = ArenaPhase::Defeat;
             emit(ArenaEventType::Defeat, kArenaNobody, kArenaPlayer, 0, 0, pl.pos);
-        } else if (allDead()) {
+        } else if (allDead() && fight.wavesHeld_ == 0) { // a wave held back: Fighting, waveCleared() (nextWave)
             fight.phase_ = ArenaPhase::Victory;
             emit(ArenaEventType::Victory, kArenaNobody, kArenaNobody, 0, 0, pl.pos);
         }
@@ -4408,14 +4408,30 @@ void ArenaFight::begin(const ArenaDef& d, const ArenaRing& where, Vec2 playerPos
     }
     stats_ = ArenaStats{};
     dropped_ = 0;
+    wavesHeld_ = wavesSet_ = 0; // one wave until the host holds more back (setWavesHeld)
+    waveMoved_ = false;
     special_ = SpecialState{}; // the host gives them again (setSpecials): its store carries the gauges
     specialTable_ = nullptr;
     ArenaFightImpl(*this).reset();
 }
 
-void ArenaFight::restart() {
+void ArenaFight::restart() { restartFrom(nullptr); }
+
+void ArenaFight::restart(const ArenaDef& first) { restartFrom(&first); }
+
+void ArenaFight::restartFrom(const ArenaDef* first) {
     if (inHook_.on || phase_ == ArenaPhase::NotStarted) return;
     ++stats_.restarts;
+    if (waveMoved_) { // the first wave again
+        if (first) def_.enemies = first->enemies;
+        def_.enemyKind = firstKinds_;
+        def_.enemyCount = static_cast<std::uint8_t>(firstCount_);
+        enemyCount_ = firstCount_;
+        enemyStart_ = firstStart_;
+        enemyStartFacing_ = firstStartFacing_;
+        waveMoved_ = false;
+    }
+    wavesHeld_ = wavesSet_;
     ArenaFightImpl(*this).reset();
 }
 
@@ -4603,9 +4619,67 @@ void ArenaFight::setEnemyHpFloor(std::size_t i, int hpFloor) {
     if (i < enemyCount_ && !special_.view.running) enemy_[i].hpFloor = std::max(0, hpFloor);
 }
 int ArenaFight::enemyHpFloor(std::size_t i) const { return i < enemyCount_ ? enemy_[i].hpFloor : 0; }
+void ArenaFight::setWavesHeld(std::uint8_t n) { wavesHeld_ = wavesSet_ = n; }
+std::uint8_t ArenaFight::wavesHeld() const { return wavesHeld_; }
+bool ArenaFight::waveCleared() const {
+    if (phase_ != ArenaPhase::Fighting || wavesHeld_ == 0 || special_.view.running) return false;
+    for (std::size_t i = 0; i < enemyCount_; ++i)
+        if (enemy_[i].brain != ArenaBrain::Dead) return false;
+    return true;
+}
+bool ArenaFight::nextWave(const ArenaDef& wave) {
+    if (inHook_.on || !waveCleared()) return false;
+    if (!waveMoved_) {
+        firstKinds_ = def_.enemyKind;
+        firstCount_ = enemyCount_;
+        firstStart_ = enemyStart_;
+        firstStartFacing_ = enemyStartFacing_;
+        waveMoved_ = true;
+    }
+    const std::size_t count = std::clamp<std::size_t>(wave.enemyCount, 1, kMaxArenaEnemies);
+    def_.enemies = wave.enemies;
+    def_.enemyKind = wave.enemyKind;
+    for (ArenaEnemyKind& k : def_.enemies)
+        k.moveCount = static_cast<std::uint8_t>(std::clamp<int>(k.moveCount, 1, static_cast<int>(kMaxArenaMoves)));
+    def_.enemyCount = static_cast<std::uint8_t>(count);
+    enemyCount_ = count;
+    // On an arc spawnDistance in front of where the player stands now, facing it, inside the ring (as begin).
+    const Vec2 from = player_.pos;
+    const Vec2 facing = arenaUnit(player_.facing, playerStartFacing_);
+    const float spawn = std::max(def_.spawnDistance, 0.f);
+    float gap = 0.f;
+    for (std::size_t i = 0; i < count; ++i) gap = std::max(gap, kArenaSpawnGapRadii * def_.enemies[i].bodyRadius);
+    float step = spawn > kArenaEps ? gap / spawn : 0.f;
+    if (count > 1) step = std::min(step, kArenaPi / static_cast<float>(count - 1));
+    for (std::size_t i = 0; i < kMaxArenaEnemies; ++i) {
+        EnemyState& foe = enemy_[i];
+        foe = EnemyState{};
+        enemyStart_[i] = Vec2{};
+        enemyStartFacing_[i] = Vec2{-facing.x, -facing.y};
+        if (i >= count) {
+            foe.brain = ArenaBrain::Dead;
+            continue;
+        }
+        const float angle = (static_cast<float>(i) - 0.5f * static_cast<float>(count - 1)) * step;
+        const Vec2 at = ring_.clamp(arenaMadd(from, arenaRotate(facing, angle), spawn), def_.enemies[i].bodyRadius);
+        enemyStart_[i] = at;
+        enemyStartFacing_[i] = arenaUnit(arenaSub(from, at), Vec2{-facing.x, -facing.y});
+        foe.pos = at;
+        foe.facing = enemyStartFacing_[i];
+        foe.hp = std::max(def_.enemies[i].hp, 1);
+        foe.poise = def_.enemies[i].poise;
+    }
+    read_.clear();
+    readFoe_ = kArenaNobody;
+    readMove_ = 0;
+    readDeals_ = 0;
+    --wavesHeld_;
+    return true;
+}
 bool ArenaFight::ruleEnd(bool won) {
     if (phase_ != ArenaPhase::Fighting || inHook_.on || special_.view.running) return false;
     if (won) {
+        wavesHeld_ = 0; // a rule's win wins the fight, whatever waves are held back
         for (std::size_t i = 0; i < enemyCount_; ++i) {
             if (enemy_[i].hp <= 0) continue;
             enemy_[i].hpFloor = 0;

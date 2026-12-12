@@ -6858,7 +6858,8 @@ TEST_CASE("arena hooks: a hold the hook asks while holds apply waits a tick, and
 }
 
 // The bigger move cap is fixed storage: these ceilings make the next bump a deliberate one (MSVC x64 now: ArenaDef
-// 23728 bytes, ArenaFight 33128 with the special's block).
+// 23728 bytes, ArenaFight 33128 with the special's block; the waves keep only slot indices and starts, and the host
+// hands the first wave's kinds back to restart(first): a copy of them overflowed the test stack).
 static_assert(sizeof(ArenaDef) <= 24 * 1024, "ArenaDef grew: check kMaxArenaMoves and the enemy kinds");
 static_assert(sizeof(ArenaFight) <= 36 * 1024, "ArenaFight grew: check kMaxArenaMoves and the Read pool");
 
@@ -10726,4 +10727,109 @@ TEST_CASE("arena ruleEnd: a fight rule ends the fight won or lost on the next ti
     CHECK(lost.fight.phase() == ArenaPhase::Defeat);
     ArenaFight unstarted;
     CHECK_FALSE(unstarted.ruleEnd(true));
+}
+
+namespace {
+
+// Lights at the slots' bodies (all put at 1.5 m in front) until every foe is down or `most` ticks pass.
+void clearWave(Rig& rig, int most = 600) {
+    for (std::size_t i = 0; i < rig.fight.enemyCount(); ++i) rig.put(i, 1.5f, 0.f);
+    for (int i = 0; i < most && !rig.fight.waveCleared() && !rig.fight.over(); ++i) {
+        rig.in.light = true;
+        rig.tick();
+    }
+}
+
+ArenaEnemyKind weakKind(int hp) {
+    ArenaEnemyKind k = dummyKind();
+    k.hp = hp;
+    return k;
+}
+
+} // namespace
+
+TEST_CASE("arena waves: a held wave keeps the fight on, and nextWave brings fresh foes in front of the player") {
+    Rig rig(ruleFighter(), {weakKind(20)});
+    rig.fight.setWavesHeld(1);
+    CHECK(rig.fight.wavesHeld() == 1);
+    CHECK_FALSE(rig.fight.waveCleared());
+    ArenaDef wave = rig.def;
+    wave.enemies[0] = weakKind(20);
+    wave.enemies[1] = weakKind(20);
+    wave.enemyKind[0] = 3;
+    wave.enemyKind[1] = 4;
+    wave.enemyCount = 2;
+    CHECK_FALSE(rig.fight.nextWave(wave)); // the first wave still stands
+    clearWave(rig);
+    REQUIRE(rig.fight.waveCleared());
+    for (int i = 0; i < 100; ++i) rig.tick(); // held: the host may wait before it brings the next wave in
+    CHECK(rig.fight.phase() == ArenaPhase::Fighting);
+    CHECK(rig.fight.waveCleared());
+    CHECK(rig.count(ArenaEventType::Victory) == 0);
+    CHECK(rig.fight.hp() > 0);
+    REQUIRE(rig.fight.nextWave(wave));
+    CHECK(rig.fight.wavesHeld() == 0);
+    CHECK_FALSE(rig.fight.waveCleared());
+    CHECK_FALSE(rig.fight.nextWave(wave)); // none held back, and they stand
+    REQUIRE(rig.fight.enemyCount() == 2);
+    for (std::size_t i = 0; i < 2; ++i) {
+        CAPTURE(i);
+        CHECK(rig.fight.enemyAlive(i));
+        CHECK(rig.fight.enemyHp(i) == 20);
+        CHECK(rig.fight.def().enemyKind[i] == wave.enemyKind[i]);
+        const Vec2 at = rig.fight.enemyStart(i); // spawnDistance from where the player stands (the rig's body)
+        const float dx = at.x - rig.bodies.player.x, dy = at.y - rig.bodies.player.y;
+        CHECK(std::sqrt(dx * dx + dy * dy) == doctest::Approx(rig.def.spawnDistance).epsilon(0.01));
+    }
+    CHECK_FALSE(rig.fight.enemyAlive(2));
+    CHECK(rig.fight.hp() > 0); // the player carries on
+    clearWave(rig);
+    CHECK(rig.fight.phase() == ArenaPhase::Victory); // the last wave down: the fight is won
+    CHECK(rig.count(ArenaEventType::Victory) == 1);
+}
+
+TEST_CASE("arena waves: restart puts the first wave back and holds the waves back again") {
+    Rig rig(ruleFighter(), {weakKind(20)});
+    const Vec2 start = rig.fight.enemyStart(0);
+    rig.fight.setWavesHeld(2);
+    clearWave(rig);
+    REQUIRE(rig.fight.waveCleared());
+    ArenaDef wave = rig.def;
+    for (std::size_t i = 0; i < 3; ++i) wave.enemies[i] = weakKind(77);
+    wave.enemyCount = 3;
+    REQUIRE(rig.fight.nextWave(wave));
+    CHECK(rig.fight.wavesHeld() == 1);
+    CHECK(rig.fight.enemyHp(2) == 77);
+    rig.fight.restart(rig.def); // the host hands the first wave's kinds back
+    CHECK(rig.fight.phase() == ArenaPhase::Fighting);
+    CHECK(rig.fight.wavesHeld() == 2);
+    CHECK(rig.fight.enemyCount() == 1);
+    CHECK(rig.fight.enemyHp(0) == 20);
+    CHECK_FALSE(rig.fight.enemyAlive(1));
+    CHECK(rig.fight.enemyStart(0).x == doctest::Approx(start.x));
+    CHECK(rig.fight.enemyStart(0).y == doctest::Approx(start.y));
+    rig.fight.begin(rig.def, ArenaRing{Vec2{0.f, 0.f}, 30.f}, Vec2{0.f, 0.f}, Vec2{1.f, 0.f}, 1);
+    CHECK(rig.fight.wavesHeld() == 0); // a new fight holds none
+}
+
+TEST_CASE("arena waves: a rule's win wins the fight whatever is held back; nextWave allocates nothing") {
+    Rig ruled(ruleFighter(), {dummyKind()});
+    ruled.fight.setWavesHeld(3);
+    REQUIRE(ruled.fight.ruleEnd(true));
+    CHECK(ruled.fight.wavesHeld() == 0);
+    ruled.tick();
+    CHECK(ruled.fight.phase() == ArenaPhase::Victory);
+
+    Rig rig(ruleFighter(), {weakKind(20)});
+    rig.fight.setWavesHeld(1);
+    clearWave(rig);
+    REQUIRE(rig.fight.waveCleared());
+    const ArenaDef wave = rig.def;
+    const auto before = ftcore_test::allocStats().count;
+    const bool brought = rig.fight.nextWave(wave);
+    if (ftcore_test::allocHookInstalled()) CHECK(ftcore_test::allocStats().count == before);
+    CHECK(brought);
+    ArenaFight unstarted;
+    CHECK_FALSE(unstarted.waveCleared());
+    CHECK_FALSE(unstarted.nextWave(wave));
 }

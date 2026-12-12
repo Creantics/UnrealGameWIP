@@ -83,4 +83,26 @@ std::string_view lineupRefusalName(LineupRefusal refusal) {
     return "none";
 }
 
+namespace {
+std::string_view waveTrim(std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+    return s;
+}
+} // namespace
+
+std::size_t lineupWaveCount(std::string_view waves) {
+    if (waveTrim(waves).empty()) return 0;
+    std::size_t n = 1;
+    for (const char c : waves) n += c == ';' ? 1u : 0u;
+    return n;
+}
+
+std::string_view lineupWave(std::string_view waves, std::size_t k) {
+    if (k >= lineupWaveCount(waves)) return {};
+    for (std::size_t i = 0; i < k; ++i) waves.remove_prefix(waves.find(';') + 1);
+    const std::size_t end = waves.find(';');
+    return waveTrim(end == std::string_view::npos ? waves : waves.substr(0, end));
+}
+
 } // namespace ftcore

@@ -47,4 +47,10 @@ FTCORE_API ArenaLineupPick pickArenaLineup(std::string_view stepKinds, const std
 // "none", "missing kind", "too many", "empty".
 FTCORE_API std::string_view lineupRefusalName(LineupRefusal refusal);
 
+// An arena fight's later waves as carried (Encounter.h waveIds: line-ups joined by ';'): how many (0 for an empty or
+// all-blank string), and the k-th (0-based) as a step line-up for pickArenaLineup, spaces trimmed; "" past the last.
+// No allocation.
+FTCORE_API std::size_t lineupWaveCount(std::string_view waves);
+FTCORE_API std::string_view lineupWave(std::string_view waves, std::size_t k);
+
 } // namespace ftcore

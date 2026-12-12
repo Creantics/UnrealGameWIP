@@ -110,6 +110,8 @@ inline constexpr int kMaxTier = 9;
 inline constexpr int kMaxPoise = 1000;
 // The most enemies one line-up holds (the battle HUD and stage have room for this many).
 inline constexpr std::size_t kMaxLineupEnemies = 5;
+// The most waves after the first one fight holds (`"waves"`): a line-up longer than kMaxLineupEnemies plays as waves.
+inline constexpr std::size_t kMaxFightWaves = 3;
 
 struct EncounterLineup {
     std::vector<std::uint32_t> enemies; // indices into the roster, in line-up order
@@ -133,6 +135,11 @@ struct EncounterEntry {
     // A special fight's own rule (`"rule": { "kind": "bout", "hits": 12 }`, FightRules.h): bout, hold, protect, race or
     // by_hand; kind None for a plain fight. Arena rows only.
     FightRuleDef rule{};
+    // The waves after the first (`"waves": [["brute", "brute"], ["maw_pup"]]`, arena rows only): each a line-up of
+    // 1..kMaxLineupEnemies at the row's tier, at most kMaxFightWaves. The next comes in when the last one's foes are all
+    // down; the fight is won when the last wave is. Refused on a boss fight (its script's line-up), and on a hold or a
+    // bout (their foes stay up to the end). Empty: one wave, the row's enemies.
+    std::vector<EncounterLineup> waves;
 };
 
 // A line-up no story step plays (a demo map's fight), by id.
@@ -190,6 +197,10 @@ FTCORE_API void makeEnemies(const EnemyRoster& roster, const EncounterLineup& li
 // screen reads). False, with out empty, when the line-up is empty or any index is outside the roster: such a
 // fight must not play. Allocates: at routing.
 FTCORE_API bool lineupIds(const EnemyRoster& roster, const EncounterLineup& lineup, std::string& out);
+
+// An arena fight's later waves, each as lineupIds writes it, joined by ';' ("brute,brute;maw_pup"); empty, and true,
+// for none. False, with out empty, when a wave is empty or any index is outside the roster. Allocates: at routing.
+FTCORE_API bool waveIds(const EnemyRoster& roster, const std::vector<EncounterLineup>& waves, std::string& out);
 
 // A gameplay beat's `fight` param holds its battle steps' fight ids, comma-separated, in step order
 // ("p03_f1" or "p09_f1, p09_f2"). The id of its `ordinal`-th battle step (0-based), spaces trimmed; "" when the
