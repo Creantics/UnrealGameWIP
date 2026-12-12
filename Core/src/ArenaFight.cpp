@@ -4603,6 +4603,14 @@ void ArenaFight::setEnemyHpFloor(std::size_t i, int hpFloor) {
     if (i < enemyCount_ && !special_.view.running) enemy_[i].hpFloor = std::max(0, hpFloor);
 }
 int ArenaFight::enemyHpFloor(std::size_t i) const { return i < enemyCount_ ? enemy_[i].hpFloor : 0; }
+int ArenaFight::ruleHurt(float share) {
+    if (!(share > 0.f) || phase_ != ArenaPhase::Fighting || inHook_.on || special_.view.running) return 0;
+    const float want = std::min(share, 1.f) * static_cast<float>(def_.fighter.hp);
+    const int amount = std::max(1, static_cast<int>(std::lround(want)));
+    const int before = player_.hp;
+    player_.hp = std::max(1, before - amount);
+    return before - player_.hp;
+}
 static_assert(kMaxArenaMoves <= 32, "a move mask holds one bit per move");
 void ArenaFight::setEnemyMoveMask(std::size_t i, std::uint32_t mask) {
     if (i < enemyCount_ && !special_.view.running) enemy_[i].moveMask = mask;

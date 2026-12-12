@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "id": "403_f1",
+  "hp": 4400,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "moves": [
+    {
+      "id": "smile",
+      "counter": "guard",
+      "tell": 1.4,
+      "window": 0.45,
+      "recover": 1.0,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "hold",
+      "counter": "take_half",
+      "tell": 1.6,
+      "window": 1.0,
+      "recover": 1.0
+    },
+    {
+      "id": "loop",
+      "counter": "strike_on_count",
+      "tell": 2.0,
+      "window": 1.5,
+      "recover": 0.8
+    }
+  ],
+  "offer": {
+    "id": "carry",
+    "counter": "carry_together",
+    "tell": 2.0,
+    "window": 8.0,
+    "recover": 1.0
+  },
+  "phases": [
+    {
+      "moves": [
+        "hold",
+        "smile"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "hold",
+        "loop",
+        "smile"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "loop",
+        "smile"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

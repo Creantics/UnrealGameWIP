@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "107_f1",
+  "hp": 3200,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "wardLimit": 3,
+  "moves": [
+    {
+      "id": "tip",
+      "counter": "strike",
+      "tell": 1.6,
+      "window": 0.8,
+      "recover": 1.0,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "reach",
+      "counter": "guard",
+      "tell": 1.2,
+      "window": 0.4,
+      "recover": 1.0,
+      "harmsWard": true
+    },
+    {
+      "id": "smother",
+      "counter": "get_clear",
+      "tell": 1.4,
+      "window": 0.8,
+      "recover": 1.0
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "reach",
+        "tip"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "reach",
+        "smother",
+        "tip"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "smother",
+        "reach",
+        "tip"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

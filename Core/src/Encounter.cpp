@@ -458,7 +458,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss"}, warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -504,6 +504,19 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                 e.hasThen = true;
                 e.thenCombat = next;
             }
+        }
+        const JsonValue boss = j["boss"];
+        if (!boss.isAbsent()) {
+            bool idOk = boss.isString() && !boss.string().empty() && boss.string().size() <= 15;
+            if (idOk)
+                for (const char c : boss.string())
+                    idOk = idOk && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
+            if (!idOk)
+                errors.push_back(path + ".boss: expected a boss script id of a-z, 0-9 and _, up to 15 characters");
+            else if (e.combat != CombatKind::Arena)
+                errors.push_back(path + ".boss: only an arena fight (\"combat\": \"arena\") plays a boss script");
+            else
+                e.boss = encStr(boss.string());
         }
         if (beat >= 0 && !e.scene.empty() && table.findEntry(e.scene, e.beat, e.step))
             errors.push_back(path + ": duplicate entry for " + e.scene + " beat " + std::to_string(e.beat) + " step " +

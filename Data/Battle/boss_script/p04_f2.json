@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "id": "p04_f2",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "wardLimit": 5,
+  "moves": [
+    {
+      "id": "swoop",
+      "counter": "guard",
+      "tell": 1.4,
+      "window": 0.4,
+      "recover": 1.0,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "lash",
+      "counter": "dodge",
+      "tell": 0.9,
+      "window": 0.35,
+      "recover": 1.2
+    },
+    {
+      "id": "lull",
+      "counter": "strike_on_count",
+      "tell": 2.0,
+      "window": 1.5,
+      "recover": 0.8
+    },
+    {
+      "id": "snatch",
+      "counter": "take_half",
+      "tell": 1.2,
+      "window": 1.0,
+      "recover": 1.0,
+      "harmsWard": true
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "swoop",
+        "lash",
+        "snatch"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "swoop",
+        "lull",
+        "snatch"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "swoop",
+        "lash",
+        "lull",
+        "snatch"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "holdSeconds": 30
+  }
+}

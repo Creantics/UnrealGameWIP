@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "id": "p06_f1",
+  "hp": 2800,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "inspect",
+      "counter": "listen",
+      "tell": 1.6,
+      "window": 1.0,
+      "recover": 1.0,
+      "unlocksOnCounter": true
+    },
+    {
+      "id": "ruler",
+      "counter": "guard",
+      "tell": 1.2,
+      "window": 0.4,
+      "recover": 1.0
+    },
+    {
+      "id": "bell",
+      "counter": "dodge",
+      "tell": 1.0,
+      "window": 0.4,
+      "recover": 1.0
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "ruler",
+        "inspect"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "ruler",
+        "bell",
+        "inspect"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "bell",
+        "inspect"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

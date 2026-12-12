@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "310_f1",
+  "hp": 4000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "moves": [
+    {
+      "id": "mimic",
+      "counter": "guard",
+      "tell": 1.2,
+      "window": 0.45,
+      "recover": 1.0,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "cast",
+      "counter": "dodge",
+      "tell": 1.0,
+      "window": 0.4,
+      "recover": 1.0
+    },
+    {
+      "id": "lead",
+      "counter": "strike",
+      "tell": 1.3,
+      "window": 0.6,
+      "recover": 1.0
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "mimic",
+        "cast"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "mimic",
+        "lead"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "cast",
+        "lead",
+        "mimic"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "repeatPunish": true
+  }
+}

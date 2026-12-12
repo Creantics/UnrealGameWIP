@@ -126,6 +126,9 @@ struct EncounterEntry {
     // arena win as its checkpoint (FightRoute.h fightStageAfter). A world final or the game's final.
     bool hasThen = false;
     CombatKind thenCombat = CombatKind::Beat;
+    // The boss script this arena fight plays (`"boss": "<id>"`: Data/Battle/boss_script/<id>.json, BossScript.h);
+    // empty: a fight with no boss script. An id of a-z, 0-9 and _, up to 15 characters.
+    std::string boss;
 };
 
 // A line-up no story step plays (a demo map's fight), by id.

@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "id": "f04_f1",
+  "hp": 5200,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "moves": [
+    {
+      "id": "border",
+      "counter": "dodge",
+      "tell": 1.02,
+      "window": 0.4,
+      "recover": 0.85,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "balloon",
+      "counter": "get_clear",
+      "tell": 1.19,
+      "window": 0.8,
+      "recover": 0.85
+    },
+    {
+      "id": "rope",
+      "counter": "take_half",
+      "tell": 1.36,
+      "window": 1.0,
+      "recover": 0.85
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "border",
+        "balloon"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "border",
+        "balloon",
+        "rope"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "border",
+        "rope"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

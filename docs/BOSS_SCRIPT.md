@@ -67,3 +67,26 @@ with and without `needsAnswer`. `Core/tests/BossScriptFixtures.h` builds the sam
 tests check the files match them.
 
 The tuning numbers are first guesses for playtests.
+
+## A boss's own rules (`rules`, `BossRules.h`)
+
+An optional `rules` block turns on the special rules a story boss has beside its moves. Each key turns its rule on:
+
+* `unhurt` (true): a blow takes nothing from it (`damageAllowed`).
+* `survivalSeconds` 10..900: the fight's clock; when it runs out the party has lasted (`tickClock`). An unhurt boss on a clock ends by its clock: its offer waits until then.
+* `repeatPunish` (true): the lead's same move kind twice in a row is read and countered (`onLeadMove`).
+* `ringPath` `{ "radius": 2..12, "speed": 0.1..3 }`: the boss runs a ring round the centre (`ringPoint`); a counter counts only from inside it.
+* `edgeRadius` 3..15: past this distance from the centre the lead loses the exchange (`outside`).
+* `swing` `{ "period": 2..20, "topSeconds": 0.2..3 (below the period), "halfAngle": 0.1..1.6, "safeRadius": 0.5..4 }`: at its top the swing hits the lead in its sector, unless the lead is within the partner's safe ring (`swingHits`).
+* `holdSeconds` 1..120: a frame held on a toggle; the boss cannot fall until it has been held this long (`holdMet`).
+
+## The story boss run (`StoryBoss.h`)
+
+`StoryBossRun` runs a script and its rules beside the boss's arena body, on the fight's clock. An arena encounter row names the script with `"boss": "<id>"` (`Data/Battle/boss_script/<id>.json`). Each tick the host passes the fight time, the boss's arena hp, the lead's, the partner's and the centre's positions, the lead's move kind and the counters its input gave. It reads back:
+
+* the hp floor for the boss's body: its whole hp while it is unhurt on a clock, 1 until the script is over, then 0;
+* the hits the lead takes (a landed move, or a rule's), which the host turns into `ArenaFight::ruleHurt` (never the last hp);
+* the ring point, and each rule's first act (`newlySeen`);
+* the marks for a boss whose special lives in its moves: its weak point opened, its ward threatened, its offer answered, its last phase.
+
+With autoplay, every window is countered. In play, guard, dodge and strike need the lead's input; the counters with no button of their own are taken for the lead.

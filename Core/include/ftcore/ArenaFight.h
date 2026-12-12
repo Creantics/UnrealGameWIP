@@ -1428,6 +1428,10 @@ public:
     // take it lower takes it to hpFloor (the event's amount is what it lost), so the enemy stays alive. A floor never
     // raises hp: at or below it, a blow takes nothing.
     FTCORE_API void setEnemyHpFloor(std::size_t i, int hpFloor);
+    // A story boss rule's hit on the lead (StoryBoss.h leadHits): `share` (0..1) of the lead's max hp, at least 1, and
+    // never the last hp: a rule wears the lead down, the fight's own blows end it. Nothing before begin, after the end,
+    // inside a hook or while a special plays. Returns the hp taken.
+    FTCORE_API int ruleHurt(float share);
     FTCORE_API int enemyHpFloor(std::size_t i) const;
     // Enemy i's picks may begin only the moves whose bit is set in `mask` (bit m: move m; every bit set, the
     // default). A move with its bit clear counts as one with weight 0 for the pick: never begun by it, and no band to

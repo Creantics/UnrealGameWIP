@@ -27,6 +27,7 @@
 // updates queue their events; update(now) plays everything due and returns them all in time order.
 // Deterministic; no allocation.
 
+#include "ftcore/BossRules.h"
 #include "ftcore/CombatInputs.h"
 #include "ftcore/StateHash.h"
 #include "ftcore/WeakPointLock.h"
@@ -120,6 +121,7 @@ struct BossScriptDef {
     // A retry after a defeat starts at the phase the boss had reached (FightSession's phase checkpoint), not at
     // the fight's start. Off by default: per boss, in its data.
     bool checkpointAtPhase = false;
+    BossRulesDef rules{}; // the boss's own rules beside its moves (BossRules.h): optional `rules` block
 
     std::string_view id() const { return std::string_view(idChars.data()); }
     void setId(std::string_view id) {
@@ -158,6 +160,7 @@ inline bool bossMoveOk(const BossMoveDef& m, float maxWindow) {
 // than Shared); a ward only with a move that
 // harms it.
 inline bool validBossScript(const BossScriptDef& d) {
+    if (!validBossRules(d.rules)) return false;
     using detail::bossIn;
     if (!detail::bossIdOk(d.id())) return false;
     if (d.hp < 1 || d.hp > 100000 || !bossIn(d.critMultiplier, 1.0f, 4.0f) || !bossIn(d.restSeconds, 0.0f, 10.0f))

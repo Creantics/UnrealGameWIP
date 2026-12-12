@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "id": "409_f1",
+  "hp": 6000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "shared_blow"
+    ],
+    "openSeconds": 3.0
+  },
+  "moves": [
+    {
+      "id": "hymn",
+      "counter": "guard",
+      "tell": 1.6,
+      "window": 0.45,
+      "recover": 1.0,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "cantor",
+      "counter": "dodge",
+      "tell": 1.1,
+      "window": 0.4,
+      "recover": 1.0
+    },
+    {
+      "id": "unison",
+      "counter": "take_half",
+      "tell": 1.8,
+      "window": 1.0,
+      "recover": 1.0
+    },
+    {
+      "id": "rest",
+      "counter": "strike_on_count",
+      "tell": 2.0,
+      "window": 1.5,
+      "recover": 0.8
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "hymn",
+        "cantor"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "hymn",
+        "cantor",
+        "rest"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "hymn",
+        "unison",
+        "rest"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

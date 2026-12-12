@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "id": "312_f1",
+  "hp": 4600,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "clause": 1,
+    "openSeconds": 3.0
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "kneel",
+      "counter": "listen",
+      "tell": 1.8,
+      "window": 1.2,
+      "recover": 1.0,
+      "unlocksOnCounter": true
+    },
+    {
+      "id": "plate",
+      "counter": "guard",
+      "tell": 1.2,
+      "window": 0.45,
+      "recover": 1.0
+    },
+    {
+      "id": "tape",
+      "counter": "dodge",
+      "tell": 1.0,
+      "window": 0.4,
+      "recover": 1.0
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "plate",
+        "kneel"
+      ]
+    },
+    {
+      "enterAt": 0.66,
+      "moves": [
+        "plate",
+        "tape",
+        "kneel"
+      ]
+    },
+    {
+      "enterAt": 0.33,
+      "moves": [
+        "tape",
+        "plate",
+        "kneel"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true
+}

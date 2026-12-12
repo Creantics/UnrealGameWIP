@@ -10692,3 +10692,22 @@ TEST_CASE("arena host mirror: seeds 1-20, pups, pups and the lead, circles mixed
             CHECK(wall <= 1e-5f);
         }
 }
+
+TEST_CASE("arena ruleHurt: a boss rule's hit takes a share of the lead's hp, never the last") {
+    const ArenaFighter f = ruleFighter();
+    Rig rig(f, {dummyKind()});
+    REQUIRE(rig.fight.phase() == ArenaPhase::Fighting);
+    const int full = rig.fight.hp();
+    const int took = rig.fight.ruleHurt(0.1f);
+    CHECK(took == std::max(1, static_cast<int>(std::lround(0.1f * static_cast<float>(f.hp)))));
+    CHECK(rig.fight.hp() == full - took);
+    for (int i = 0; i < 40; ++i) rig.fight.ruleHurt(0.5f);
+    CHECK(rig.fight.hp() == 1);
+    CHECK(rig.fight.ruleHurt(0.5f) == 0);
+    CHECK(rig.fight.phase() == ArenaPhase::Fighting);
+    CHECK(rig.fight.ruleHurt(0.f) == 0);
+    CHECK(rig.fight.ruleHurt(-1.f) == 0);
+    CHECK(rig.fight.ruleHurt(std::numeric_limits<float>::quiet_NaN()) == 0);
+    ArenaFight unstarted;
+    CHECK(unstarted.ruleHurt(0.5f) == 0);
+}

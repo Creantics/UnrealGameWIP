@@ -1077,6 +1077,51 @@ void bsMove(JsonValue m, const std::string& path, float maxWindow, BossMoveDef& 
     out.resourceOnCounter = static_cast<std::int8_t>(counter);
 }
 
+// The optional `rules` block (BossRules.h): each key turns its rule on, with that rule's numbers.
+//   "rules": { "unhurt": true, "survivalSeconds": 240, "repeatPunish": true,
+//              "ringPath": { "radius": 5, "speed": 0.8 }, "edgeRadius": 6,
+//              "swing": { "period": 6, "topSeconds": 1, "halfAngle": 0.6, "safeRadius": 1.5 }, "holdSeconds": 30 }
+void bsRules(JsonValue r, BossRulesDef& out, std::vector<std::string>& errors, std::vector<std::string>* warnings) {
+    if (!abObject(r, "rules", false, errors)) return;
+    abUnknownKeys(r, "rules", {"unhurt", "survivalSeconds", "repeatPunish", "ringPath", "edgeRadius", "swing", "holdSeconds"},
+                  {}, warnings);
+    const auto on = [&out](BossRule k) { out.mask = static_cast<std::uint8_t>(out.mask | bossRuleBit(k)); };
+    bool unhurt = false;
+    bool repeat = false;
+    abBool(r, "unhurt", unhurt, "rules", errors);
+    abBool(r, "repeatPunish", repeat, "rules", errors);
+    if (unhurt) on(BossRule::Unhurt);
+    if (repeat) on(BossRule::RepeatPunish);
+    if (r.has("survivalSeconds")) {
+        abNum(r, "survivalSeconds", out.survivalSeconds, 10.0, 900.0, true, "rules", errors);
+        on(BossRule::SurvivalClock);
+    }
+    if (r.has("edgeRadius")) {
+        abNum(r, "edgeRadius", out.edgeRadius, 3.0, 15.0, true, "rules", errors);
+        on(BossRule::EdgeOut);
+    }
+    if (r.has("holdSeconds")) {
+        abNum(r, "holdSeconds", out.holdSeconds, 1.0, 120.0, true, "rules", errors);
+        on(BossRule::HoldToggle);
+    }
+    if (const JsonValue ring = r["ringPath"]; abObject(ring, "rules.ringPath", false, errors)) {
+        abUnknownKeys(ring, "rules.ringPath", {"radius", "speed"}, {}, warnings);
+        abNum(ring, "radius", out.ringRadius, 2.0, 12.0, true, "rules.ringPath", errors);
+        abNum(ring, "speed", out.ringSpeed, 0.1, 3.0, true, "rules.ringPath", errors);
+        on(BossRule::RingPath);
+    }
+    if (const JsonValue sw = r["swing"]; abObject(sw, "rules.swing", false, errors)) {
+        abUnknownKeys(sw, "rules.swing", {"period", "topSeconds", "halfAngle", "safeRadius"}, {}, warnings);
+        abNum(sw, "period", out.swingPeriod, 2.0, 20.0, true, "rules.swing", errors);
+        abNum(sw, "topSeconds", out.swingTopSeconds, 0.2, 3.0, true, "rules.swing", errors);
+        abNum(sw, "halfAngle", out.swingHalfAngle, 0.1, 1.6, true, "rules.swing", errors);
+        abNum(sw, "safeRadius", out.safeRadius, 0.5, 4.0, true, "rules.swing", errors);
+        if (out.swingPeriod > 0.0f && !(out.swingTopSeconds < out.swingPeriod))
+            errors.push_back("rules.swing.topSeconds: expected below the period");
+        on(BossRule::SwingHazard);
+    }
+}
+
 } // namespace
 
 bool importBossScript(std::string_view json, BossScriptDef& out, std::string* error,
@@ -1095,9 +1140,10 @@ bool importBossScript(std::string_view json, BossScriptDef& out, std::string* er
             errors.push_back("version: expected 1");
         abUnknownKeys(root, "",
                       {"version", "id", "hp", "gauge", "resourceMax", "resourceStart", "wardLimit", "critMultiplier",
-                       "restSeconds", "lock", "key", "moves", "offer", "phases", "checkpointAtPhase"},
+                       "restSeconds", "lock", "key", "moves", "offer", "phases", "checkpointAtPhase", "rules"},
                       {}, warnings);
         abBool(root, "checkpointAtPhase", out.checkpointAtPhase, "", errors);
+        bsRules(root["rules"], out.rules, errors, warnings);
         const JsonValue id = root["id"];
         if (!id.isString() || !abId(id.string(), kBossIdCapacity - 1))
             errors.push_back("id: expected an id of a-z, 0-9 and _, up to " + std::to_string(kBossIdCapacity - 1) +
