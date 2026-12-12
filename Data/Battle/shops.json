@@ -1,4 +1,9 @@
 {
   "version": 1,
-  "default": ["bandage_roll", "field_kit", "shared_rations", "energy_bar", "trail_mix", "wake_bell"]
+  "default": ["bandage_roll", "field_kit", "shared_rations", "energy_bar", "trail_mix", "wake_bell"],
+  "worlds": {
+    "solhaven": ["bandage_roll", "shared_rations", "trail_mix", "wake_bell"],
+    "lattice": ["field_kit", "energy_bar", "bandage_roll", "wake_bell"],
+    "unwritten": ["bandage_roll", "field_kit", "wake_bell"]
+  }
 }

@@ -140,6 +140,9 @@ struct EncounterEntry {
     // down; the fight is won when the last wave is. Refused on a boss fight (its script's line-up), and on a hold or a
     // bout (their foes stay up to the end). Empty: one wave, the row's enemies.
     std::vector<EncounterLineup> waves;
+    // An Unwritten offer in this fight (`"hallucination": true`, arena rows only; Hallucination.h): one offer of the
+    // active lead's tragedies may open while it plays. false: none.
+    bool hallucination = false;
 };
 
 // A line-up no story step plays (a demo map's fight), by id.

@@ -24,8 +24,9 @@
 //
 // Data/Battle/shops.json (ids only):
 //   { "version": 1, "default": [ "bandage_roll", "field_kit", "wake_bell" ] }
-//   `default` is the stock of the shop: 1..kMaxShopStock distinct item ids, each one in
-//   Data/Battle/items.json (an unknown id is an error). Unknown keys are warnings.
+//   `default` is the stock of a shop with no list of its own: 1..kMaxShopStock distinct item ids, each one in
+//   Data/Battle/items.json (an unknown id is an error). `worlds` (optional) gives a world its own shop:
+//   { "worlds": { "lattice": [ "energy_bar", "field_kit" ] } }, each list as `default`. Unknown keys are warnings.
 
 #include "ftcore/Api.h"
 #include "ftcore/Inventory.h"
@@ -73,6 +74,11 @@ FTCORE_API ShopResult sell(PartyProgress& progress, const ItemTable& items, std:
 
 // On failure `out` is empty and *error lists each problem with its path, one per line. Item ids
 // are resolved against `items`.
+// The stock of `world`'s shop: its list under "worlds" when it has one, else "default". Every list in the file is
+// checked either way (an empty `world` reads "default").
+FTCORE_API bool importWorldShopStock(std::string_view json, const ItemTable& items, std::string_view world, ShopStock& out,
+                                     std::string* error = nullptr, std::vector<std::string>* warnings = nullptr);
+// importWorldShopStock with no world: the "default" stock.
 FTCORE_API bool importShopStock(std::string_view json, const ItemTable& items, ShopStock& out, std::string* error = nullptr,
                                 std::vector<std::string>* warnings = nullptr);
 

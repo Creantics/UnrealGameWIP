@@ -68,6 +68,7 @@ add_library(ftcore STATIC
     src/FieldGoals.cpp
     src/SetPieces.cpp
     src/FieldPatrols.cpp
+    src/ArenaRewards.cpp
     src/WorldLayout.cpp
     src/SceneStart.cpp
     src/Crowd.cpp
@@ -446,6 +447,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_set_pieces.cpp
         tests/test_world_states.cpp
         tests/test_field_patrols.cpp
+        tests/test_arena_rewards.cpp
         tests/test_world_layout.cpp
         tests/test_terrain.cpp
         tests/test_massing_plan.cpp

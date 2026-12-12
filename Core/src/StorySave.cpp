@@ -153,6 +153,15 @@ std::string encodeStorySave(const StorySave& save) {
         appendQuoted(out, sc.seenHex);
         out += '}';
     }
+    if (save.hasLicence) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        out += ",\"licence\":\"";
+        for (const std::uint8_t b : save.licence) {
+            out += kHex[b >> 4];
+            out += kHex[b & 15];
+        }
+        out += '"';
+    }
     out += '}';
     return out;
 }
@@ -273,6 +282,36 @@ bool decodeStorySave(std::string_view text, StorySave& out, std::string* error) 
         } else {
             result.scaresDropped = true;
             result.scaresProblem = std::move(problem);
+        }
+    }
+    const JsonValue licence = root["licence"];
+    if (!licence.isAbsent()) {
+        const auto readLicence = [&](LicenceSaveBytes& bytes) -> std::string {
+            if (!licence.isString() || licence.string().size() != kLicenceSaveBytes * 2)
+                return "save: \"licence\" is not 18 hexadecimal digits";
+            const std::string_view hex = licence.string();
+            const auto digit = [](char c) {
+                return c <= '9' ? c - '0' : c <= 'F' ? c - 'A' + 10 : c - 'a' + 10;
+            };
+            for (std::size_t i = 0; i < kLicenceSaveBytes; ++i) {
+                if (!isHexDigit(hex[2 * i]) || !isHexDigit(hex[2 * i + 1]))
+                    return "save: \"licence\" is not 18 hexadecimal digits";
+                bytes[i] = static_cast<std::uint8_t>(digit(hex[2 * i]) * 16 + digit(hex[2 * i + 1]));
+            }
+            BriefId brief = BriefId::Count;
+            LicenceRating parsed;
+            if (!decodeLicence(bytes, brief, parsed))
+                return "save: \"licence\" is of another version, or holds a bad Brief, xp or spend";
+            return {};
+        };
+        LicenceSaveBytes bytes{};
+        std::string problem = readLicence(bytes);
+        if (problem.empty()) {
+            result.licence = bytes;
+            result.hasLicence = true;
+        } else {
+            result.licenceDropped = true;
+            result.licenceProblem = std::move(problem);
         }
     }
     const JsonValue party = root["party"];

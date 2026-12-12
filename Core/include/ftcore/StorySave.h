@@ -14,6 +14,7 @@
 // capture and apply allocate (they copy text): call them on save and load, not per frame.
 
 #include "ftcore/Api.h"
+#include "ftcore/LicenceRating.h"
 #include "ftcore/Progression.h"
 #include "ftcore/ScarePacer.h"
 #include "ftcore/StoryDatabase.h"
@@ -57,6 +58,12 @@ struct StorySave {
     // for the owner's warning log.
     bool scaresDropped = false;
     std::string scaresProblem;
+    // The Lattice lead's licence (LicenceRating.h encodeLicence: Brief, xp, spends); the owner fills it.
+    LicenceSaveBytes licence{};
+    bool hasLicence = false; // the save holds a licence (false for a save from before it: a fresh licence)
+    // Decoding only, as for "scares": a malformed licence was dropped (a fresh licence), and the rest loaded.
+    bool licenceDropped = false;
+    std::string licenceProblem;
 };
 
 struct StoryLoadReport {
@@ -89,6 +96,9 @@ FTCORE_API bool applyStory(const StorySave& save, StoryRunner& runner, StoryLoad
 // "lastKind":"scene","seen":"02"}. ring lists the slots 0..count-1 in slot order; lastKind is "none" before any
 // scare; a missing version reads as 1. A malformed "scares" (ScarePacer::load's checks) or one of another version
 // does not refuse the save: it is dropped (scaresDropped, scaresProblem) and everything else loads.
+// "licence" is optional (hasLicence): the 9 bytes of encodeLicence as 18 lowercase hex digits, e.g.
+// "010500000000000000" (version 1, no Brief, xp 0). One that isn't 18 hex digits or that decodeLicence refuses does
+// not refuse the save: it is dropped (licenceDropped, licenceProblem) and everything else loads.
 
 // UTF-8 JSON text for the save.
 FTCORE_API std::string encodeStorySave(const StorySave& save);

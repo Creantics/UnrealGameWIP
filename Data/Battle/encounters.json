@@ -77,7 +77,7 @@
     { "scene": "303", "fight": "303_f1", "tier": 0, "combat": "arena", "rule": { "kind": "bout", "hits": 12 }, "enemies": ["brute"] },
     { "scene": "303", "fight": "303_f2", "tier": 0, "combat": "arena", "rule": { "kind": "hold", "seconds": 60 }, "enemies": ["maw_pup", "brute", "maw_pup", "brute", "maw_pup"] },
     { "scene": "303", "fight": "303_f3", "tier": 0, "combat": "arena", "boss": "303_f3", "enemies": ["brute"] },
-    { "scene": "305", "fight": "305_f1", "tier": 0, "combat": "arena", "enemies": ["breaker", "spitter"] },
+    { "scene": "305", "fight": "305_f1", "tier": 0, "combat": "arena", "enemies": ["breaker", "spitter"], "hallucination": true },
     { "scene": "307", "fight": "307_f1", "tier": 0, "combat": "arena", "rule": { "kind": "by_hand" }, "enemies": ["brute", "brute", "brute", "brute"] },
     { "scene": "308", "fight": "308_f1", "tier": 0, "combat": "arena", "boss": "308_f1", "enemies": ["brute", "brute"] },
     { "scene": "310", "fight": "310_f1", "tier": 0, "combat": "arena", "boss": "310_f1", "enemies": ["kite_boss"] },

@@ -458,7 +458,9 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss", "rule", "waves"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then", "boss", "rule", "waves",
+                                   "hallucination"},
+                       warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -562,6 +564,15 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                         e.waves.push_back(std::move(l));
                 }
             }
+        }
+        const JsonValue hallucination = j["hallucination"];
+        if (!hallucination.isAbsent()) {
+            if (!hallucination.isBool())
+                errors.push_back(path + ".hallucination: expected true or false");
+            else if (hallucination.boolean() && e.combat != CombatKind::Arena)
+                errors.push_back(path + ".hallucination: only an arena fight (\"combat\": \"arena\") opens an offer");
+            else
+                e.hallucination = hallucination.boolean();
         }
         if (beat >= 0 && !e.scene.empty() && table.findEntry(e.scene, e.beat, e.step))
             errors.push_back(path + ": duplicate entry for " + e.scene + " beat " + std::to_string(e.beat) + " step " +

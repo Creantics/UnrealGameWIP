@@ -60,8 +60,31 @@ ShopResult sell(PartyProgress& progress, const ItemTable& items, std::string_vie
     return ShopResult::Ok;
 }
 
-bool importShopStock(std::string_view json, const ItemTable& items, ShopStock& out, std::string* error,
-                     std::vector<std::string>* warnings) {
+namespace {
+
+// One list of item ids at `path` into `stock`.
+void readStockList(JsonValue list, const std::string& path, const ItemTable& items, ShopStock& stock,
+                   std::vector<std::string>& errors) {
+    if (!list.isArray() || list.size() == 0 || list.size() > kMaxShopStock)
+        errors.push_back(path + ": expected an array of 1.." + std::to_string(kMaxShopStock) + " item ids");
+    for (std::uint32_t i = 0; i < list.size() && list.isArray(); ++i) {
+        const JsonValue entry = list[i];
+        const std::string at = path + "[" + std::to_string(i) + "]";
+        if (!entry.isString() || !validItemId(entry.string()))
+            errors.push_back(at + ": expected an item id (lower-case letters, digits and _)");
+        else if (!items.find(entry.string()))
+            errors.push_back(at + ": unknown item \"" + std::string(entry.string()) + "\"");
+        else if (stock.contains(entry.string()))
+            errors.push_back(at + ": duplicate \"" + std::string(entry.string()) + "\"");
+        else
+            stock.add(entry.string()); // a full stock was already reported
+    }
+}
+
+} // namespace
+
+bool importWorldShopStock(std::string_view json, const ItemTable& items, std::string_view world, ShopStock& out,
+                          std::string* error, std::vector<std::string>* warnings) {
     out = ShopStock{};
     std::vector<std::string> errors;
     JsonDocument doc;
@@ -80,29 +103,35 @@ bool importShopStock(std::string_view json, const ItemTable& items, ShopStock& o
     if (warnings) {
         for (std::uint32_t k = 0; k < root.size(); ++k) {
             const std::string_view key = root.key(k);
-            if (key != "version" && key != "default") warnings->push_back("unknown key: " + std::string(key));
+            if (key != "version" && key != "default" && key != "worlds")
+                warnings->push_back("unknown key: " + std::string(key));
         }
     }
 
-    const JsonValue list = root["default"];
-    if (!list.isArray() || list.size() == 0 || list.size() > kMaxShopStock)
-        errors.push_back("default: expected an array of 1.." + std::to_string(kMaxShopStock) + " item ids");
     ShopStock stock;
-    for (std::uint32_t i = 0; i < list.size() && list.isArray(); ++i) {
-        const JsonValue entry = list[i];
-        const std::string path = "default[" + std::to_string(i) + "]";
-        if (!entry.isString() || !validItemId(entry.string()))
-            errors.push_back(path + ": expected an item id (lower-case letters, digits and _)");
-        else if (!items.find(entry.string()))
-            errors.push_back(path + ": unknown item \"" + std::string(entry.string()) + "\"");
-        else if (stock.contains(entry.string()))
-            errors.push_back(path + ": duplicate \"" + std::string(entry.string()) + "\"");
-        else
-            stock.add(entry.string()); // a full stock was already reported
+    readStockList(root["default"], "default", items, stock, errors);
+    const JsonValue worlds = root["worlds"];
+    if (!worlds.isAbsent() && !worlds.isObject()) errors.push_back("worlds: expected an object of world id -> item ids");
+    // Every world's list is checked, whichever is asked for, so a bad one never waits for its own world to load.
+    ShopStock own;
+    bool hasOwn = false;
+    for (std::uint32_t k = 0; k < worlds.size() && worlds.isObject(); ++k) {
+        const std::string_view key = worlds.key(k);
+        ShopStock each;
+        readStockList(worlds[key], "worlds." + std::string(key), items, each, errors);
+        if (key == world && !world.empty()) {
+            own = each;
+            hasOwn = true;
+        }
     }
     if (!shopFinish(errors, error)) return false;
-    out = stock;
+    out = hasOwn ? own : stock;
     return true;
+}
+
+bool importShopStock(std::string_view json, const ItemTable& items, ShopStock& out, std::string* error,
+                     std::vector<std::string>* warnings) {
+    return importWorldShopStock(json, items, std::string_view(), out, error, warnings);
 }
 
 } // namespace ftcore
