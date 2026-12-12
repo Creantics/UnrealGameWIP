@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "party skiff (the Unwritten): slow and loose off its channel, steady along it",
+  "drive": {
+    "wheelbase": 300, "maxSteer": 22, "steerRate": 90, "returnRate": 120, "steerFadeSpeed": 900,
+    "engineAccel": 220, "brakeDecel": 300, "reverseAccel": 120, "reverseKmh": 6, "speedCapKmh": 18,
+    "governorDecel": 300, "rollDrag": 60, "airDrag": 0.0002, "restSpeed": 10,
+    "gripLat": 300, "handbrakeGrip": 0.6, "handbrakeYaw": 1.0, "handbrakeDecel": 200,
+    "restitution": 0.3, "scrape": 0.4, "kerbMax": 0, "kerbLoss": 0, "substep": 0.008333333,
+    "guideKmh": 36, "latchDistance": 200, "latchAngle": 35, "guideTurn": 45, "guidePull": 120
+  }
+}

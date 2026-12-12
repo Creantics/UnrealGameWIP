@@ -307,6 +307,12 @@ public:
     FTCORE_API bool add(const WaterBody& body);
     // clear() resets the bodies only; clearExits() the ways out. A state switch refills both.
     void clear() { count_ = 0; }
+    // Takes the last body added away (a story set piece's water once it ends); false when there is none.
+    bool popBody() {
+        if (count_ == 0) return false;
+        --count_;
+        return true;
+    }
     void clearExits() { exitCount_ = 0; }
     // Empty again: no bodies, no ways out, no waves. A long-lived set (a static, the subsystem's) is reset, not
     // replaced by a temporary.

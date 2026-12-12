@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "pieces": [
+    { "scene": "214", "beat": 5, "step": 0, "kind": "swim", "distance": 40, "radius": 3,
+      "water": { "halfWidth": 15, "depth": 2, "level": { "rise": 1.5, "fromScene": "401" } } },
+    { "scene": "212", "beat": 4, "step": 0, "kind": "drive", "distance": 150, "radius": 6, "vehicle": "microvan" },
+    { "scene": "401", "beat": 14, "step": 0, "kind": "skiff", "distance": 200, "radius": 6, "vehicle": "skiff", "guide": true,
+      "water": { "halfWidth": 8, "depth": 3, "level": { "rise": 1.5, "fromScene": "401" } } },
+    { "scene": "112", "beat": 38, "step": 0, "kind": "railbike", "distance": 300, "radius": 6, "seconds": 30,
+      "vehicle": "railbike", "guide": true }
+  ]
+}

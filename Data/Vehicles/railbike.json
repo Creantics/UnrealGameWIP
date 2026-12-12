@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "rail bike with sidecar (the Lattice): quick on the rail, crawling off it",
+  "drive": {
+    "wheelbase": 160, "maxSteer": 24, "steerRate": 160, "returnRate": 260, "steerFadeSpeed": 1400,
+    "engineAccel": 480, "brakeDecel": 900, "reverseAccel": 150, "reverseKmh": 6, "speedCapKmh": 15,
+    "governorDecel": 600, "rollDrag": 30, "airDrag": 0.0001, "restSpeed": 15,
+    "gripLat": 950, "handbrakeGrip": 0.4, "handbrakeYaw": 1.2, "handbrakeDecel": 450,
+    "restitution": 0.1, "scrape": 0.6, "kerbMax": 8, "kerbLoss": 6, "substep": 0.008333333,
+    "guideKmh": 72, "latchDistance": 80, "latchAngle": 25, "guideTurn": 120, "guidePull": 200
+  }
+}

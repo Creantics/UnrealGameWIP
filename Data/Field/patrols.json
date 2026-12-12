@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "patrols": [
+    { "world": "solhaven", "scene": "110", "beat": 10, "step": 0, "enemies": ["brute", "skirmisher"] },
+    { "world": "lattice", "scene": "309", "beat": 24, "step": 0, "enemies": ["duelist", "spitter"] },
+    { "world": "unwritten", "scene": "305", "beat": 10, "step": 0, "enemies": ["breaker", "spitter"] }
+  ]
+}

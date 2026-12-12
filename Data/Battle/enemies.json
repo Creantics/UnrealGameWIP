@@ -320,6 +320,64 @@
         { "id": "flurry", "tellId": "shakes", "name": "Flurry", "targeting": "single", "power": 1.5, "notes": 5, "difficulty": 3.0,
           "hits": [ { "at": 0.8, "tell": 0.4 }, { "at": 1.1, "tell": 0.4 }, { "at": 1.4, "tell": 0.4 } ] }
       ]
+    },
+    {
+      "id": "skirmisher",
+      "name": "Skirmisher",
+      "stats": { "maxHp": 90, "attack": 13, "defense": 3, "speed": 15, "technique": 8 },
+      "reward": { "xp": 9, "gold": 5 },
+      "skills": [
+        { "id": "jab", "name": "Jab", "targeting": "single", "power": 1.0, "notes": 3, "difficulty": 1.0 },
+        { "id": "lunge", "name": "Lunge", "targeting": "single", "power": 1.3, "notes": 4, "difficulty": 2.0,
+          "hits": [ { "at": 1.0, "jumpable": true } ] }
+      ]
+    },
+    {
+      "id": "breaker",
+      "name": "Breaker",
+      "stats": { "maxHp": 260, "attack": 18, "defense": 6, "speed": 8, "technique": 8 },
+      "reward": { "xp": 20, "gold": 12 },
+      "skills": [
+        { "id": "smash", "name": "Smash", "targeting": "single", "power": 1.3, "notes": 3, "difficulty": 1.0,
+          "hits": [ { "at": 1.6, "tell": 0.4, "telegraph": 1.2 } ] },
+        { "id": "quake", "name": "Quake", "targeting": "single", "power": 1.6, "notes": 5, "difficulty": 2.5,
+          "hits": [ { "at": 0.9 }, { "at": 1.4 } ] }
+      ]
+    },
+    {
+      "id": "duelist",
+      "name": "Duelist",
+      "stats": { "maxHp": 260, "attack": 18, "defense": 6, "speed": 8, "technique": 8 },
+      "reward": { "xp": 20, "gold": 12 },
+      "skills": [
+        { "id": "riposte", "name": "Riposte", "targeting": "single", "power": 1.3, "notes": 3, "difficulty": 1.0,
+          "hits": [ { "at": 1.6, "tell": 0.4, "telegraph": 1.2 } ] },
+        { "id": "thrust", "name": "Thrust", "targeting": "single", "power": 1.6, "notes": 5, "difficulty": 2.5,
+          "hits": [ { "at": 0.9 }, { "at": 1.4 } ] }
+      ]
+    },
+    {
+      "id": "hulk",
+      "name": "Hulk",
+      "stats": { "maxHp": 260, "attack": 18, "defense": 6, "speed": 8, "technique": 8 },
+      "reward": { "xp": 20, "gold": 12 },
+      "skills": [
+        { "id": "crush", "name": "Crush", "targeting": "single", "power": 1.3, "notes": 3, "difficulty": 1.0,
+          "hits": [ { "at": 1.6, "tell": 0.4, "telegraph": 1.2 } ] },
+        { "id": "stomp", "name": "Stomp", "targeting": "single", "power": 1.6, "notes": 5, "difficulty": 2.5,
+          "hits": [ { "at": 0.9 }, { "at": 1.4 } ] }
+      ]
+    },
+    {
+      "id": "spitter",
+      "name": "Spitter",
+      "stats": { "maxHp": 90, "attack": 13, "defense": 3, "speed": 15, "technique": 8 },
+      "reward": { "xp": 9, "gold": 5 },
+      "skills": [
+        { "id": "spit", "name": "Spit", "targeting": "single", "power": 1.0, "notes": 3, "difficulty": 1.0 },
+        { "id": "spray", "name": "Spray", "targeting": "single", "power": 1.3, "notes": 4, "difficulty": 2.0,
+          "hits": [ { "at": 1.0, "jumpable": true } ] }
+      ]
     }
   ]
 }
