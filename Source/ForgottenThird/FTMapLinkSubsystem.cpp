@@ -1,4 +1,8 @@
 #include "FTMapLinkSubsystem.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/SkeletalMeshActor.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -13,6 +17,7 @@
 #include "FTExploreDirector.h"
 #include "FTGameInstance.h"
 #include "FTInputBindings.h"
+#include "FTMeshFacing.h"
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
 #include "FTText.h"
@@ -88,6 +93,7 @@ void UFTMapLinkSubsystem::Load()
 		}
 	}
 	LoadShops(Folder);
+	LoadCrowd(Folder);
 	std::string LinksText, MapsText, PlacesText;
 	if (!ReadTable(Folder, TEXT("links.csv"), LinksText) || !ReadTable(Folder, TEXT("link_maps.csv"), MapsText)
 		|| !ReadTable(Folder, TEXT("scene_places.csv"), PlacesText))
@@ -559,6 +565,7 @@ void UFTMapLinkSubsystem::TickField(AFTExploreDirector& Director, const FVector&
 void UFTMapLinkSubsystem::FieldStepBegan(AFTExploreDirector& Director)
 {
 	LayWorldStates();
+	LayCrowd();
 	ShopStepBegan();
 	if (!HasLinks())
 	{
@@ -872,4 +879,144 @@ void UFTMapLinkSubsystem::RunShopTest(AFTExploreDirector& Director)
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("Shop: test at %s's shop done: %s."), *World,
 		bBought && bSold ? TEXT("bought and sold back") : TEXT("no buy and sell went through; tried again on this world's next field step here"));
+}
+
+void UFTMapLinkSubsystem::LoadCrowd(const FString& Folder)
+{
+	std::string Text;
+	if (!ReadTable(Folder, TEXT("crowd_places.csv"), Text) || Text.empty())
+	{
+		return; // no stand-ins: the grey worlds stand empty, as before
+	}
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	std::string Error;
+	if (!GI || !ftcore::importCrowdPlaces(Text, GI->GetWorlds(), CrowdPlaces, &Error))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Crowd: %s's crowd_places.csv refused; no stand-ins: %s"), *Folder, *FT::ToFString(Error));
+		CrowdPlaces = ftcore::CrowdPlaceTable{};
+		return;
+	}
+	if (!ftcore::checkCrowdUntil(CrowdPlaces, States, &Error))
+	{
+		// A stand-in whose state is missing stays for good (crowdPlaceGone says Unknown): said once here.
+		UE_LOG(LogForgottenThird, Warning, TEXT("Crowd: %s: %s; those stand-ins never go."), *Folder, *FT::ToFString(Error));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Crowd: loaded %d stand-in places from %s."), static_cast<int32>(CrowdPlaces.places.size()), *Folder);
+}
+
+void UFTMapLinkSubsystem::LayCrowd()
+{
+	Table(); // loads the tables (the crowd with them) on first use
+	UWorld* World = GetWorld();
+	if (CrowdPlaces.empty() || !World || CrowdLaidIn.Get() == World)
+	{
+		return;
+	}
+	CrowdLaidIn = World;
+	const FString Map = CurrentMap();
+	const FTCHARToUTF8 MapUtf8(*Map);
+	const std::string_view MapName(MapUtf8.Get(), static_cast<size_t>(MapUtf8.Length()));
+	const int32 Rows = ftcore::crowdPlacesOnMap(CrowdPlaces, MapName);
+	if (Rows == 0)
+	{
+		return;
+	}
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	ftcore::MapInfo Info;
+	if (!GI || !ftcore::mapInfo(Links, GI->GetWorlds(), MapName, Info))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Crowd: %s has %d stand-in rows but no plan side (not a world's map nor in link_maps); none stood."), *Map, Rows);
+		return;
+	}
+	ftcore::WorldStateRead Read;
+	Read.flags = Flags();
+	Read.sceneReached = &UFTMapLinkSubsystem::ReadSceneReached;
+	Read.sceneCtx = GI->GetSubsystem<UFTStorySubsystem>();
+	// The figure: the test human idling where it loads, else a grey post a person's size.
+	USkeletalMesh* Skin = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/TestHuman/test_human/SkeletalMeshes/test_human"));
+	UAnimSequence* Idle = Skin ? LoadObject<UAnimSequence>(nullptr, TEXT("/Game/Characters/TestHuman/test_human/SkeletalMeshes/test_humanidle")) : nullptr;
+	UStaticMesh* Post = Skin ? nullptr : LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	const double SkinYaw = Skin ? FTMeshFacing::FacingYaw(*Skin) : 0.0;
+	static const FName kCrowdTag(TEXT("FTCrowdStandIn"));
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	int32 Stood = 0, Gone = 0, Failed = 0;
+	FString GoneWith;
+	for (const ftcore::CrowdPlace& P : CrowdPlaces.places)
+	{
+		if (P.map != MapName)
+		{
+			continue;
+		}
+		if (ftcore::crowdPlaceGone(P, States, Read) == ftcore::MapFlagState::Set)
+		{
+			++Gone;
+			const FString State = FT::ToFString(P.until);
+			if (!GoneWith.Contains(State))
+			{
+				GoneWith += (GoneWith.IsEmpty() ? TEXT("") : TEXT(", ")) + State;
+			}
+			continue;
+		}
+		const ftcore::EngineStart E = ftcore::planStartToEngine(ftcore::PlanStart{P.at[0], P.at[1], P.at[2], P.yaw}, Info.side);
+		AActor* Figure = nullptr;
+		if (Skin)
+		{
+			ASkeletalMeshActor* Body = World->SpawnActor<ASkeletalMeshActor>(FVector(E.x, E.y, E.z), FRotator(0.0, E.yaw + SkinYaw, 0.0), Params);
+			if (Body)
+			{
+				USkeletalMeshComponent* C = Body->GetSkeletalMeshComponent();
+				C->SetMobility(EComponentMobility::Movable);
+				C->SetSkeletalMesh(Skin);
+				if (Idle)
+				{
+					C->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+					C->PlayAnimation(Idle, true);
+				}
+				Figure = Body;
+			}
+		}
+		else if (Post)
+		{
+			AStaticMeshActor* Box = World->SpawnActor<AStaticMeshActor>(FVector(E.x, E.y, E.z + 87.5), FRotator(0.0, E.yaw, 0.0), Params);
+			if (Box)
+			{
+				UStaticMeshComponent* Mesh = Box->GetStaticMeshComponent();
+				Mesh->SetMobility(EComponentMobility::Movable);
+				Mesh->SetStaticMesh(Post);
+				Box->SetActorScale3D(FVector(0.5, 0.5, 1.75)); // the cylinder is 1 m across and 1 m tall, its pivot at the middle
+				Figure = Box;
+			}
+		}
+		if (!Figure)
+		{
+			++Failed;
+			continue;
+		}
+		Figure->SetActorEnableCollision(false); // stand-ins: nobody walks into them, nor do they block a route
+		Figure->Tags.Add(kCrowdTag);
+		++Stood;
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Crowd: %d stand-ins on %s (%d rows; %d gone with their state%s%s; %s)."), Stood, *Map, Rows, Gone,
+		GoneWith.IsEmpty() ? TEXT("") : TEXT(" "), *GoneWith, Failed > 0 ? *FString::Printf(TEXT("%d failed to spawn"), Failed)
+		: Skin ? TEXT("the test human") : TEXT("grey posts"));
+}
+
+int32 UFTMapLinkSubsystem::WorldIndexOfCurrentMap()
+{
+	Table(); // the link maps load with the tables
+	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	if (!GI)
+	{
+		return -1;
+	}
+	const FString Map = CurrentMap();
+	const FTCHARToUTF8 MapUtf8(*Map);
+	const std::string_view MapName(MapUtf8.Get(), static_cast<size_t>(MapUtf8.Length()));
+	ftcore::MapInfo Info;
+	if (ftcore::mapInfo(Links, GI->GetWorlds(), MapName, Info))
+	{
+		return Info.world;
+	}
+	return GI->GetWorlds().findWorld(MapName);
 }

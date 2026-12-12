@@ -18,10 +18,14 @@
 // -ShopTest (a test run): a field step on a world's shop map presses Interact at its counter's spot walk-free (the lead
 // is not moved): it opens the shop, buys the first item the party's gold covers, sells it back and leaves, each deal
 // logged. A world counts as tried once both deals go through; a refused try is made again on its next field step there.
+// Crowd stand-ins (crowd_places.csv in the same folder, ftcore/CrowdPlaces.h; row 2.12) are laid with the world states:
+// each row on the map stands one figure there (the test human idling, else a grey post) unless the state its until
+// names has come about. One line per map says how many stood ("Crowd: N stand-ins on <map> ...").
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 
+#include "ftcore/CrowdPlaces.h"
 #include "ftcore/MapLinks.h"
 #include "ftcore/ShopPlaces.h"
 #include "ftcore/WorldStates.h"
@@ -56,6 +60,9 @@ public:
 	// A field step began on this map: says where it arrived after a link, and arms the -LinkTest run.
 	void FieldStepBegan(AFTExploreDirector& Director);
 
+	// The current map's world (its place in worlds.json: a world's own or grey map, or one in link_maps), or -1.
+	int32 WorldIndexOfCurrentMap();
+
 	bool IsPickerOpen() const { return Picker.isOpen(); }
 	// The field step waits (no autoplay walk, no marker) while the stop list or the shop screen is open, an arrival is
 	// being measured, or a -LinkTest or -ShopTest run has work left here.
@@ -86,6 +93,9 @@ private:
 	ftcore::ShopDeal DealShop(AFTExploreDirector& Director);
 	void TickShop(AFTExploreDirector& Director, const FVector& PawnAt, float DeltaSeconds);
 	void RunShopTest(AFTExploreDirector& Director);
+	// The crowd stand-ins: their table (with the links, checked against the states), and this map's, once per map opened.
+	void LoadCrowd(const FString& Folder);
+	void LayCrowd();
 
 	bool bLoaded = false;
 	ftcore::MapLinkTable Links;
@@ -121,4 +131,7 @@ private:
 	bool bShopTest = false;
 	TArray<FString> ShopTestedWorlds;
 	float ShopTestWait = -1.f;
+
+	ftcore::CrowdPlaceTable CrowdPlaces;
+	TWeakObjectPtr<UWorld> CrowdLaidIn;
 };
