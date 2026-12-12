@@ -602,6 +602,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_menu_pad.cpp
         tests/test_crowd_places.cpp
         tests/test_music_placeholder.cpp
+        tests/test_scene_outfits.cpp
         tests/test_arena.cpp
         tests/test_arena_load.cpp
         tests/test_hallucination.cpp
