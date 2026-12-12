@@ -322,6 +322,16 @@ void AFTExploreCharacter::BeginPlay()
 		}
 		WearLook(PartyLooks[LeadIndex]);
 	}
+	{
+		// The party this lead plays with (a run's first check: a test copy's ini without party rows gives none).
+		FString Names;
+		for (const FFTLeadLook& Member : PartyLooks)
+		{
+			Names += (Names.IsEmpty() ? TEXT("") : TEXT(", ")) + Member.Name;
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTExploreCharacter: PartyLooks has %d (%s); the lead is %s."), PartyLooks.Num(),
+			Names.IsEmpty() ? TEXT("none") : *Names, PartyLooks.IsValidIndex(LeadIndex) ? *PartyLooks[LeadIndex].Name : TEXT("the class's own look"));
+	}
 	// The whole party's assets, loading in the background from now on, so a lead switch finds them in memory.
 	if (!PartyLooks.IsEmpty() && !FParse::Param(FCommandLine::Get(), TEXT("NoPartyHold")))
 	{

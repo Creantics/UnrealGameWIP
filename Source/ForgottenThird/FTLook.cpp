@@ -626,12 +626,30 @@ bool FTLook::PieceLeftOff(const FSoftObjectPath& Piece)
 	return ftcore::look::PieceLeftOff(FT::ToUtf8(Piece.GetAssetName()), Filter.bNoPieces, Filter.Words);
 }
 
+namespace
+{
+// True the first time a note is asked for in this process (game thread only: looks load there).
+bool FirstLookNote(const FString& Key)
+{
+	static TSet<FString> Said;
+	bool bAlready = false;
+	Said.Add(Key, &bAlready);
+	return !bAlready;
+}
+}
+
 FFTLoadedLook FTLook::LoadLook(const FFTLeadLook& Look, const TCHAR* Who)
 {
 	FFTLoadedLook Loaded;
 	Loaded.Fronts = PrepareFronts(Look, Who);
 	Loaded.Pieces = WornPiecePaths(Look, Loaded.Fronts);
-	Loaded.Body = LoadOrOwn<USkeletalMesh>(WornBodyPath(Look, Loaded.Pieces, Who), Look.Name, TEXT(""), Who);
+	const FSoftObjectPath BodyPath = WornBodyPath(Look, Loaded.Pieces, Who);
+	Loaded.Body = LoadOrOwn<USkeletalMesh>(BodyPath, Look.Name, TEXT(""), Who);
+	if (BodyPath.IsNull() && Loaded.Body && FirstLookNote(TEXT("own body ") + Look.Name))
+	{
+		// A party row with only a name (a test copy without the lead assets): the member's own stand-in body, said once.
+		UE_LOG(LogForgottenThird, Display, TEXT("%s: %s's row names no body; its own stand-in %s is worn."), Who, *Look.Name, *Loaded.Body->GetName());
+	}
 	Loaded.ClipFolder = !Look.ClipFolder.IsEmpty() || Look.Name.IsEmpty() ? Look.ClipFolder
 		: FString::Printf(TEXT("/Game/Characters/%s/Rig/Retargeted"), *Look.Name);
 	if (!Loaded.Body)
@@ -683,8 +701,17 @@ FFTLoadedLook FTLook::LoadLook(const FFTLeadLook& Look, const TCHAR* Who)
 	}
 	if (Missing > 0)
 	{
-		UE_LOG(LogForgottenThird, Warning, TEXT("%s: %d of the %d base clips weren't found for %s (retargeted ones in %s)."), Who,
-			Missing, UFTLocomotionAnimInstance::NumBaseClips, *Body.GetName(), *Loaded.ClipFolder);
+		// Warned once per body; every later look on it (a map load, a lead switch, a follower) says it at Log.
+		if (FirstLookNote(TEXT("clips ") + Body.GetName()))
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("%s: %d of the %d base clips weren't found for %s (retargeted ones in %s)."), Who,
+				Missing, UFTLocomotionAnimInstance::NumBaseClips, *Body.GetName(), *Loaded.ClipFolder);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Log, TEXT("%s: %d of the %d base clips weren't found for %s (said before)."), Who, Missing,
+				UFTLocomotionAnimInstance::NumBaseClips, *Body.GetName());
+		}
 	}
 	return Loaded;
 }

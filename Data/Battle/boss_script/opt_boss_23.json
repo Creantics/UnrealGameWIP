@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": "opt_boss_23",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "tip",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 1.33,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "lever",
+      "counter": "strike",
+      "tell": 1.33,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "thrust",
+      "counter": "strike",
+      "tell": 2.0,
+      "window": 1.33,
+      "recover": 1.5
+    },
+    {
+      "id": "heave",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.67,
+      "recover": 1.5
+    },
+    {
+      "id": "whip",
+      "counter": "dodge",
+      "tell": 2.5,
+      "window": 0.35,
+      "recover": 1.33
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "tip",
+        "lever",
+        "thrust",
+        "heave"
+      ]
+    },
+    {
+      "enterAt": 0.55,
+      "moves": [
+        "tip",
+        "whip",
+        "lever",
+        "heave"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "swing": {
+      "period": 5.0,
+      "topSeconds": 1.0,
+      "halfAngle": 0.6,
+      "safeRadius": 1.5
+    }
+  }
+}

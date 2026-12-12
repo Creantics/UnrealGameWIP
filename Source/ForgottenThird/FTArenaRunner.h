@@ -1681,6 +1681,17 @@ private:
 	FString StoryBossId;
 	bool bStoryBossOverLogged = false;
 	bool bStoryBossStarted = false;
+	// The script's weak point this fight: times unlocked, crits landed on it (the run lines of row 2.2).
+	int32 StoryBossUnlocks = 0;
+	int32 StoryBossCrits = 0;
+	// This phase's firsts already logged: 1 opened, 2 unlocked, 4 crit.
+	uint8 StoryBossPhaseLogged = 0;
+	// The autopilot keeps its blows off the boss (StoryBossOut::hold), and the seconds it has held this fight.
+	bool bStoryBossHold = false;
+	double StoryBossHeldSeconds = 0.0;
+	double StoryBossLastT = 0.0; // the fight time of the last story boss tick
+	// Blows the leads landed on the boss's body since the last story boss tick (its floor's held ones too).
+	int32 StoryBossBlows = 0;
 	// Setup.BossScript: an optional fight's boss script.
 	FString SetupBossScript;
 	ftcore::FightRuleRun FightRule;

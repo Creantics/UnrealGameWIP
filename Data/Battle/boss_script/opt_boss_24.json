@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "id": "opt_boss_24",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "sink",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.75,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "swing",
+      "counter": "dodge",
+      "tell": 2.25,
+      "window": 0.75,
+      "recover": 1.5
+    },
+    {
+      "id": "burst",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.75,
+      "recover": 1.5
+    },
+    {
+      "id": "shoot",
+      "counter": "strike",
+      "tell": 2.25,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "snare",
+      "counter": "carry_together",
+      "tell": 2.25,
+      "window": 0.75,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "sink",
+        "swing",
+        "burst",
+        "shoot"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "sink",
+        "snare",
+        "swing",
+        "burst",
+        "shoot"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "swing": {
+      "period": 6.0,
+      "topSeconds": 1.0,
+      "halfAngle": 0.6,
+      "safeRadius": 1.5
+    }
+  }
+}

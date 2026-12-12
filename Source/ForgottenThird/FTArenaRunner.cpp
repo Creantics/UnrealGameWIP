@@ -3243,6 +3243,13 @@ void UFTArenaRunner::StepFight()
 		In = Fight.autopilot(); // the lead's own heal; the autopilot never presses a gift
 		// Attacks walk and turn by the same rules as the player's, so an unattended check runs what a player gets.
 		ftcore::attackMoveInput(AttackMoveTable, Fight, In);
+		if (StoryBossSlot >= 0 && bStoryBossHold)
+		{
+			// The boss script's phase has not opened its weak point yet: the autopilot guards and dodges but strikes
+			// nothing, so it counters, unlocks and crits in every phase (StoryBossOut::hold). A player is never held.
+			In.light = In.heavy = In.release = false;
+			In.partnerHold = true; // the partner's blows would move the phase on as well
+		}
 		if (bNoLock)
 		{
 			In.lock = false; // never pressed: nothing is ever locked, so attacks take soft targets
@@ -3963,6 +3970,10 @@ void UFTArenaRunner::HandleEvents(const ftcore::ArenaEvents& Events)
 		switch (E.type)
 		{
 		case ftcore::ArenaEventType::Hit:
+			if (StoryBossSlot >= 0 && E.target == StoryBossSlot && (E.source == ftcore::kArenaPlayer || E.source == ftcore::kArenaAlly))
+			{
+				++StoryBossBlows; // the story boss's script hears it, even when the boss's floor held its hp
+			}
 			if (E.target == ftcore::kArenaPlayer)
 			{
 				PlayerHitTime = Now;
@@ -8318,6 +8329,12 @@ void UFTArenaRunner::BeginStoryBoss()
 	StoryBossSlot = -1;
 	bStoryBossOverLogged = false;
 	bStoryBossStarted = false;
+	StoryBossUnlocks = 0;
+	StoryBossCrits = 0;
+	StoryBossPhaseLogged = 0;
+	bStoryBossHold = false;
+	StoryBossHeldSeconds = 0.0;
+	StoryBossBlows = 0;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
 	const bool bStoryHolds = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
 	// An optional fight's own script, from its setup, wins over any story carry (the fight is not the story's). Its
@@ -8435,7 +8452,20 @@ void UFTArenaRunner::StoryBossAfterTick(const ftcore::ArenaInput& In, const ftco
 	{
 		T.leadCounters = static_cast<uint16>(T.leadCounters | ftcore::bossCounterBit(ftcore::BossCounter::Strike) | ftcore::bossCounterBit(ftcore::BossCounter::StrikeOnCount));
 	}
+	T.blows = StoryBossBlows;
+	StoryBossBlows = 0;
 	const ftcore::StoryBossOut& O = StoryBoss.tick(T);
+	if (bStoryBossHold)
+	{
+		StoryBossHeldSeconds += FMath::Max(0.0, T.t - StoryBossLastT);
+	}
+	StoryBossLastT = T.t;
+	if (O.hold != bStoryBossHold && bAutoPlay)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: the autopilot %s at %.1f s."), *StoryBossId,
+			O.hold ? TEXT("holds its blows until this phase's weak point opens") : TEXT("strikes again"), T.t);
+	}
+	bStoryBossHold = O.hold && bAutoPlay;
 	if (Fight.enemyHpFloor(Slot) != O.hpFloor)
 	{
 		Fight.setEnemyHpFloor(Slot, O.hpFloor);
@@ -8447,10 +8477,44 @@ void UFTArenaRunner::StoryBossAfterTick(const ftcore::ArenaInput& In, const ftco
 	}
 	for (const ftcore::BossEvent& E : O.events)
 	{
+		const int32 PhaseNow = static_cast<int32>(StoryBoss.script().phase()) + 1;
 		if (E.type == ftcore::BossEventType::PhaseChanged)
 		{
 			UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d of %d at %.1f s."), *StoryBossId, E.value + 1,
 				static_cast<int32>(StoryBossDef.phaseCount), E.at);
+			StoryBossPhaseLogged = 0;
+		}
+		else if (E.type == ftcore::BossEventType::Exposed && (StoryBossPhaseLogged & 1) == 0)
+		{
+			StoryBossPhaseLogged |= 1;
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d: its weak point opened at %.1f s."), *StoryBossId, PhaseNow, E.at);
+		}
+		else if (E.type == ftcore::BossEventType::Unlocked)
+		{
+			++StoryBossUnlocks;
+			if ((StoryBossPhaseLogged & 1) == 0)
+			{
+				// A point opened by a counter (unlocksOnCounter) opens and unlocks in one.
+				StoryBossPhaseLogged |= 1;
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d: its weak point opened at %.1f s."), *StoryBossId, PhaseNow, E.at);
+			}
+			if ((StoryBossPhaseLogged & 2) == 0)
+			{
+				StoryBossPhaseLogged |= 2;
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d: its weak point unlocked (key %s) at %.1f s."), *StoryBossId, PhaseNow,
+					StoryBossDef.key == ftcore::BossKey::Read ? TEXT("read") : (StoryBossDef.key == ftcore::BossKey::Refusal ? TEXT("refusal") : TEXT("shared_blow")),
+					E.at);
+			}
+		}
+		else if (E.type == ftcore::BossEventType::Crit)
+		{
+			++StoryBossCrits;
+			if ((StoryBossPhaseLogged & 4) == 0)
+			{
+				StoryBossPhaseLogged |= 4;
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: phase %d: a crit on its weak point (%d) at %.1f s."), *StoryBossId, PhaseNow,
+					E.value, E.at);
+			}
 		}
 	}
 	for (uint8 R = 0; R < ftcore::kBossRuleKinds; ++R)
@@ -8479,6 +8543,8 @@ void UFTArenaRunner::StoryBossAfterTick(const ftcore::ArenaInput& In, const ftco
 		bStoryBossOverLogged = true;
 		UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s over at %.1f s (%s): the boss can fall."), *StoryBossId, T.t,
 			StoryBoss.script().ended() ? TEXT("its offer answered") : TEXT("its clock ran out"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s: weak point unlocked %d times, %d crits on it; the autopilot held %.1f s."),
+			*StoryBossId, StoryBossUnlocks, StoryBossCrits, StoryBossHeldSeconds);
 	}
 }
 

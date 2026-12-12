@@ -3,10 +3,12 @@
 #include "ftcore/ArenaFight.h"
 #include "ftcore/OptionalFight.h"
 
+#include "BossAutoplay.h"
 #include "TestAssets.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -244,7 +246,7 @@ TEST_CASE("optional fights: the shipped table reads against the shipped arena ki
     if (!ftcore_test::readProjectData("Battle/optional_fights.json", text)) FAIL("Data/Battle/optional_fights.json not found");
     OptionalFightTable fights;
     REQUIRE_MESSAGE(importOptionalFights(text, arena.enemyIds, worlds, fights, &err), err);
-    CHECK(fights.fights.size() == 22);
+    CHECK(fights.fights.size() == 32); // the 32 own-place arenas: 22 on arena maps, 10 in the worlds
     // Every fight's one boss: a script that loads, with its moves, two phases or more, a weak point and a rule of its own.
     for (const OptionalFight& f : fights.fights) {
         INFO("fight ", f.id, ", boss ", f.boss);
@@ -291,37 +293,33 @@ TEST_CASE("optional fights: a fight counts as its boss beaten only when built, i
     CHECK(optionalRunStatus(1, 1) == 0);
 }
 
-TEST_CASE("optional fights: autoplay takes every shipped optional boss through its script well inside the run's 600 s cap") {
-    std::string why;
+TEST_CASE("optional fights: autoplay takes every shipped optional boss through its script, its weak point unlocked and a crit landed, well inside the run's 600 s cap") {
+    std::string fightsText, why;
+    REQUIRE(ftcore_test::readProjectData("Battle/optional_fights.json", fightsText));
     double longest = 0.0;
-    for (int n = 1; n <= 22; ++n) {
-        const std::string boss = std::string(n < 10 ? "opt_boss_0" : "opt_boss_") + std::to_string(n);
+    double heldMost = 0.0, heldAll = 0.0;
+    int bosses = 0;
+    // Every boss the shipped table names (the table's own checks are the case above).
+    for (std::size_t at = fightsText.find("\"boss\": \""); at != std::string::npos; at = fightsText.find("\"boss\": \"", at + 1)) {
+        const std::size_t from = at + 9;
+        const std::string boss = fightsText.substr(from, fightsText.find('"', from) - from);
+        ++bosses;
         INFO("boss ", boss);
         std::string script;
         REQUIRE(ftcore_test::readProjectData("Battle/boss_script/" + boss + ".json", script));
         BossScriptDef def;
         REQUIRE_MESSAGE(importBossScript(script, def, &why), why);
-        StoryBossRun run;
-        REQUIRE(run.reset(def, 0.0, 400)); // the stand-in's hp is the run's own, whatever the script's
-        StoryBossTick in;
-        in.autoplay = true;
-        in.bossHp = 400; // the lead stands at the arena's middle, as the run places it
-        bool lastPhase = false;
-        int i = 0;
-        for (; i < 30000 && !run.over(); ++i) { // 600 s at 50 ticks a second
-            in.t = i * 0.02;
-            if (i % 50 == 0 && in.bossHp > 1) in.bossHp -= 20; // the autopilot's blows on the stand-in
-            const StoryBossOut& o = run.tick(in);
-            CHECK(o.hpFloor >= 0);
-            for (const BossEvent& e : o.events)
-                if (e.type == BossEventType::PhaseChanged) lastPhase = true;
-        }
-        CHECK(run.over());
-        CHECK(lastPhase);
-        CHECK((run.marks() & storyBossMarkBit(StoryBossMark::WeakPointOpened)) != 0); // a countered move opened the weak point
-        const double seconds = i * 0.02;
-        CHECK(seconds < 300.0); // half the cap: room for a lost try and the walk-on
-        if (seconds > longest) longest = seconds;
+        const ftcore_test::BossAutoplay r = ftcore_test::driveBossAutoplay(def, 600.0);
+        CHECK(r.over);
+        CHECK(r.phaseChanged);
+        CHECK(r.exposed);    // a countered move exposed the weak point
+        CHECK(r.unlocks > 0); // its own key kind unlocked it
+        CHECK(r.crits > 0);   // and a blow on it landed as a crit
+        CHECK(r.seconds < 300.0); // half the cap: room for a lost try and the walk-on
+        longest = std::max(longest, r.seconds);
+        heldMost = std::max(heldMost, r.heldSeconds);
+        heldAll += r.heldSeconds;
     }
-    MESSAGE("longest optional boss script under autoplay: ", longest, " s");
+    CHECK(bosses == 32);
+    MESSAGE("optional bosses ", bosses, "; longest script under autoplay: ", longest, " s; the autopilot held at most ", heldMost, " s, ", heldAll, " s in all");
 }

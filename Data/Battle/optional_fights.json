@@ -22,6 +22,16 @@
     { "id": "opt_19", "world": "unwritten", "boss": "opt_boss_19", "enemies": ["brute"] },
     { "id": "opt_20", "world": "unwritten", "boss": "opt_boss_20", "enemies": ["brute"] },
     { "id": "opt_21", "world": "unwritten", "boss": "opt_boss_21", "enemies": ["brute"] },
-    { "id": "opt_22", "world": "unwritten", "boss": "opt_boss_22", "enemies": ["brute"] }
+    { "id": "opt_22", "world": "unwritten", "boss": "opt_boss_22", "enemies": ["brute"] },
+    { "id": "opt_23", "world": "solhaven", "boss": "opt_boss_23", "enemies": ["brute"] },
+    { "id": "opt_24", "world": "solhaven", "boss": "opt_boss_24", "enemies": ["brute"] },
+    { "id": "opt_25", "world": "solhaven", "boss": "opt_boss_25", "enemies": ["brute"] },
+    { "id": "opt_26", "world": "solhaven", "boss": "opt_boss_26", "enemies": ["brute"] },
+    { "id": "opt_27", "world": "solhaven", "boss": "opt_boss_27", "enemies": ["brute"] },
+    { "id": "opt_28", "world": "solhaven", "boss": "opt_boss_28", "enemies": ["brute"] },
+    { "id": "opt_29", "world": "lattice", "boss": "opt_boss_29", "enemies": ["brute"] },
+    { "id": "opt_30", "world": "unwritten", "boss": "opt_boss_30", "enemies": ["brute"] },
+    { "id": "opt_31", "world": "unwritten", "boss": "opt_boss_31", "enemies": ["brute"] },
+    { "id": "opt_32", "world": "unwritten", "boss": "opt_boss_32", "enemies": ["brute"] }
   ]
 }

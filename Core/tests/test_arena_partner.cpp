@@ -578,6 +578,21 @@ TEST_CASE("arena partner: a string lands its blows for partnerBlowDamage, as Hit
     CHECK(r.count(ArenaEventType::LoadStored) == 0);
 }
 
+TEST_CASE("arena partner: a held partner starts no blow; let go, it strings again") {
+    PRig r;
+    stringRig(r, true);
+    REQUIRE_FALSE(r.autopilot);
+    r.in.partnerHold = true;
+    r.run(3.f);
+    CHECK(r.fight.stats().partnerBlows == 0);
+    CHECK(r.allyHits() == 0);
+    CHECK(r.fight.enemyHp(0) == 1000);
+    r.in.partnerHold = false;
+    r.run(3.f);
+    CHECK(r.allyHits() >= 1);
+    CHECK(r.fight.enemyHp(0) < 1000);
+}
+
 TEST_CASE("arena partner: its blows on a held stagger never lengthen it") {
     int ends[2] = {0, 0};
     int strikes = 0;

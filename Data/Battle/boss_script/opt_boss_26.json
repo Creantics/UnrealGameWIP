@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "id": "opt_boss_26",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "slice",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "rap",
+      "counter": "strike",
+      "tell": 2.0,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "haul",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.67,
+      "recover": 1.5
+    },
+    {
+      "id": "skate",
+      "counter": "dodge",
+      "tell": 2.0,
+      "window": 0.35,
+      "recover": 1.5
+    },
+    {
+      "id": "draw",
+      "counter": "guard",
+      "tell": 2.0,
+      "window": 0.35,
+      "recover": 1.0
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "slice",
+        "rap",
+        "haul",
+        "skate"
+      ]
+    },
+    {
+      "enterAt": 0.55,
+      "moves": [
+        "slice",
+        "draw",
+        "rap",
+        "haul"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "edgeRadius": 5.0
+  }
+}

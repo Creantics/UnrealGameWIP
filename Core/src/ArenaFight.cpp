@@ -3006,7 +3006,7 @@ struct ArenaFightImpl {
             return;
         }
         if (intent.act == PartnerAct::Attack && intent.newString && !noKit) ++stats.partnerStrings;
-        if (intent.act == PartnerAct::Attack && intent.blowStart && !noKit) { // the only step a blow starts on
+        if (intent.act == PartnerAct::Attack && intent.blowStart && !noKit && !in.partnerHold) { // the only step a blow starts on
             al.attacking = true;
             al.blow = static_cast<std::uint8_t>(std::clamp(intent.blowIndex, 0, static_cast<int>(kMaxPartnerBlows) - 1));
             al.blows = static_cast<std::uint8_t>(std::clamp(intent.blows, 0, static_cast<int>(kMaxPartnerBlows)));

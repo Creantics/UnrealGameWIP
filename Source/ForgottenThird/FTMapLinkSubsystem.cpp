@@ -235,6 +235,8 @@ void UFTMapLinkSubsystem::LayWorldStates()
 			// Hide: each built piece whose centre lies inside, if it is no larger than the volume (never the ground).
 			const double Centre[3] = {E.x, E.y, E.z};
 			const double Largest = FMath::Max3(B.size[0], B.size[1], B.size[2]) * 100.0;
+			const int32 HiddenBefore = Hidden;
+			const int32 KeptBefore = Kept;
 			for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
 			{
 				AStaticMeshActor* Piece = *It;
@@ -257,6 +259,12 @@ void UFTMapLinkSubsystem::LayWorldStates()
 				Piece->SetActorHiddenInGame(true);
 				Piece->SetActorEnableCollision(false);
 				++Hidden;
+			}
+			if (Hidden == HiddenBefore && Kept == KeptBefore)
+			{
+				// A state that holds must change the map: a hide volume over nothing is a fault in its row or in the map.
+				UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s holds on %s, but its hide volume at (%.1f, %.1f, %.1f) m, %.1f x %.1f x %.1f m, holds no map piece's centre; it hides nothing."),
+					*State, *Map, B.at[0], B.at[1], B.at[2], B.size[0], B.size[1], B.size[2]);
 			}
 		}
 		const FString When = !First.when.flag.empty() ? FT::ToFString(First.when.flag) : TEXT("@") + FT::ToFString(First.when.scene);

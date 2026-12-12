@@ -257,6 +257,8 @@ private:
 	// Row 2.13: the field goal is the scene's next place (BeginStoryWalk); the near marker it falls back to when the
 	// unattended walk gives up on it (TickStoryWalk).
 	bool bGoalAtNextPlace = false;
+	// The next place's floor (cm, engine frame) while the goal is there: the pilot's path ends at its height, not the lead's.
+	TOptional<double> FieldGoalFloor;
 	ftcore::Vec2 FieldGoalNear{0.f, 0.f};
 	// Walks the pawn toward Goal (metres) and runs the stuck detection for TargetId; straight at it
 	// without the navmesh when !bUseNav. GoalFloor (cm), when set, is the floor at Goal for the navmesh query;
@@ -388,6 +390,8 @@ private:
 	bool bOptionalLoaded = false;
 	bool bOptionalFighting = false;
 	bool bOptionalPlaced = false;
+	// Times the lead was set on the current arena's floor and found off it (a world map's ground still loading).
+	int32 OptionalPlacings = 0;
 	ftcore::OptionalFightTable OptionalFights;
 	std::vector<ftcore::OptionalArena> OptionalArenas;
 	std::vector<size_t> OptionalOrder; // this map's, indices into OptionalArenas

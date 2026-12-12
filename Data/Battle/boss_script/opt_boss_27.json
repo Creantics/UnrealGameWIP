@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "id": "opt_boss_27",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "spin",
+      "counter": "carry_together",
+      "tell": 2.5,
+      "window": 0.83,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "snip",
+      "counter": "strike",
+      "tell": 1.66,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "flash",
+      "counter": "carry_together",
+      "tell": 1.66,
+      "window": 0.83,
+      "recover": 1.5
+    },
+    {
+      "id": "jolt",
+      "counter": "guard",
+      "tell": 2.49,
+      "window": 0.42,
+      "recover": 1.5
+    },
+    {
+      "id": "pierce",
+      "counter": "strike",
+      "tell": 2.49,
+      "window": 1.25,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "spin",
+        "snip",
+        "flash",
+        "jolt"
+      ]
+    },
+    {
+      "enterAt": 0.55,
+      "moves": [
+        "spin",
+        "pierce",
+        "jolt",
+        "snip"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "holdSeconds": 10
+  }
+}

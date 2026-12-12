@@ -121,6 +121,9 @@ struct BossScriptDef {
     // A retry after a defeat starts at the phase the boss had reached (FightSession's phase checkpoint), not at
     // the fight's start. Off by default: per boss, in its data.
     bool checkpointAtPhase = false;
+    // A boss made without a weak point: no move may expose or unlock one. Every other boss has a move that does.
+    // JSON `noWeakPoint` (default false).
+    bool noWeakPoint = false;
     BossRulesDef rules{}; // the boss's own rules beside its moves (BossRules.h): optional `rules` block
 
     std::string_view id() const { return std::string_view(idChars.data()); }
@@ -204,6 +207,11 @@ inline bool validBossScript(const BossScriptDef& d) {
         if (d.gauge == BossGauge::Resource && (!(ph.enterAt >= 0.0f) || ph.enterAt != std::floor(ph.enterAt)))
             return false;
     }
+    // A weak point, opened by some move's counter, unless the boss is made without one.
+    bool opens = false;
+    for (std::uint8_t i = 0; i < d.moveCount; ++i) opens = opens || d.moves[i].exposeSeconds > 0.0f || d.moves[i].unlocksOnCounter;
+    opens = opens || d.offer.exposeSeconds > 0.0f || d.offer.unlocksOnCounter;
+    if (opens == d.noWeakPoint) return false;
     return true;
 }
 

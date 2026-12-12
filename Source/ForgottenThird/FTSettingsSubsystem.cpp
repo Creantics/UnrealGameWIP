@@ -423,6 +423,12 @@ bool UFTSettingsSubsystem::CaptureKey(const FKey& Key)
 	return true;
 }
 
+namespace
+{
+constexpr int32 kBindingsSaveTries = 5;
+constexpr float kBindingsSaveWait = 0.05f; // s between tries
+}
+
 bool UFTSettingsSubsystem::Rebind(ftcore::InputAction Action, const FKey& Key)
 {
 	const FString Name = Key.GetFName().ToString();
@@ -436,10 +442,26 @@ bool UFTSettingsSubsystem::Rebind(ftcore::InputAction Action, const FKey& Key)
 		UE_LOG(LogForgottenThird, Warning, TEXT("Settings: putting %s on %hs refused."), *Name, ftcore::inputActionKey(Action));
 		return false;
 	}
-	if (!FFileHelper::SaveStringToFile(FT::ToFString(ftcore::encodeInputBindings(Bindings)), *FTInputBindings::GetFilePath(),
-			FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+	// Another program may hold the file for a moment (a scanner reading it just after the last save): a few short tries
+	// before the change is given up, each failure's code logged.
+	const FString Text = FT::ToFString(ftcore::encodeInputBindings(Bindings));
+	bool bSaved = false;
+	for (int32 Try = 1; Try <= kBindingsSaveTries && !bSaved; ++Try)
 	{
-		UE_LOG(LogForgottenThird, Warning, TEXT("Settings: writing the bindings file failed."));
+		bSaved = FFileHelper::SaveStringToFile(Text, *FTInputBindings::GetFilePath(), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		if (!bSaved)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Settings: writing the bindings file failed (try %d of %d, error %u)."), Try, kBindingsSaveTries,
+				FPlatformMisc::GetLastError());
+			if (Try < kBindingsSaveTries)
+			{
+				FPlatformProcess::Sleep(kBindingsSaveWait);
+			}
+		}
+	}
+	if (!bSaved)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Settings: the bindings file could not be written; %hs stays on its old key."), ftcore::inputActionKey(Action));
 		return false;
 	}
 	FTInputBindings::Reload();

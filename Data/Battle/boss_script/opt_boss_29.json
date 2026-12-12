@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "id": "opt_boss_29",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "glint",
+      "counter": "answer",
+      "tell": 2.5,
+      "window": 1.5,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "lance",
+      "counter": "carry_together",
+      "tell": 1.94,
+      "window": 0.97,
+      "recover": 1.5
+    },
+    {
+      "id": "march",
+      "counter": "answer",
+      "tell": 2.5,
+      "window": 1.5,
+      "recover": 1.5
+    },
+    {
+      "id": "grasp",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "topple",
+      "counter": "get_clear",
+      "tell": 1.94,
+      "window": 0.97,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "glint",
+        "lance",
+        "march",
+        "grasp"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "glint",
+        "topple",
+        "grasp",
+        "lance"
+      ]
+    },
+    {
+      "enterAt": 0.15,
+      "moves": [
+        "glint",
+        "grasp",
+        "lance",
+        "topple"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "repeatPunish": true
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "id": "opt_boss_31",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "drive",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "chip",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.2
+    },
+    {
+      "id": "shove",
+      "counter": "guard",
+      "tell": 2.5,
+      "window": 0.47,
+      "recover": 1.5
+    },
+    {
+      "id": "chop",
+      "counter": "guard",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "shake",
+      "counter": "take_half",
+      "tell": 2.5,
+      "window": 0.94,
+      "recover": 1.3
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "drive",
+        "chip",
+        "shove"
+      ]
+    },
+    {
+      "enterAt": 0.65,
+      "moves": [
+        "drive",
+        "chop",
+        "chip"
+      ]
+    },
+    {
+      "enterAt": 0.3,
+      "moves": [
+        "drive",
+        "shake",
+        "chop",
+        "shove"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "ringPath": {
+      "radius": 4.0,
+      "speed": 0.5
+    }
+  }
+}

@@ -21,6 +21,19 @@
 //
 // The boss's arena hp loss feeds the script (scaled to the script's hp), so its phases follow the fight. A blow while
 // the script's weak point is exposed or unlocked is a crit on the script.
+//
+// The weak point's key (row 2.2): once a counter has the point exposed, the point's own key kind is offered for the lead
+// (offerPointKey): a shared blow, the lock's clause read, or a refusal held. A solo fight has no partner to share a blow,
+// no clause to find and no refusal to hold, so the beta takes the key for the lead as it takes the counters with no
+// button of their own; in play only after the lead's own counter. Each key kind unlocks its point the same way.
+//
+// The unattended autopilot (a driver for unattended runs, never a player's fight): `hold` tells it to keep its blows off the boss while this phase's weak point has
+// not yet opened (exposed or unlocked) and the phase has a move that opens it, so it counters, unlocks and crits in
+// every phase instead of draining the stand-in past the phase first. The game gates nothing on it: a player hits when
+// they like.
+// An unhurt boss on a SurvivalClock takes no hp: a blow on its unlocked weak point (StoryBossTick::blows, counted by the
+// host even when the floor held it) is a crit that takes kUnhurtCritShare of the clock off (BossRulesRun::creditClock),
+// the boss template's rule. Nothing pierces unhurt.
 
 #include "ftcore/BossRules.h"
 #include "ftcore/BossScript.h"
@@ -57,7 +70,11 @@ struct StoryBossTick {
     std::uint8_t leadMove = kBossNoLeadMove; // a lead move kind that started this tick, else kBossNoLeadMove
     std::uint16_t leadCounters = 0;          // bossCounterBit of each counter the lead's input gave this tick
     bool autoplay = false;
+    int blows = 0;             // blows the leads landed on the boss's body this tick, those its hp floor held included
 };
+
+// The share of an unhurt boss's SurvivalClock that one crit on its unlocked weak point takes off.
+inline constexpr float kUnhurtCritShare = 0.1f;
 
 inline constexpr std::uint16_t bossCounterBit(BossCounter c) {
     return static_cast<std::uint16_t>(1u << static_cast<unsigned>(c));
@@ -76,6 +93,7 @@ struct StoryBossOut {
     bool steer = false;
     bool over = false;     // the script is over: the boss can fall
     bool lost = false;     // the ward fell this tick
+    bool hold = false;     // the unattended autopilot keeps its blows off: this phase's weak point has not opened yet
     std::uint8_t newlySeen = 0;
     std::uint8_t newMarks = 0; // storyBossMarkBit of each mark shown for the first time this tick
     BossEvents events{};
@@ -93,6 +111,7 @@ public:
         out_ = StoryBossOut{};
         seenBefore_ = 0;
         marks_ = 0;
+        phaseOpened_ = false;
         rules_.reset(def.rules);
         valid_ = bossHpMax > 0 && script_.reset(def, t);
         return valid_;
@@ -106,6 +125,7 @@ public:
         const BossEvents none{};
         out_.leadHits = 0;
         out_.lost = false;
+        out_.hold = false;
         out_.newlySeen = 0;
         out_.newMarks = 0;
         out_.events = none;
@@ -128,6 +148,8 @@ public:
         const BossEvents& ev = script_.update(in.t);
         for (const BossEvent& e : ev) out_.events.push(e);
         for (const BossEvent& e : ev) {
+            if (e.type == BossEventType::PhaseChanged) phaseOpened_ = false;
+            if (e.type == BossEventType::Exposed || e.type == BossEventType::Unlocked) phaseOpened_ = true;
             if (e.type == BossEventType::Landed) ++out_.leadHits;
             if (e.type == BossEventType::Lost) out_.lost = true;
             if (e.type == BossEventType::Exposed || e.type == BossEventType::Unlocked) mark(StoryBossMark::WeakPointOpened);
@@ -137,6 +159,19 @@ public:
                 mark(StoryBossMark::LastPhase);
         }
         if (script_.state() == BossState::Window) tryCounter(in);
+
+        // An unhurt boss on a clock: a blow on its unlocked point is a crit that moves the win forward.
+        if (in.blows > 0 && rules_.has(BossRule::Unhurt) && rules_.has(BossRule::SurvivalClock) && !rules_.survived() &&
+            script_.unlocked()) {
+            for (int b = 0; b < in.blows && !rules_.survived(); ++b) {
+                rules_.creditClock(kUnhurtCritShare * def_->rules.survivalSeconds);
+                BossEvent crit;
+                crit.type = BossEventType::Crit;
+                crit.move = script_.current();
+                crit.at = in.t;
+                out_.events.push(crit);
+            }
+        }
 
         // The rules on the lead.
         if (in.leadMove != kBossNoLeadMove && rules_.onLeadMove(in.leadMove)) ++out_.leadHits;
@@ -159,6 +194,7 @@ public:
             out_.hpFloor = hpMax_;
         else
             out_.hpFloor = 1;
+        out_.hold = !out_.over && !phaseOpened_ && !script_.exposed() && !script_.unlocked() && phaseOpens(script_.phase());
         const std::uint8_t seen = rules_.seenMask();
         out_.newlySeen = static_cast<std::uint8_t>(seen & ~seenBefore_);
         seenBefore_ = seen;
@@ -186,7 +222,28 @@ private:
         if (m.needsWatch) script_.setWatched(true, in.t);
         if (m.counter == BossCounter::CarryTogether) script_.counter(m.counter, kLeadB, in.t, true);
         script_.counter(m.counter, kLeadA, in.t, true);
-        if (script_.exposed() || script_.unlocked()) script_.sharedBlow(in.t);
+        offerPointKey(in.t);
+    }
+
+    // Whether phase p has a move whose counter exposes or unlocks the weak point.
+    bool phaseOpens(std::size_t p) const {
+        if (p >= def_->phaseCount) return false;
+        const BossPhaseDef& ph = def_->phases[p];
+        for (std::uint8_t i = 0; i < ph.moveCount; ++i) {
+            const BossMoveDef& m = def_->moves[ph.moves[i]];
+            if (m.exposeSeconds > 0.0f || m.unlocksOnCounter) return true;
+        }
+        return false;
+    }
+
+    // The point's own key, offered once a counter has it exposed (or while it is unlocked, to keep it open).
+    void offerPointKey(double t) {
+        if (!(script_.exposed() || script_.unlocked())) return;
+        const UnlockKey key = bossUnlockKey(def_->key);
+        if (key == kUnlockSharedBlow)
+            script_.sharedBlow(t);
+        else
+            script_.offerKey(key, t, key == kUnlockReadClause ? def_->lock.clause : static_cast<std::uint16_t>(0));
     }
 
     const BossScriptDef* def_ = nullptr;
@@ -199,6 +256,7 @@ private:
     int hpMax_ = 0;
     int lastHp_ = 0;
     bool valid_ = false;
+    bool phaseOpened_ = false; // the weak point has opened (exposed or unlocked) in this phase
     std::uint8_t seenBefore_ = 0;
     std::uint8_t marks_ = 0;
 };

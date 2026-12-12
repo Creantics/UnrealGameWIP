@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "id": "opt_boss_30",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "beckon",
+      "counter": "answer",
+      "tell": 2.5,
+      "window": 0.86,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "drop",
+      "counter": "dodge",
+      "tell": 1.71,
+      "window": 0.43,
+      "recover": 1.2
+    },
+    {
+      "id": "prod",
+      "counter": "strike",
+      "tell": 1.71,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "spill",
+      "counter": "listen",
+      "tell": 1.0,
+      "window": 0.6,
+      "recover": 1.0
+    },
+    {
+      "id": "shower",
+      "counter": "get_clear",
+      "tell": 2.14,
+      "window": 0.86,
+      "recover": 1.2
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "beckon",
+        "drop",
+        "prod",
+        "spill"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "beckon",
+        "shower",
+        "prod",
+        "spill"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "survivalSeconds": 75.0
+  }
+}

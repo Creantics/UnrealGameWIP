@@ -95,6 +95,7 @@ public:
     void reset(const BossRulesDef& def) {
         def_ = def;
         clock_ = 0.0f;
+        credit_ = 0.0f;
         held_ = 0.0f;
         holding_ = false;
         lastMove_ = kBossNoLeadMove;
@@ -127,15 +128,29 @@ public:
         }
         if (!has(BossRule::SurvivalClock) || survived_) return false;
         mark(BossRule::SurvivalClock);
-        if (clock_ >= def_.survivalSeconds) {
+        if (clock_ + credit_ >= def_.survivalSeconds) {
             survived_ = true;
             return true;
         }
         return false;
     }
+    // A crit on the unlocked weak point of a boss on a SurvivalClock moves the fight's win forward by `seconds` (the
+    // boss template's rule: in a fight won without damage, a hit on the weak point brings the win nearer). The clock
+    // itself, which the ring and the swing run on, is not moved. True on the one call that runs the clock out.
+    bool creditClock(float seconds) {
+        if (!(seconds > 0.0f) || !std::isfinite(seconds) || !has(BossRule::SurvivalClock) || survived_) return false;
+        credit_ += seconds;
+        if (clock_ + credit_ >= def_.survivalSeconds) {
+            survived_ = true;
+            return true;
+        }
+        return false;
+    }
+    float clockCredit() const { return credit_; }
     bool survived() const { return survived_; }
     float clockLeft() const {
-        return has(BossRule::SurvivalClock) ? (clock_ >= def_.survivalSeconds ? 0.0f : def_.survivalSeconds - clock_) : 0.0f;
+        const float spent = clock_ + credit_;
+        return has(BossRule::SurvivalClock) ? (spent >= def_.survivalSeconds ? 0.0f : def_.survivalSeconds - spent) : 0.0f;
     }
 
     // RepeatPunish: the lead's move kind (any small id the host uses). True when it repeats the last one: the boss
@@ -203,6 +218,7 @@ private:
 
     BossRulesDef def_{};
     float clock_ = 0.0f;
+    float credit_ = 0.0f; // creditClock: seconds the weak point's crits took off the SurvivalClock
     float held_ = 0.0f;
     bool holding_ = false;
     bool survived_ = false;

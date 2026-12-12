@@ -1140,9 +1140,10 @@ bool importBossScript(std::string_view json, BossScriptDef& out, std::string* er
             errors.push_back("version: expected 1");
         abUnknownKeys(root, "",
                       {"version", "id", "hp", "gauge", "resourceMax", "resourceStart", "wardLimit", "critMultiplier",
-                       "restSeconds", "lock", "key", "moves", "offer", "phases", "checkpointAtPhase", "rules"},
+                       "restSeconds", "lock", "key", "moves", "offer", "phases", "checkpointAtPhase", "noWeakPoint", "rules"},
                       {}, warnings);
         abBool(root, "checkpointAtPhase", out.checkpointAtPhase, "", errors);
+        abBool(root, "noWeakPoint", out.noWeakPoint, "", errors);
         bsRules(root["rules"], out.rules, errors, warnings);
         const JsonValue id = root["id"];
         if (!id.isString() || !abId(id.string(), kBossIdCapacity - 1))
@@ -1255,6 +1256,10 @@ bool importBossScript(std::string_view json, BossScriptDef& out, std::string* er
             }
             if (out.wardLimit > 0 && !harms) errors.push_back("wardLimit: no move has harmsWard");
             if (out.offer.harmsWard) errors.push_back("offer.harmsWard: the offer cannot harm the ward");
+            if (out.noWeakPoint && needsKey)
+                errors.push_back("noWeakPoint: the boss has no weak point, so no move may expose or unlock one");
+            else if (!out.noWeakPoint && !needsKey && errors.empty())
+                errors.push_back("moves: no move exposes or unlocks the weak point (a boss without one says noWeakPoint)");
         }
         if (errors.empty() && !validBossScript(out))
             errors.push_back("boss script: breaks a rule across fields (see validBossScript in BossScript.h)");

@@ -51,6 +51,7 @@
     }
   ],
   "checkpointAtPhase": true,
+  "noWeakPoint": true,
   "rules": {
     "unhurt": true,
     "survivalSeconds": 150

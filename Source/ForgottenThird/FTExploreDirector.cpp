@@ -69,6 +69,7 @@ constexpr float kStartGoalAhead = 3.f;
 // The farthest the scene's next place may be from a field step's start to be its goal (row 2.13): an unattended walk
 // of a few hundred metres would outrun the proof's caps, so a farther place is logged and the marker stays near.
 constexpr float kNextPlaceReach = 120.f; // m
+constexpr float kPieceSeatedGiveUp = 60.f; // s an unattended run waits, after a ride's end, for the lead to get out
 // The autopilot gives up when it hasn't got 10 cm closer to its target for this long, or has walked slower than
 // kPilotStallSpeed for this long. On a pinned world tour's full navmesh path, getting kPilotPathGain closer along the path
 // that is left also counts as closer, so a lead walking a detour runs on, under kTourLegCapSeconds.
@@ -297,6 +298,17 @@ void AFTExploreDirector::BeginPlay()
 	RestoreFromCarry();
 	BeginWorld();
 	BeginOverworld();
+	if (UWorld* HostWorld = GetWorld(); HostWorld && !Overworld && !bOverworld)
+	{
+		// The arena host before the walk: a patrol at the map's first field step fights through it (FindPatrol).
+		FActorSpawnParameters HostSpawn;
+		HostSpawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ArenaHost = HostWorld->SpawnActor<AFTArenaHost>(GetActorLocation(), FRotator::ZeroRotator, HostSpawn);
+		if (ArenaHost)
+		{
+			ArenaHost->HostSteps(this);
+		}
+	}
 	BeginStoryWalk();
 	for (int32 I = 0; I < static_cast<int32>(Exploration.objectiveCount()); ++I)
 	{
@@ -320,11 +332,6 @@ void AFTExploreDirector::BeginPlay()
 		if (CutsceneDirector)
 		{
 			CutsceneDirector->HostSteps(true, true);
-		}
-		ArenaHost = World->SpawnActor<AFTArenaHost>(GetActorLocation(), FRotator::ZeroRotator, Spawn);
-		if (ArenaHost)
-		{
-			ArenaHost->HostSteps(this);
 		}
 		const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
 		const FFTStoryCarry* Step = (GI && GI->StoryCarry.bValid && !GI->StoryCarry.bDone) ? &GI->StoryCarry : nullptr;
@@ -595,6 +602,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	bStepLeadSeen = false;
 	bStepSwitchPressed = false;
 	bGoalAtNextPlace = false;
+	FieldGoalFloor.Reset();
 	const FFTStoryCarry& Carry = GI->StoryCarry;
 	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
 	const size_t GoalIndex = ftcore::demo::fieldGoalIndex(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())), Carry.Beat, Carry.Step);
@@ -657,6 +665,7 @@ void AFTExploreDirector::BeginStoryWalk()
 					FieldGoalNear = FieldGoal; // the fallback if the walk can't reach the place
 					bGoalAtNextPlace = true;
 					FieldGoal = ftcore::Vec2{static_cast<float>(Next.X / 100.0), static_cast<float>(Next.Y / 100.0)};
+					FieldGoalFloor = Next.Z; // row 2.13: on a hilly map the path must end on the place's own floor
 					GoalSource = FString::Printf(TEXT("the scene's next place, %.0f m from the start"), Away);
 				}
 				else
@@ -1312,6 +1321,7 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 		// Row 2.13: a next place the unattended walk can't reach must not hold the step for good: said as an error, and the
 		// marker falls back to a few steps ahead of the start.
 		bGoalAtNextPlace = false;
+		FieldGoalFloor.Reset();
 		const UFTGameInstance* GoalGI = GetGameInstance<UFTGameInstance>();
 		UE_LOG(LogForgottenThird, Error, TEXT("ExploreDemo: the goal at the scene's next place, (%.1f, %.1f) m, was NOT reached at %s beat %d step %d; it falls back to %.0f m ahead of the start."),
 			FieldGoal.x, FieldGoal.y, GoalGI ? *GoalGI->StoryCarry.Scene : TEXT("?"), GoalGI ? GoalGI->StoryCarry.Beat : -1, GoalGI ? GoalGI->StoryCarry.Step : -1, kStartGoalAhead);
@@ -1329,7 +1339,9 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	}
 	const ftcore::Vec2 Aim = ftcore::demo::fieldPilotTarget(Pos, FieldGoal, FieldVia, bFieldHasVia, bFieldViaDone);
 	// The waypoint and the marker count as separate targets for the stuck detection.
-	PilotWalk(Player, Pos, Aim, bFieldHasVia && !bFieldViaDone ? ftcore::demo::kFieldGoalSpotId + 1 : ftcore::demo::kFieldGoalSpotId, DeltaSeconds);
+	const bool bToVia = bFieldHasVia && !bFieldViaDone;
+	PilotWalk(Player, Pos, Aim, bToVia ? ftcore::demo::kFieldGoalSpotId + 1 : ftcore::demo::kFieldGoalSpotId, DeltaSeconds, true,
+		bGoalAtNextPlace && !bToVia ? FieldGoalFloor : TOptional<double>());
 }
 
 void AFTExploreDirector::FindSetPiece(const FFTStoryCarry& Carry)
@@ -1719,6 +1731,8 @@ constexpr float kOptionalSettle = 1.f;
 constexpr float kOptionalBetween = 2.f;
 // How far (cm) the lead's feet may stand from the arena floor's height and still be on it.
 constexpr double kOptionalFloorSlackCm = 50.0;
+// On a world map the arena's ground may not be there the moment the lead is set on it: set again, up to this many times.
+constexpr int32 kOptionalPlacings = 5;
 } // namespace
 
 bool AFTExploreDirector::LoadOptionalRun()
@@ -1838,8 +1852,17 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 	// fight would stand its figures in the air or under the deck.
 	const double Feet = Player.GetActorLocation().Z - Player.GetSimpleCollisionHalfHeight();
 	const ftcore::OptionalFight& F = OptionalFights.fights[static_cast<size_t>(A.fightIndex)];
+	if (FMath::Abs(Feet - E.z) > kOptionalFloorSlackCm && ++OptionalPlacings < kOptionalPlacings)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s: the lead's feet stand at %.2f m, not on the floor at %.2f m; "
+			"set again (%d of %d)."), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), Feet / 100.0, E.z / 100.0, OptionalPlacings + 1,
+			kOptionalPlacings);
+		bOptionalPlaced = false;
+		return;
+	}
 	if (FMath::Abs(Feet - E.z) > kOptionalFloorSlackCm)
 	{
+		OptionalPlacings = 0;
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s is NOT started: the lead's feet stand at %.2f m, not on the "
 			"arena floor at %.2f m."), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), Feet / 100.0, E.z / 100.0);
 		++OptionalFailed;
@@ -1848,6 +1871,7 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 		OptionalTry = 0;
 		return;
 	}
+	OptionalPlacings = 0;
 	++OptionalTry;
 	bOptionalFighting = true;
 	OptionalClock = 0.f;
@@ -2007,6 +2031,13 @@ void AFTExploreDirector::TickSetPiece(AFTExploreCharacter& Player, float DeltaSe
 			UE_LOG(LogForgottenThird, Display, TEXT("SetPiece: %s beat %d step %d %s: the lead is out after %.1f s."), *Scene, Beat, Step, *Kind, PieceEndWait);
 			EndSetPiece();
 		}
+		else if (bAutoPlay && PieceEndWait >= kPieceSeatedGiveUp)
+		{
+			// An unattended run never stands still on a ride it can't leave: logged, and the story goes on.
+			UE_LOG(LogForgottenThird, Error, TEXT("SetPiece: %s beat %d step %d %s: the lead is still seated %.0f s after its end; the set piece ends with the lead aboard."),
+				*Scene, Beat, Step, *Kind, PieceEndWait);
+			EndSetPiece();
+		}
 		else if (PieceEndWait >= 15.f && PieceEndWait - DeltaSeconds < 15.f)
 		{
 			UE_LOG(LogForgottenThird, Warning, TEXT("SetPiece: %s beat %d step %d %s: the lead is still seated %.0f s after the goal (%.0f km/h); waiting for a clear door."),
@@ -2014,17 +2045,28 @@ void AFTExploreDirector::TickSetPiece(AFTExploreCharacter& Player, float DeltaSe
 		}
 		return;
 	}
-	// The unattended run gives up as the walk's pilot does: logged, and the run ends when it was asked to.
+	// The unattended run gives up as the walk's pilot does: logged, and the run ends when it was asked to; else the set
+	// piece ends (a ride lets the lead out first, as at its goal) and the story goes on.
 	const float GiveUpAfter = FMath::Max(180.f, PieceRow.seconds * 6.f);
 	if (bAutoPlay && FieldElapsed > GiveUpAfter)
 	{
-		bPieceGaveUp = true;
 		UE_LOG(LogForgottenThird, Error, TEXT("SetPiece: %s beat %d step %d %s GAVE UP after %.0f s: %s, best %.0f m of %.0f along, try %d."), *Scene, Beat, Step,
 			*Kind, FieldElapsed, bRides && PieceVan && !PieceVan->IsAboard(&Player) ? TEXT("never seated") : TEXT("its goal not reached"), PieceRun.bestAlong(),
 			PieceCourse.distance, PieceRun.tries());
 		if (bQuitOnComplete)
 		{
+			bPieceGaveUp = true;
 			FPlatformMisc::RequestExit(false, TEXT("ExploreDemo"));
+		}
+		else if (bRides && PieceVan && PieceVan->IsAboard(&Player))
+		{
+			bPieceEnding = true;
+			PieceEndWait = 0.f;
+			PieceVan->RequestSetPieceExit();
+		}
+		else
+		{
+			EndSetPiece();
 		}
 		return;
 	}

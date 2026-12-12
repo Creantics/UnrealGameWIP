@@ -8,10 +8,12 @@
 #include "ftcore/StoryBoss.h"
 
 #include "AllocCounter.h"
+#include "BossAutoplay.h"
 #include "TestAssets.h"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -218,7 +220,7 @@ TEST_CASE("boss rules: a fight's ticks allocate nothing") {
 }
 
 TEST_CASE("boss rules: a script's rules block loads, and a bad one is refused with its path") {
-    const std::string base = R"J({"version": 1, "id": "r", "hp": 100, "lock": {"keys": ["shared_blow"]},
+    const std::string base = R"J({"version": 1, "id": "r", "hp": 100, "lock": {"keys": ["shared_blow"]}, "noWeakPoint": true,
         "moves": [{"id": "a", "counter": "guard", "tell": 1, "window": 0.5, "recover": 1}],
         "offer": {"id": "offer", "counter": "answer", "tell": 2, "window": 6, "recover": 1, "needsAnswer": true},
         "phases": [{"moves": ["a"]}])J";
@@ -333,7 +335,7 @@ TEST_CASE("story boss: autoplay counters every window, the phases follow the are
 
 TEST_CASE("story boss: a move that harms the ward shows the ward rule as soon as it begins") {
     const std::string json = R"J({"version": 1, "id": "w", "hp": 1000, "wardLimit": 3, "restSeconds": 0.5,
-        "lock": {"keys": ["shared_blow"]},
+        "lock": {"keys": ["shared_blow"]}, "noWeakPoint": true,
         "moves": [{"id": "a", "counter": "guard", "tell": 0.5, "window": 0.5, "recover": 0.5, "harmsWard": true},
                   {"id": "b", "counter": "dodge", "tell": 0.5, "window": 0.5, "recover": 0.5},
                   {"id": "c", "counter": "listen", "tell": 0.5, "window": 0.5, "recover": 0.5}],
@@ -478,4 +480,122 @@ TEST_CASE("story boss: a fight's ticks allocate nothing") {
     }
     CHECK(ftcore_test::allocStats().count == before);
     CHECK(hits > 0); // the swing at its top, the lead in its sector, no partner
+}
+TEST_CASE("story boss: each key kind unlocks its weak point under autoplay, and a blow on it then crits") {
+    const char* const keys[] = {R"J("lock": {"keys": ["shared_blow"], "openSeconds": 3})J",
+                                R"J("lock": {"keys": ["read_clause"], "clause": 1, "openSeconds": 3}, "key": "read")J",
+                                R"J("lock": {"keys": ["refusal"], "openSeconds": 3}, "key": "refusal")J"};
+    for (const char* lock : keys) {
+        INFO(lock);
+        const std::string json = std::string(R"J({"version": 1, "id": "k", "hp": 1000, "restSeconds": 0.5, )J") + lock + R"J(,
+            "moves": [{"id": "a", "counter": "guard", "tell": 0.5, "window": 0.5, "recover": 0.5, "exposeSeconds": 2},
+                      {"id": "b", "counter": "dodge", "tell": 0.5, "window": 0.5, "recover": 0.5}],
+            "offer": {"id": "offer", "counter": "answer", "tell": 0.5, "window": 3, "recover": 0.5, "needsAnswer": true},
+            "phases": [{"moves": ["a", "b"]}, {"enterAt": 0.5, "moves": ["a", "b"]}]})J";
+        BossScriptDef def;
+        std::string err;
+        REQUIRE_MESSAGE(importBossScript(json, def, &err), err);
+        const ftcore_test::BossAutoplay r = ftcore_test::driveBossAutoplay(def, 300.0);
+        CHECK(r.over);
+        CHECK(r.exposed);
+        CHECK(r.unlocks > 0);
+        CHECK(r.crits > 0);
+    }
+}
+
+TEST_CASE("story boss: autoplay takes every main-path boss through its script, with its weak point unlocked and a crit landed") {
+    std::string enemiesText, encountersText, err;
+    REQUIRE(ftcore_test::readProjectData("Battle/enemies.json", enemiesText));
+    REQUIRE(ftcore_test::readProjectData("Battle/encounters.json", encountersText));
+    EnemyRoster roster;
+    EncounterTable table;
+    REQUIRE_MESSAGE(importEnemyRoster(enemiesText, roster, &err), err);
+    REQUIRE_MESSAGE(importEncounterTable(encountersText, roster, table, &err), err);
+    std::vector<std::string> done;
+    double longest = 0.0;
+    double heldMost = 0.0, heldAll = 0.0;
+    int noPoint = 0;
+    for (const EncounterEntry& e : table.entries) {
+        if (e.boss.empty()) continue;
+        bool seen = false;
+        for (const std::string& d : done) seen = seen || d == e.boss;
+        if (seen) continue;
+        done.push_back(e.boss);
+        INFO("fight ", e.fight, ", boss ", e.boss);
+        std::string text;
+        REQUIRE(ftcore_test::readProjectData("Battle/boss_script/" + e.boss + ".json", text));
+        BossScriptDef def;
+        REQUIRE_MESSAGE(importBossScript(text, def, &err), err);
+        const ftcore_test::BossAutoplay r = ftcore_test::driveBossAutoplay(def, 900.0);
+        CHECK(r.over);
+        longest = std::max(longest, r.seconds);
+        heldMost = std::max(heldMost, r.heldSeconds);
+        heldAll += r.heldSeconds;
+        if (def.noWeakPoint) {
+            // Its entry gives it no weak point: it is won by lasting its clock (script loaded, rule seen, clock survived).
+            ++noPoint;
+            CHECK_FALSE(ftcore_test::scriptOpensPoint(def));
+            CHECK(def.rules.survivalSeconds > 0.0f);
+            CHECK(r.unlocks == 0);
+            CHECK(r.crits == 0);
+            continue;
+        }
+        CHECK(r.unlocks > 0); // by its own key once exposed, or by a move that unlocks it on its counter
+        CHECK(r.crits > 0);   // the autopilot held its blows until the point opened, then landed one on it
+        CHECK(r.phasesOpened > 0);
+    }
+    CHECK(done.size() >= 25);
+    MESSAGE("main-path bosses without a weak point, by their entry: ", noPoint);
+    MESSAGE("main-path bosses ", done.size(), "; longest script under autoplay: ", longest, " s; the autopilot held at most ", heldMost, " s, ", heldAll, " s in all");
+}
+
+TEST_CASE("story boss: the autopilot is told to hold until the phase's weak point opens, and an unhurt boss's crit moves its clock on") {
+    // A phase whose point has not opened: hold. Once a counter opens it: strike.
+    const BossScriptDef def = storyDef(R"J(, "rules": {"unhurt": true, "survivalSeconds": 100})J");
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    StoryBossTick in;
+    in.autoplay = true;
+    in.bossHp = 400;
+    CHECK(run.tick(in).hold);
+    bool opened = false;
+    int crits = 0;
+    double at = 0.0;
+    for (int i = 1; i < 10000 && !run.over(); ++i) {
+        in.t = i * 0.02;
+        in.blows = (i % 50 == 0) ? 1 : 0;
+        const StoryBossOut& o = run.tick(in);
+        if (!o.over) CHECK(o.hpFloor == 400); // nothing pierces unhurt: its whole hp holds until the clock is out
+        for (const BossEvent& e : o.events) {
+            if (e.type == BossEventType::Unlocked) opened = true;
+            if (e.type == BossEventType::Crit) ++crits;
+        }
+        if (opened) CHECK_FALSE(o.hold);
+        at = in.t;
+    }
+    CHECK(opened);
+    CHECK(crits > 0);
+    CHECK(run.over());
+    CHECK(at < 99.0); // each crit took a tenth of the 100 s clock off
+}
+
+TEST_CASE("boss scripts: a weak point is opened by some move unless the boss says noWeakPoint, and then none may open one") {
+    const std::string head = R"J({"version": 1, "id": "w", "hp": 1000, "restSeconds": 0.5, "lock": {"keys": ["shared_blow"], "openSeconds": 3}, )J";
+    const std::string tail = R"J(
+        "offer": {"id": "offer", "counter": "answer", "tell": 0.5, "window": 3, "recover": 0.5, "needsAnswer": true},
+        "phases": [{"moves": ["a", "b"]}, {"enterAt": 0.5, "moves": ["a", "b"]}]})J";
+    const std::string opens = R"J("moves": [{"id": "a", "counter": "guard", "tell": 0.5, "window": 0.5, "recover": 0.5, "exposeSeconds": 2},
+                  {"id": "b", "counter": "dodge", "tell": 0.5, "window": 0.5, "recover": 0.5}],)J";
+    const std::string shut = R"J("moves": [{"id": "a", "counter": "guard", "tell": 0.5, "window": 0.5, "recover": 0.5},
+                  {"id": "b", "counter": "dodge", "tell": 0.5, "window": 0.5, "recover": 0.5}],)J";
+    BossScriptDef d;
+    std::string err;
+    CHECK(importBossScript(head + opens + tail, d, &err));
+    CHECK_FALSE(d.noWeakPoint);
+    CHECK(importBossScript(head + R"J("noWeakPoint": true, )J" + shut + tail, d, &err));
+    CHECK(d.noWeakPoint);
+    CHECK_FALSE(importBossScript(head + shut + tail, d, &err));
+    CHECK(err.find("no move exposes or unlocks") != std::string::npos);
+    CHECK_FALSE(importBossScript(head + R"J("noWeakPoint": true, )J" + opens + tail, d, &err));
+    CHECK(err.find("noWeakPoint") != std::string::npos);
 }

@@ -899,6 +899,10 @@ struct ArenaInput {
     // on a flank of its target, inside this lens. Not given (the default): as before, to the bit. The walls' span must
     // outlive the step.
     PartnerCloseView partnerClose{};
+    // The partner starts no new blow this tick (a blow under way still runs out); its brain is told nothing and keeps
+    // its own count. For an unattended driver that holds its damage (StoryBossOut::hold); a player's fight never sets
+    // it. Default false: as without it.
+    bool partnerHold = false;
     // The special (ftcore/ArenaSpecial.h, ArenaFight::setSpecials): the body that performs it, kArenaPlayer (the
     // controlled lead's move) or kArenaAlly (only a partner whose kit is not playable: a party member's move); the
     // player presses it either way, from the prompt. kArenaNobody, the default: none. It starts when
