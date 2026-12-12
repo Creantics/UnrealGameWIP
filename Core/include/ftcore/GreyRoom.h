@@ -52,6 +52,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace ftcore {
@@ -851,12 +852,15 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         }
 
     // 4. The cuts of each standing room, in its own frame; carved hosts, then shells.
-    auto cutsOf = [&](std::size_t i, std::vector<Cut>& cuts, std::string& why, std::vector<MassingBox>& runs) {
+    // holes: each stair's hole in this room's ceiling with the room it rises into, in this room's frame.
+    auto cutsOf = [&](std::size_t i, std::vector<Cut>& cuts, std::string& why, std::vector<MassingBox>& runs,
+                      std::vector<std::pair<std::size_t, Aabb>>& holes) {
         const GreyRoomRow& r = rows[i];
         GreyRoomPlan& p = out.plans[i];
         const double w = p.size[0], d = p.size[1];
         const bool carved = p.host != none;
         cuts.clear();
+        holes.clear();
         cuts.push_back({{-w * 0.5, w * 0.5, -d * 0.5, d * 0.5, p.floor, p.top}, false});
         // How far out of the room a cut through the host goes along a face: to the host's face (carved, out), to the
         // other room's face (room, same host), or the wall only.
@@ -906,6 +910,9 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
                     else z0 = hz0;
                 }
                 cuts.push_back({{u0, u1, w0, w1, z0, z1}, carved && z1 - z0 > kGreyRoomSlab + kGreyRoomEps});
+                // A stair up into a room: that room's floor lining is cut over the hole too, or it lies across the run's top.
+                if (g.kind == GreyOpeningKind::Stair && f == GreyFace::Ceiling && lead == GreyLead::Room && j != none)
+                    holes.push_back({j, Aabb{u0, u1, w0, w1, z0, z1}});
                 if (g.kind == GreyOpeningKind::Stair && f == GreyFace::Ceiling && g.uses.empty()) {
                     // The run: a ramp along +w under the hole, its top at the hole's far edge, at the floor it reaches.
                     const double rise = z1 - p.floor;
@@ -997,11 +1004,13 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
     std::vector<std::vector<Cut>> hostCuts;
     std::vector<std::vector<MassingBox>> roomRuns(rows.size());
     std::vector<std::vector<Cut>> roomCuts(rows.size());
+    std::vector<std::pair<std::size_t, Aabb>> holes;
+    std::vector<std::vector<std::pair<std::size_t, Aabb>>> roomHoles(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i) {
         if (!standing(i)) continue;
         std::string why;
         runs.clear();
-        cutsOf(i, cuts, why, runs);
+        cutsOf(i, cuts, why, runs, holes);
         if (!why.empty()) {
             add(out.plans[i].why, why);
             out.plans[i].fate = GreyRoomFate::Refused;
@@ -1009,6 +1018,7 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         }
         roomCuts[i] = cuts;
         roomRuns[i] = runs;
+        roomHoles[i] = holes;
     }
     // A room led to by a refused room's opening stands on its own; one leading to a room refused just now is refused.
     // One leading to a room marked not built stands, noted.
@@ -1145,6 +1155,35 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         }
         p.pieces = n;
     }
+    // A box room's floor lining less the holes of the stairs that rise into it from standing rooms below, in
+    // its own frame, into parts; false, parts untouched, when no stair rises into it (its lining stays one piece, as before).
+    auto liningHoles = [&](std::size_t i, std::vector<Aabb>& parts) {
+        const GreyRoomPlan& p = out.plans[i];
+        const double rise = rows[i].shape == GreyShape::Slope ? rows[i].rise : 0.0;
+        const Aabb whole{-p.size[0] * 0.5, p.size[0] * 0.5, -p.size[1] * 0.5, p.size[1] * 0.5, p.floor, p.floor + rise + kGreyRoomLining};
+        bool any = false;
+        const double c = std::cos(p.rot * kDeg), s = std::sin(p.rot * kDeg);
+        for (std::size_t j = 0; j < rows.size(); ++j) {
+            if (!standing(j)) continue;
+            for (const auto& [up, hole] : roomHoles[j]) {
+                if (up != i) continue;
+                // The hole's corners from the room below's frame to the plan, then into this room's frame.
+                double lo[2] = {1e300, 1e300}, hi[2] = {-1e300, -1e300};
+                for (int k = 0; k < 4; ++k) {
+                    double x, y;
+                    roomToPlan(out.plans[j], (k & 1) ? hole.x1 : hole.x0, (k & 2) ? hole.y1 : hole.y0, x, y);
+                    const double ru = (x - p.cx) * c + (y - p.cy) * s, rw = -(x - p.cx) * s + (y - p.cy) * c;
+                    lo[0] = std::min(lo[0], ru), hi[0] = std::max(hi[0], ru), lo[1] = std::min(lo[1], rw), hi[1] = std::max(hi[1], rw);
+                }
+                const Aabb cut{lo[0], hi[0], lo[1], hi[1], whole.z0, whole.z1};
+                if (!overlaps(cut, whole)) continue;
+                if (!any) parts.assign(1, whole);
+                any = true;
+                carve(parts, cut, scratch);
+            }
+        }
+        return any;
+    };
     // Every standing room: its floor lining, its runs and its light.
     for (std::size_t i = 0; i < rows.size(); ++i) {
         GreyRoomPlan& p = out.plans[i];
@@ -1161,6 +1200,25 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
                 strip.room = i;
                 strip.host = p.host;
                 out.pieces.push_back(std::move(strip));
+            }
+        } else if (liningHoles(i, solid)) { // cut over the stairs rising into it: /FLOOR, then /FLOOR2 on
+            const double width = p.size[0];
+            for (std::size_t k = 0; k < solid.size(); ++k) {
+                const Aabb& a = solid[k];
+                GreyPiece part;
+                part.box = toPlan(a, p.cx, p.cy, p.rot, rows[i].room + "/FLOOR" + (k ? std::to_string(k + 1) : std::string()),
+                                  "grey_room_floor");
+                if (rise > 0.0) { // each part keeps the slope under it
+                    const double t0 = (a.x0 + width * 0.5) / width, t1 = (a.x1 + width * 0.5) / width;
+                    part.box.z0 = p.floor + rise * t0, part.box.z1 = p.floor + rise * t1 + kGreyRoomLining;
+                    part.box.sloped = true;
+                    part.box.slopeFrom = p.floor + rise * t0 + kGreyRoomLining, part.box.slopeTo = p.floor + rise * t1 + kGreyRoomLining;
+                    part.box.slopeThick = kGreyRoomLining;
+                }
+                part.kind = GreyPieceKind::Lining;
+                part.room = i;
+                part.host = p.host;
+                out.pieces.push_back(std::move(part));
             }
         } else {
             GreyPiece lining;
