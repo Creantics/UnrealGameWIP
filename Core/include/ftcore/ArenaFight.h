@@ -408,6 +408,10 @@ inline constexpr std::size_t kMaxArenaLookPath = 95;
 inline constexpr std::uint8_t kArenaNoKind = 0xFF;
 
 // One attack, the player's or an enemy's.
+// A lead's blow with a knockback throws the struck body back over this long (ArenaAttack::knockback), at most this far.
+inline constexpr float kArenaKnockbackTime = 0.25f;
+inline constexpr float kArenaMaxKnockback = 6.f;
+
 struct ArenaAttack {
     float startup = 0.35f;    // before the active part (an enemy's telegraph)
     float active = 0.15f;     // the only part that can connect
@@ -431,6 +435,8 @@ struct ArenaAttack {
     float hitStop = 0.f;      // s the body it lands on pauses (see Hit pause); 0: none
     float hitStopSelf = 1.f;  // share of hitStop the attacker pauses too (0: a shot, the shooter goes on)
     float jolt = 0.f;         // degrees the host's camera kicks when it lands (ArenaImpact.h); 0: none
+    float knockback = 0.f;    // a lead's blow: metres it throws a living enemy back along the blow, over
+                              // kArenaKnockbackTime (a heavy's weight: hits that land); 0: none. 0..kArenaMaxKnockback
     std::uint8_t maxTargets = 0; // 0: connects with every target in range and arc; N: with at most N distinct
                                  // targets over its whole active part, the nearest first (the player's matter)
 
@@ -442,6 +448,12 @@ struct ArenaAttack {
 // arenaStrikePattern turns it into a FightAnimator strike pattern.
 enum class ArenaWeapon : std::uint8_t { None, Gauntlets, Guns, Magic };
 FTCORE_API const char* arenaWeaponName(ArenaWeapon w); // "none", "gauntlets", "guns", "magic". Literals.
+
+// A lead's own attack kind, what its light does: a strike up close (gauntlets, and none), a shot (guns: the aimed
+// light, a lane down the ring) or a bolt (magic: a reach past a strike). From the kit's weapon.
+enum class ArenaLeadAttack : std::uint8_t { Strike, Shot, Bolt };
+FTCORE_API ArenaLeadAttack arenaLeadAttack(ArenaWeapon w);
+FTCORE_API const char* arenaLeadAttackName(ArenaLeadAttack a); // "strike", "shot", "bolt". Literals.
 
 // Why ArenaFight::switchLeads refused (ArenaFight::switchRefusal). Append only.
 // When several apply, one wins and is the one named and counted: not begun (NotFighting: there is no fight), then
@@ -1119,6 +1131,7 @@ struct ArenaStats {
     int blockCalls = 0; // blocks of a BLOCK call guarded inside its call window (blockCallGuard of the cost)
     int parries = 0;
     int ripostes = 0;
+    int knockbacks = 0; // the player's blows that threw a living enemy back (ArenaAttack::knockback)
     int evades = 0;
     int heals = 0;
     int staggers = 0;  // enemy poise breaks

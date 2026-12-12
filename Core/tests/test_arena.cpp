@@ -10833,3 +10833,84 @@ TEST_CASE("arena waves: a rule's win wins the fight whatever is held back; nextW
     CHECK_FALSE(unstarted.waveCleared());
     CHECK_FALSE(unstarted.nextWave(wave));
 }
+
+namespace {
+// One heavy at an enemy 1.5 m ahead (+x): how far its output velocity carries it over two seconds (the Rig moves no
+// body, so the throw is read as the sum of velocity x dt), and the fight's knockback count.
+struct KnockRun {
+    float travel = 0.f;
+    int hits = 0;
+    int knockbacks = 0;
+    bool alive = false;
+};
+KnockRun knockRun(float knock, bool boss) {
+    ArenaFighter f = ruleFighter();
+    f.heavy.knockback = knock;
+    ArenaEnemyKind k = dummyKind();
+    k.boss = boss;
+    Rig rig(f, {k});
+    rig.put(0, 1.5f, 0.f);
+    rig.in.heavy = true;
+    KnockRun r;
+    for (int i = 0; i < 120; ++i) r.travel += rig.tick().enemies[0].velocity.x * kDt;
+    r.hits = rig.fight.stats().hits;
+    r.knockbacks = rig.fight.stats().knockbacks;
+    r.alive = rig.fight.enemyAlive(0);
+    return r;
+}
+} // namespace
+
+TEST_CASE("arena knockback: a heavy blow throws a living enemy back its knockback along the blow; never a boss") {
+    const KnockRun none = knockRun(0.f, false), thrown = knockRun(2.f, false);
+    REQUIRE(none.hits == 1);
+    REQUIRE(thrown.hits == 1);
+    CHECK(thrown.alive);
+    CHECK(none.knockbacks == 0);
+    CHECK(thrown.knockbacks == 1);
+    CHECK(thrown.travel - none.travel == doctest::Approx(2.f).epsilon(0.02)); // away from the player, the full 2 m
+    const KnockRun bossNone = knockRun(0.f, true), bossHit = knockRun(2.f, true);
+    REQUIRE(bossHit.hits == 1);
+    CHECK(bossHit.knockbacks == 0); // a boss's own script moves it (as a special's knock-back)
+    CHECK(bossHit.travel == doctest::Approx(bossNone.travel));
+}
+
+TEST_CASE("arena lead attacks: each lead's own attack kind, and its heavy throws the body back") {
+    CHECK(arenaLeadAttack(ArenaWeapon::None) == ArenaLeadAttack::Strike);
+    CHECK(arenaLeadAttack(ArenaWeapon::Gauntlets) == ArenaLeadAttack::Strike);
+    CHECK(arenaLeadAttack(ArenaWeapon::Guns) == ArenaLeadAttack::Shot);
+    CHECK(arenaLeadAttack(ArenaWeapon::Magic) == ArenaLeadAttack::Bolt);
+    CHECK(std::string_view(arenaLeadAttackName(ArenaLeadAttack::Strike)) == "strike");
+    CHECK(std::string_view(arenaLeadAttackName(ArenaLeadAttack::Shot)) == "shot");
+    CHECK(std::string_view(arenaLeadAttackName(ArenaLeadAttack::Bolt)) == "bolt");
+    const ArenaTable t = loadShipped();
+    const ArenaFighter* devin = t.findFighter("devin");
+    const ArenaFighter* duy = t.findFighter("duy");
+    const ArenaFighter* third = t.findFighter("third");
+    REQUIRE(devin);
+    REQUIRE(duy);
+    REQUIRE(third);
+    CHECK(arenaLeadAttack(devin->weapon) == ArenaLeadAttack::Strike);
+    CHECK(arenaLeadAttack(duy->weapon) == ArenaLeadAttack::Shot);
+    CHECK(arenaLeadAttack(third->weapon) == ArenaLeadAttack::Bolt);
+    CHECK(devin->light[0].range <= 2.5f);  // the gauntlets strike up close
+    CHECK(duy->shot.width > 0.f);          // the guns' aimed light is a lane ...
+    CHECK(duy->shot.range >= 20.f);        // ... far down the ring
+    CHECK(third->light[0].range >= 3.f);   // the magic's bolt reaches past a strike
+    for (const ArenaFighter* lead : {devin, duy, third}) CHECK(lead->heavy.knockback > 0.f);
+    CHECK(devin->heavy.knockback > third->heavy.knockback); // the gauntlets throw hardest, the bolt least
+}
+
+TEST_CASE("arena knockback: the key is read and held to its range") {
+    const std::string ok = R"({ "version": 1, "fighters": [ { "id": "default", "heavy": { "knockback": 1.5 } } ],
+        "enemies": [ { "id": "dummy" } ], "default": { "enemies": ["dummy"] }, "fights": [] })";
+    ArenaTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importArenaTable(ok, t, &err), err);
+    REQUIRE(!t.fighters.empty());
+    CHECK(t.fighters[0].heavy.knockback == doctest::Approx(1.5f));
+    const std::string tooFar = R"({ "version": 1, "fighters": [ { "id": "default", "heavy": { "knockback": 7 } } ],
+        "enemies": [ { "id": "dummy" } ], "default": { "enemies": ["dummy"] }, "fights": [] })";
+    ArenaTable bad;
+    CHECK_FALSE(importArenaTable(tooFar, bad, &err));
+    CHECK(err.find("heavy.knockback") != std::string::npos);
+}

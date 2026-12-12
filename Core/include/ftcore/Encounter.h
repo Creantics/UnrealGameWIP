@@ -132,8 +132,8 @@ struct EncounterEntry {
     // The boss script this arena fight plays (`"boss": "<id>"`: Data/Battle/boss_script/<id>.json, BossScript.h);
     // empty: a fight with no boss script. An id of a-z, 0-9 and _, up to 15 characters.
     std::string boss;
-    // A special fight's own rule (`"rule": { "kind": "bout", "hits": 12 }`, FightRules.h): bout, hold, protect, race or
-    // by_hand; kind None for a plain fight. Arena rows only.
+    // A special fight's own rule (`"rule": { "kind": "bout", "hits": 12 }`, FightRules.h): bout, hold, protect, race,
+    // by_hand or siege; kind None for a plain fight. Arena rows only.
     FightRuleDef rule{};
     // The waves after the first (`"waves": [["brute", "brute"], ["maw_pup"]]`, arena rows only): each a line-up of
     // 1..kMaxLineupEnemies at the row's tier, at most kMaxFightWaves. The next comes in when the last one's foes are all

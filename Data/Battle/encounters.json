@@ -87,7 +87,7 @@
     { "scene": "315", "fight": "315_f1", "tier": 0, "combat": "arena", "boss": "315_f1", "then": "beat", "enemies": ["kite_boss"] },
     { "scene": "403", "fight": "403_f1", "tier": 0, "combat": "arena", "boss": "403_f1", "enemies": ["kite_boss"] },
     { "scene": "406", "fight": "406_f1", "tier": 0, "combat": "arena", "boss": "406_f1", "enemies": ["kite_boss"] },
-    { "scene": "407", "fight": "407_f1", "tier": 0, "combat": "arena", "rule": { "kind": "hold", "seconds": 90 }, "enemies": ["brute", "brute", "brute"] },
+    { "scene": "407", "fight": "407_f1", "tier": 0, "combat": "arena", "rule": { "kind": "siege", "seconds": 90, "wardHp": 400 }, "enemies": ["brute", "brute", "brute"] },
     { "scene": "408", "fight": "408_f1", "tier": 0, "combat": "arena", "rule": { "kind": "protect", "wardHp": 400 }, "enemies": ["brute", "brute", "brute"] },
     { "scene": "409", "fight": "409_f1", "tier": 0, "combat": "arena", "boss": "409_f1", "then": "beat", "enemies": ["kite_boss"] },
     { "scene": "f02", "fight": "f02_f1", "tier": 0, "combat": "arena", "boss": "f02_f1", "enemies": ["kite_boss"] },

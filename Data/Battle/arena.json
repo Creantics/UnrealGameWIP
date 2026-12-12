@@ -35,7 +35,7 @@
         { "startup": 0.16, "active": 0.12, "recovery": 0.4, "damage": 16, "poiseDamage": 18, "range": 2.1, "stamina": 0, "cancelRoll": 0.3, "cancelGuard": 0.3, "cancelLight": 0.55, "hitStop": 0.05, "jolt": 0.9 },
         { "startup": 0.2, "active": 0.14, "recovery": 0.55, "range": 2.1, "arcCos": 0, "damage": 24, "poiseDamage": 32, "lunge": 0.7, "tracking": 8, "stamina": 0, "cancel": 0.5, "cancelRoll": 0.3, "cancelGuard": 0.3, "cancelLight": 0.55, "hitStop": 0.05, "jolt": 0.9 }
       ],
-      "heavy": { "startup": 0.5, "damage": 44, "poiseDamage": 60, "range": 2.2, "jolt": 1.6 },
+      "heavy": { "startup": 0.5, "damage": 44, "poiseDamage": 60, "range": 2.2, "jolt": 1.6, "knockback": 1.6 },
       "jumpLight": { "startup": 0.12, "active": 0.1, "recovery": 0.3, "range": 1.8, "arcCos": 0.3, "damage": 16, "poiseDamage": 20, "lunge": 0.3, "tracking": 6, "stamina": 0, "hitStop": 0.06, "jolt": 0.9 },
       "riposte": { "damage": 60, "range": 2.8, "jolt": 2.2 },
       "release": { "damage": 36, "jolt": 1.8 },
@@ -52,7 +52,7 @@
         { "startup": 0.24, "active": 0.12, "recovery": 0.45, "range": 2.6, "arcCos": 0.1, "damage": 17, "poiseDamage": 20, "lunge": 0.6, "tracking": 7, "stamina": 0, "cancel": 0.5, "cancelRoll": 0.4, "cancelGuard": 0.45, "cancelLight": 0.65, "hitStop": 0.06, "jolt": 0.9 }
       ],
       "shot": { "startup": 0.2, "active": 0.06, "recovery": 0.3, "range": 30, "width": 0.3, "damage": 10, "poiseDamage": 6, "lunge": 0, "tracking": 6, "stamina": 12, "cancel": 0.55, "maxTargets": 1, "hitStop": 0.04, "hitStopSelf": 0, "jolt": 0.35 },
-      "heavy": { "startup": 0.4, "active": 0.12, "recovery": 0.6, "range": 2.7, "arcCos": -0.2, "damage": 36, "poiseDamage": 45, "lunge": 0.8, "tracking": 6, "armor": 0.3, "stamina": 24, "cancel": 0.7, "jolt": 1.6 },
+      "heavy": { "startup": 0.4, "active": 0.12, "recovery": 0.6, "range": 2.7, "arcCos": -0.2, "damage": 36, "poiseDamage": 45, "lunge": 0.8, "tracking": 6, "armor": 0.3, "stamina": 24, "cancel": 0.7, "jolt": 1.6, "knockback": 1.2 },
       "jumpLight": { "startup": 0.14, "active": 0.12, "recovery": 0.3, "range": 2.4, "arcCos": 0.3, "damage": 13, "poiseDamage": 14, "lunge": 0.5, "tracking": 6, "stamina": 0, "hitStop": 0.06, "jolt": 0.7 },
       "riposte": { "damage": 44, "jolt": 2.2 },
       "guardArcCos": 0.35, "guardAbsorb": 0.85, "guardMoveScale": 0.8, "guardBreakTime": 0.9,
@@ -65,7 +65,7 @@
         { "startup": 0.16, "active": 0.1, "recovery": 0.32, "range": 3.6, "arcCos": 0.6, "damage": 9, "poiseDamage": 8, "lunge": 0, "tracking": 7, "stamina": 0, "cancel": 0.5, "hitStop": 0.05, "jolt": 0.5 },
         { "startup": 0.24, "active": 0.12, "recovery": 0.45, "range": 3.6, "arcCos": 0.6, "damage": 14, "poiseDamage": 16, "lunge": 0, "tracking": 7, "stamina": 0, "cancel": 0.5, "hitStop": 0.06, "jolt": 0.8 }
       ],
-      "heavy": { "startup": 0.6, "active": 0.14, "recovery": 0.65, "range": 1.8, "arcCos": -0.6, "damage": 30, "poiseDamage": 60, "lunge": 0, "tracking": 4, "armor": 0.3, "stamina": 26, "cancel": 0.7, "hitStop": 0.1, "jolt": 1.4 },
+      "heavy": { "startup": 0.6, "active": 0.14, "recovery": 0.65, "range": 1.8, "arcCos": -0.6, "damage": 30, "poiseDamage": 60, "lunge": 0, "tracking": 4, "armor": 0.3, "stamina": 26, "cancel": 0.7, "hitStop": 0.1, "jolt": 1.4, "knockback": 0.9 },
       "partnerReach": 8.5, "partnerStandoff": 5,
       "guardArcCos": -1, "guardAbsorb": 0.75, "guardMoveScale": 0.35, "guardBreakTime": 1.4,
       "parryWindow": 0.12, "parryRearm": 0.5, "parryStop": 0.16,

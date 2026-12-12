@@ -526,7 +526,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             if (!rule.isObject()) {
                 errors.push_back(rp + ": expected an object");
             } else if (!kind.isString() || !fightRuleFromName(kind.string(), r.kind)) {
-                errors.push_back(rp + ".kind: expected bout, hold, protect, race or by_hand");
+                errors.push_back(rp + ".kind: expected bout, hold, protect, race, by_hand or siege");
             } else {
                 encUnknownKeys(rule, rp, {"kind", "hits", "seconds", "wardHp"}, warnings);
                 const JsonValue hits = rule["hits"], seconds = rule["seconds"], ward = rule["wardHp"];
@@ -537,7 +537,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                     errors.push_back(rp + ": only an arena fight (\"combat\": \"arena\") has a fight rule");
                 else if (!validFightRule(r))
                     errors.push_back(rp + ": a bout needs hits 1..99, a hold or a race seconds 10..900, a protect wardHp "
-                                          "1..100000, and by_hand nothing; no other number");
+                                          "1..100000, a siege both seconds and wardHp, and by_hand nothing; no other number");
                 else
                     e.rule = r;
             }
@@ -551,7 +551,8 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                 errors.push_back(wp + ": only an arena fight (\"combat\": \"arena\") comes in waves");
             } else if (!e.boss.empty()) {
                 errors.push_back(wp + ": a boss fight plays its boss script's line-up, in one wave");
-            } else if (e.rule.kind == FightRuleKind::Hold || e.rule.kind == FightRuleKind::Bout) {
+            } else if (e.rule.kind == FightRuleKind::Hold || e.rule.kind == FightRuleKind::Bout ||
+                       e.rule.kind == FightRuleKind::Siege) {
                 errors.push_back(wp + ": a hold's or a bout's foes stay up to its end, so no later wave would come");
             } else {
                 for (std::uint32_t w = 0; w < waves.size(); ++w) {

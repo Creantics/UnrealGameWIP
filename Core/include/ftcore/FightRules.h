@@ -9,7 +9,9 @@
 //   protect:  someone the party keeps (the fight's ally body): the ward's hp, drained by the foes' blows on the ally;
 //             it running out loses the fight; the fight is won as usual;
 //   race:     the fight is won as usual, but within `seconds` (a race, a chase): the clock running out loses it;
-//   by_hand:  the lead fights by hand: no aimed shot (the gun's light is the kit's own chain).
+//   by_hand:  the lead fights by hand: no aimed shot (the gun's light is the kit's own chain);
+//   siege:    a hold that also keeps someone: the foes are kept up, the clock running out wins, and the ward running
+//             out (as protect) loses first.
 //
 // The host reads back, each tick: whether the foes are kept up (their hp floor 1), whether the fight ends now (won or
 // lost), and the rule's first act (one run line).
@@ -20,10 +22,10 @@
 
 namespace ftcore {
 
-enum class FightRuleKind : std::uint8_t { None, Bout, Hold, Protect, Race, ByHand }; // append only
-inline constexpr std::uint8_t kFightRuleKinds = 6;
+enum class FightRuleKind : std::uint8_t { None, Bout, Hold, Protect, Race, ByHand, Siege }; // append only
+inline constexpr std::uint8_t kFightRuleKinds = 7;
 
-// "none", "bout", "hold", "protect", "race", "by_hand". A literal.
+// "none", "bout", "hold", "protect", "race", "by_hand", "siege". A literal.
 inline const char* fightRuleName(FightRuleKind k) {
     switch (k) {
     case FightRuleKind::None: return "none";
@@ -32,6 +34,7 @@ inline const char* fightRuleName(FightRuleKind k) {
     case FightRuleKind::Protect: return "protect";
     case FightRuleKind::Race: return "race";
     case FightRuleKind::ByHand: return "by_hand";
+    case FightRuleKind::Siege: return "siege";
     }
     return "none";
 }
@@ -50,8 +53,8 @@ inline bool fightRuleFromName(std::string_view name, FightRuleKind& out) {
 struct FightRuleDef {
     FightRuleKind kind = FightRuleKind::None;
     int hits = 0;         // Bout: 1..99 landed blows
-    float seconds = 0.0f; // Hold, Race: 10..900
-    int wardHp = 0;       // Protect: 1..100000
+    float seconds = 0.0f; // Hold, Race, Siege: 10..900
+    int wardHp = 0;       // Protect, Siege: 1..100000
 };
 
 inline bool fightRuleIn(float v, float lo, float hi) { return v >= lo && v <= hi; } // false for NaN
@@ -65,6 +68,8 @@ inline bool validFightRule(const FightRuleDef& d) {
     case FightRuleKind::Hold:
     case FightRuleKind::Race: return fightRuleIn(d.seconds, 10.0f, 900.0f) && d.hits == 0 && d.wardHp == 0;
     case FightRuleKind::Protect: return d.wardHp >= 1 && d.wardHp <= 100000 && d.hits == 0 && d.seconds == 0.0f;
+    case FightRuleKind::Siege:
+        return fightRuleIn(d.seconds, 10.0f, 900.0f) && d.wardHp >= 1 && d.wardHp <= 100000 && d.hits == 0;
     }
     return false;
 }
@@ -90,9 +95,11 @@ public:
 
     FightRuleKind kind() const { return def_.kind; }
     bool active() const { return def_.kind != FightRuleKind::None; }
-    // The foes stay up (hp floor 1) until the rule ends the fight: a bout runs to its count, a hold to its clock.
+    // The foes stay up (hp floor 1) until the rule ends the fight: a bout runs to its count, a hold and a siege to
+    // their clock.
     bool keepFoesUp() const {
-        return end_ == FightRuleEnd::None && (def_.kind == FightRuleKind::Bout || def_.kind == FightRuleKind::Hold);
+        return end_ == FightRuleEnd::None && (def_.kind == FightRuleKind::Bout || def_.kind == FightRuleKind::Hold ||
+                                              def_.kind == FightRuleKind::Siege);
     }
     // The lead may not aim a shot.
     bool byHand() const { return def_.kind == FightRuleKind::ByHand; }
@@ -131,6 +138,14 @@ public:
             break;
         case FightRuleKind::ByHand:
             seen_ = true;
+            break;
+        case FightRuleKind::Siege:
+            seen_ = true;
+            if (in.wardDamage > 0) ward_ = ward_ > in.wardDamage ? ward_ - in.wardDamage : 0;
+            if (ward_ <= 0)
+                end_ = FightRuleEnd::Lost; // the one kept is lost before the clock can save the fight
+            else if (clock_ >= def_.seconds)
+                end_ = FightRuleEnd::Won;
             break;
         case FightRuleKind::None: break;
         }

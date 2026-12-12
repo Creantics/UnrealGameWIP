@@ -56,6 +56,40 @@ TEST_CASE("fight rules: names round-trip, each kind's own number is checked, the
     CHECK_FALSE(validFightRule(rule(FightRuleKind::Protect)));
     CHECK(validFightRule(rule(FightRuleKind::ByHand)));
     CHECK_FALSE(validFightRule(rule(FightRuleKind::ByHand, 1)));
+    CHECK(validFightRule(rule(FightRuleKind::Siege, 0, 90.0f, 400)));
+    CHECK_FALSE(validFightRule(rule(FightRuleKind::Siege, 0, 90.0f)));      // no ward
+    CHECK_FALSE(validFightRule(rule(FightRuleKind::Siege, 0, 0.0f, 400)));  // no clock
+    CHECK_FALSE(validFightRule(rule(FightRuleKind::Siege, 3, 90.0f, 400))); // no count
+}
+
+TEST_CASE("fight rules: a siege keeps the foes up; its clock wins, unless the ward runs out first") {
+    FightRuleRun r;
+    r.reset(rule(FightRuleKind::Siege, 0, 10.0f, 100));
+    CHECK(r.keepFoesUp());
+    FightRuleTick t;
+    t.dt = 0.5f;
+    t.wardDamage = 4;
+    FightRuleEnd end = FightRuleEnd::None;
+    int ticks = 0;
+    while (end == FightRuleEnd::None && ticks < 100) {
+        end = r.tick(t);
+        ++ticks;
+    }
+    CHECK(end == FightRuleEnd::Won); // 20 ticks: the clock; the ward 100 - 80 = 20 left
+    CHECK(ticks == 20);
+    CHECK(r.ward() == 20);
+    CHECK_FALSE(r.keepFoesUp());
+    r.reset(rule(FightRuleKind::Siege, 0, 10.0f, 100));
+    t.wardDamage = 30;
+    end = FightRuleEnd::None;
+    ticks = 0;
+    while (end == FightRuleEnd::None && ticks < 100) {
+        end = r.tick(t);
+        ++ticks;
+    }
+    CHECK(end == FightRuleEnd::Lost); // the fourth blow empties the ward at 2 s
+    CHECK(ticks == 4);
+    CHECK(r.ward() == 0);
 }
 
 TEST_CASE("fight rules: a bout keeps the foes up and ends won at its count of landed blows") {
@@ -171,7 +205,7 @@ TEST_CASE("fight rules: the special fights in Data/Battle/encounters.json carry 
         const char* fight;
         FightRuleKind kind;
     } want[] = {{"111_f1", FightRuleKind::Bout},    {"204_f1", FightRuleKind::Bout},    {"302_f1", FightRuleKind::Bout},
-                {"303_f1", FightRuleKind::Bout},    {"303_f2", FightRuleKind::Hold},    {"407_f1", FightRuleKind::Hold},
+                {"303_f1", FightRuleKind::Bout},    {"303_f2", FightRuleKind::Hold},    {"407_f1", FightRuleKind::Siege},
                 {"408_f1", FightRuleKind::Protect}, {"212_f1", FightRuleKind::Protect}, {"112_f1", FightRuleKind::Race},
                 {"307_f1", FightRuleKind::ByHand}};
     std::uint8_t kinds = 0;
@@ -201,9 +235,13 @@ TEST_CASE("fight rules: a fight's ticks allocate nothing") {
         if (d.kind == FightRuleKind::Bout) d.hits = 50;
         if (d.kind == FightRuleKind::Hold || d.kind == FightRuleKind::Race) d.seconds = 10.0f;
         if (d.kind == FightRuleKind::Protect) d.wardHp = 300;
+        if (d.kind == FightRuleKind::Siege) {
+            d.seconds = 10.0f;
+            d.wardHp = 300;
+        }
         r.reset(d);
         for (int i = 0; i < 1000; ++i) ends += r.tick(t) != FightRuleEnd::None ? 1 : 0;
     }
     CHECK(ftcore_test::allocStats().count == before);
-    CHECK(ends == 4); // every kind but by_hand ends once
+    CHECK(ends == 5); // every kind but by_hand ends once
 }

@@ -1915,6 +1915,21 @@ struct ArenaFightImpl {
             ++stats.partnerBlows;
         }
         emit(ArenaEventType::Hit, b.striker, id(i), b.move, amount, foe.pos);
+        if (a.knockback > 0.f && foe.hp > 0 && !def.enemies[i].boss && !unhurt(foe)) {
+            // A heavy blow throws the living body back along it, as a special's knock-back does (never a boss: its
+            // own script moves it); armour in the foe's own swing takes its share, as it does of poise.
+            float share = 0.f;
+            if (foe.brain == ArenaBrain::Attack) {
+                const ArenaAttack& own = fight.enemyAttackNow(i);
+                if (foe.stateTime < own.startup + own.active) share = std::clamp(own.armor, 0.f, 1.f);
+            }
+            const float metres = a.knockback * (1.f - share);
+            if (metres > 0.f) {
+                foe.shoveVel = arenaScaled(arenaUnit(arenaSub(foe.pos, b.from), b.facing), metres / kArenaKnockbackTime);
+                foe.shoveLeft = kArenaKnockbackTime;
+                if (player) ++stats.knockbacks;
+            }
+        }
         if (player) { // the pause: the player has moved this tick, the enemies not yet
             pause(pl.stopUntil, t1, a.hitStop * std::clamp(a.hitStopSelf, 0.f, 1.f));
             pause(foe.stopUntil, t0, a.hitStop);
@@ -4911,6 +4926,25 @@ int arenaWholeBeats(float seconds, float bpm) {
     return static_cast<int>(beats);
 }
 
+ArenaLeadAttack arenaLeadAttack(ArenaWeapon w) {
+    switch (w) {
+    case ArenaWeapon::Guns: return ArenaLeadAttack::Shot;
+    case ArenaWeapon::Magic: return ArenaLeadAttack::Bolt;
+    case ArenaWeapon::None:
+    case ArenaWeapon::Gauntlets: return ArenaLeadAttack::Strike;
+    }
+    return ArenaLeadAttack::Strike;
+}
+
+const char* arenaLeadAttackName(ArenaLeadAttack a) {
+    switch (a) {
+    case ArenaLeadAttack::Strike: return "strike";
+    case ArenaLeadAttack::Shot: return "shot";
+    case ArenaLeadAttack::Bolt: return "bolt";
+    }
+    return "strike";
+}
+
 const char* arenaWeaponName(ArenaWeapon w) {
     switch (w) {
     case ArenaWeapon::None: return "none";
@@ -5434,7 +5468,7 @@ constexpr std::string_view kArenaAttackKeys[] = {"startup", "active",      "reco
                                                  "damage",  "poiseDamage", "guardDamage", "lunge",  "tracking",
                                                  "armor",   "stamina",     "cancel",      "maxTargets", "width",
                                                  "cancelGuard", "cancelRoll", "cancelLight", "hitStop", "hitStopSelf",
-                                                 "jolt"};
+                                                 "jolt", "knockback"};
 
 std::string arenaFormat(double v) {
     char buffer[32];
@@ -5521,6 +5555,7 @@ void arenaParseAttack(JsonValue j, const std::string& path, ArenaAttack& a, Aren
     arenaNum(j, "hitStop", a.hitStop, 0, kArenaMaxStop, false, path, errors);
     arenaNum(j, "hitStopSelf", a.hitStopSelf, 0, 1, false, path, errors);
     arenaNum(j, "jolt", a.jolt, 0, kArenaMaxJolt, false, path, errors);
+    arenaNum(j, "knockback", a.knockback, 0, kArenaMaxKnockback, false, path, errors);
     // A cancel window opens no sooner than the active part: an earlier one would let the attack be cut before it
     // could hit (a feint), which no attack offers.
     const float whole = a.startup + a.active + a.recovery;
