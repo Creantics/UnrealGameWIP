@@ -229,6 +229,8 @@ constexpr int32 kQteWords = static_cast<int32>(ftcore::kActionButtonCount) + 2; 
 const FTUiText kVictoryUi(TEXT("battle.victory"));
 const FTUiText kDefeatUi(TEXT("battle.defeat"));
 const FTUiText kAgainUi(TEXT("battle.again"));
+const FTUiText kDefeatRetryUi(TEXT("battle.defeat_retry"));
+const FTUiText kDefeatQuitUi(TEXT("battle.defeat_quit"));
 const FTUiText kAutoPlayUi(TEXT("arena.autoplay"));
 const FTUiText kIdleUi(TEXT("arena.idle"));
 const FTUiText kStoryHintUi(TEXT("story.hint"));
@@ -2639,6 +2641,10 @@ private:
 		}
 		AgainWord = kAgainUi;
 		AgainW = TextWidth(AgainWord, LabelFont);
+		AskWord[0] = kDefeatRetryUi;
+		AskWord[1] = kDefeatQuitUi;
+		AskW[0] = TextWidth(AskWord[0], LabelFont);
+		AskW[1] = TextWidth(AskWord[1], LabelFont);
 		TagWord[0] = kAutoPlayUi;
 		TagWord[1] = kIdleUi;
 		VictoryWord = Cased(UiTextRole::Subtitle, kVictoryUi);
@@ -4544,7 +4550,9 @@ private:
 		{
 			bWon = Fight.phase() == ftcore::ArenaPhase::Victory;
 			ResultA = FMath::Clamp(static_cast<float>(Runner.GetResultAge() / kResultFade), 0.f, 1.f);
-			bAgain = !Runner.IsAutoPlay() && Runner.CanFightAgain();
+			bAsk = Runner.IsDefeatAsking();
+			AskCursor = Runner.GetDefeatPrompt().cursor;
+			bAgain = !bAsk && Runner.GetDefeatChoice() == ftcore::DefeatChoice::None && !Runner.IsAutoPlay() && Runner.CanFightAgain();
 		}
 		else if (UiStateShot() == EUiStateShot::Defeat)
 		{
@@ -4552,6 +4560,7 @@ private:
 			bWon = false;
 			ResultA = 1.f;
 			bAgain = false;
+			bAsk = false;
 		}
 		static const bool bShotRun = FParse::Param(FCommandLine::Get(), TEXT("ArenaShotUi")); // review stills carry no debug tag
 		TagMode = bShotRun ? 0 : (Runner.IsIdle() ? 2 : (Runner.IsAutoPlay() ? 1 : 0));
@@ -4799,6 +4808,15 @@ private:
 			{
 				P.Text(CX - AgainW * 0.5f, Size.Y - 50.f * S - Up, AgainWord, LabelFont, Tok(UiToken::InkDim, ResultA));
 			}
+			if (bAsk)
+			{
+				// Retry over Quit to Title under the word: the selected one in ink, the other dim.
+				for (int32 I = 0; I < 2; ++I)
+				{
+					P.Text(CX - AskW[I] * 0.5f, Size.Y - (78.f - 28.f * I) * S - Up, AskWord[I], LabelFont,
+						Tok(AskCursor == I ? UiToken::Ink : UiToken::InkDim, ResultA));
+				}
+			}
 		}
 		if (TagMode > 0)
 		{
@@ -5040,9 +5058,13 @@ private:
 	float ResultLineH = 0.f, ResultAsc = 0.f;
 	FString VictoryWord, DefeatWord, AgainWord;
 	float VictoryW = 0.f, DefeatW = 0.f, AgainW = 0.f;
+	FString AskWord[2]; // the defeat prompt's Retry and Quit to Title
+	float AskW[2] = {};
 	bool bResult = false;
 	bool bWon = false;
 	bool bAgain = false;
+	bool bAsk = false;  // the defeat prompt is up
+	int32 AskCursor = 0;
 	float ResultA = 0.f;
 	int32 TagMode = 0; // 1 autoplay, 2 idle
 	FString TagWord[2];
@@ -7437,6 +7459,10 @@ private:
 const FTUiText kMenuPauseTitleUi(TEXT("pause.title"));
 const FTUiText kMenuResumeUi(TEXT("pause.resume"));
 const FTUiText kMenuSettingsUi(TEXT("pause.settings"));
+const FTUiText kMenuJournalUi(TEXT("pause.journal"));
+const FTUiText kMenuJournalNowUi(TEXT("journal.now"));
+const FTUiText kMenuJournalBeforeUi(TEXT("journal.before"));
+const FTUiText kMenuJournalEmptyUi(TEXT("journal.empty"));
 const FTUiText kMenuQuitTitleUi(TEXT("pause.quit_title"));
 const FTUiText kMenuQuitGameUi(TEXT("pause.quit_game"));
 const FTUiText kMenuAskTitleUi(TEXT("pause.ask_title"));
@@ -7674,8 +7700,11 @@ private:
 		NoteAsc = Asc(NoteFont);
 
 		PauseTitle = CasedFor(UiTextRole::Title, kMenuPauseTitleUi.Get());
+		JournalNowWord = CasedFor(UiTextRole::Label, kMenuJournalNowUi.Get());
+		JournalBeforeWord = CasedFor(UiTextRole::Label, kMenuJournalBeforeUi.Get());
+		JournalEmpty = kMenuJournalEmptyUi.Get();
 		PauseTitleW = TextWidth(PauseTitle, TitleFont);
-		const FTUiText* const Items[UFTPauseSubsystem::RowCount] = {&kMenuResumeUi, &kMenuSettingsUi, &kMenuQuitTitleUi, &kMenuQuitGameUi};
+		const FTUiText* const Items[UFTPauseSubsystem::RowCount] = {&kMenuResumeUi, &kMenuSettingsUi, &kMenuJournalUi, &kMenuQuitTitleUi, &kMenuQuitGameUi};
 		MaxItemW = 0.f;
 		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
 		{
@@ -7788,6 +7817,8 @@ private:
 		const float First = TitleTop + TitleAsc + 72.f * S;
 		const float Step = kMenuRowStep * RowAsc;
 		bConfirm = Menu.confirming();
+		bReading = Menu.reading();
+		JournalOf = &Pause;
 		bAskGame = Menu.selected() == ftcore::PauseItem::QuitGame;
 		bYes = Menu.confirmYes();
 		Selected = static_cast<int32>(Menu.selected());
@@ -7795,7 +7826,7 @@ private:
 		{
 			RowTop[I] = First + Step * I;
 			bItemOn[I] = Menu.enabled(static_cast<ftcore::PauseItem>(I));
-			Pause.SetRowRect(I, bConfirm ? FBox2D(ForceInit) : WordBox(X0, RowTop[I], ItemW[I], RowAsc));
+			Pause.SetRowRect(I, bConfirm || bReading ? FBox2D(ForceInit) : WordBox(X0, RowTop[I], ItemW[I], RowAsc));
 		}
 		AskTop = First;
 		NoteTop = AskTop + HeadAsc + 24.f * S;
@@ -7916,9 +7947,42 @@ private:
 		Mesh.Stroke(Line, Tok(UiToken::Ink, kMenuRestInk));
 	}
 
+	// The journal page in place of the list: the scene being played, then the ones before it (UFTPauseSubsystem).
+	void PaintJournal(const FPainter& P) const
+	{
+		const UFTPauseSubsystem* Pause = JournalOf.Get();
+		float Y = RowTop[0];
+		const float Step = kMenuRowStep * RowAsc;
+		if (!Pause || Pause->GetJournalNow().IsEmpty())
+		{
+			P.Text(X0, Y, JournalEmpty, RowFont, Tok(UiToken::Ink, kMenuRestInk));
+			return;
+		}
+		P.Text(X0, Y, JournalNowWord, NoteFont, Tok(UiToken::Ink, Hud::NoteInk));
+		Y += NoteAsc + 12.f * S;
+		P.Text(X0, Y, Pause->GetJournalNow(), RowFont, Tok(UiToken::Ink));
+		Y += Step;
+		if (Pause->GetJournalBefore().Num() > 0)
+		{
+			P.Text(X0, Y, JournalBeforeWord, NoteFont, Tok(UiToken::Ink, Hud::NoteInk));
+			Y += NoteAsc + 12.f * S;
+			for (const FString& Line : Pause->GetJournalBefore())
+			{
+				P.Text(X0, Y, Line, RowFont, Tok(UiToken::Ink, kMenuRestInk));
+				Y += Step;
+			}
+		}
+	}
+
 	void PaintPause(const FPainter& P) const
 	{
-		P.Text(X0, TitleTop, PauseTitle, TitleFont, Tok(UiToken::Ink));
+		P.Text(X0, TitleTop, bReading ? ItemWord[static_cast<int32>(ftcore::PauseItem::Journal)] : PauseTitle, TitleFont, Tok(UiToken::Ink));
+		if (bReading)
+		{
+			PaintJournal(P);
+			PaintHint(P, PauseHint, PauseHint2);
+			return;
+		}
 		if (!bConfirm)
 		{
 			for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
@@ -8299,6 +8363,9 @@ private:
 	bool bItemOn[UFTPauseSubsystem::RowCount] = {};
 	float MaxItemW = 0.f, YesW = 0.f, NoW = 0.f, AskW = 0.f, PauseTitleW = 0.f, PauseHintW = 0.f, AskHintW = 0.f;
 	bool bConfirm = false, bAskGame = false, bYes = false;
+	bool bReading = false; // the journal page is up
+	TWeakObjectPtr<const UFTPauseSubsystem> JournalOf;
+	FString JournalNowWord, JournalBeforeWord, JournalEmpty;
 	float AskTop = 0.f, NoteTop = 0.f, ChoiceTop = 0.f, NoX = 0.f;
 
 	// settings

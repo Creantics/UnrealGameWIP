@@ -111,6 +111,8 @@ const FTUiText kDownArena(TEXT("battle.down"));
 const FTUiText kVictoryArena(TEXT("battle.victory"));
 const FTUiText kDefeatArena(TEXT("battle.defeat"));
 const FTUiText kAgainArena(TEXT("battle.again"));
+const FTUiText kRetryArena(TEXT("battle.defeat_retry"));
+const FTUiText kQuitTitleArena(TEXT("battle.defeat_quit"));
 
 constexpr double kArenaPopupLife = 0.9;
 constexpr double kArenaImpactLife = 0.3;  // the tell's flash once the move is active
@@ -1017,7 +1019,18 @@ void AFTArenaHUD::DrawResult(const UFTArenaRunner& Mode)
 	DrawStrCentered(bWon ? kVictoryArena : kDefeatArena, ArenaAlpha(bWon ? kArenaGold : kArenaRed, Fade), CX, Top + 28.f * S,
 		GEngine->GetLargeFont(), 3.f);
 	DrawStrCentered(StatsText, ArenaAlpha(kArenaWhite, Fade), CX, Top + 140.f * S, GEngine->GetMediumFont(), 1.1f);
-	if (!Mode.IsAutoPlay() && Mode.CanFightAgain())
+	const ftcore::DefeatPrompt& Ask = Mode.GetDefeatPrompt();
+	if (Ask.open)
+	{
+		// Retry or Quit to Title (the selected one in gold and a little larger); Up / Down, Enter / Space / pad A.
+		for (uint8 I = 0; I < ftcore::DefeatPrompt::kItems; ++I)
+		{
+			const bool bOn = Ask.cursor == I;
+			DrawStrCentered(I == 0 ? kRetryArena : kQuitTitleArena, ArenaAlpha(bOn ? kArenaGold : kArenaDim, Fade), CX,
+				Top + (182.f + 32.f * I) * S, GEngine->GetMediumFont(), bOn ? 1.15f : 1.f);
+		}
+	}
+	else if (!Mode.IsAutoPlay() && Mode.CanFightAgain() && Mode.GetDefeatChoice() == ftcore::DefeatChoice::None)
 	{
 		DrawStrCentered(kAgainArena, ArenaAlpha(kArenaDim, Fade), CX, Top + 196.f * S, GEngine->GetMediumFont(), 1.f);
 	}

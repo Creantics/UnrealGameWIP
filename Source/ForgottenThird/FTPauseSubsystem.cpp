@@ -19,6 +19,10 @@
 #include "FTSettingsSubsystem.h"
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
+#include "FTText.h"
+#include "ftcore/JournalPage.h"
+#include "ftcore/StoryDatabase.h"
+#include "ftcore/StoryRunner.h"
 
 namespace
 {
@@ -254,6 +258,9 @@ void UFTPauseSubsystem::Apply(ftcore::PauseAction Action)
 	case ftcore::PauseAction::OpenSettings:
 		OpenSettings();
 		break;
+	case ftcore::PauseAction::OpenJournal:
+		BuildJournal();
+		break;
 	case ftcore::PauseAction::QuitToTitle:
 		QuitToTitle();
 		break;
@@ -265,6 +272,44 @@ void UFTPauseSubsystem::Apply(ftcore::PauseAction Action)
 	case ftcore::PauseAction::Prompt:
 		break;
 	}
+}
+
+void UFTPauseSubsystem::BuildJournal()
+{
+	JournalNow.Reset();
+	JournalBefore.Reset();
+	const UGameInstance* GameInstance = GetGameInstance();
+	const UFTStorySubsystem* Story = GameInstance ? GameInstance->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (Story && Story->IsLoaded())
+	{
+		const ftcore::StoryDatabase& Db = Story->GetDatabase();
+		const std::string_view At = Story->GetRunner().position().scene;
+		const uint32 Current = At.empty() ? ftcore::kJournalNone : Db.findScene(At);
+		const ftcore::JournalPage Page = ftcore::journalPage(static_cast<uint32>(Db.sceneCount()),
+			Current == ftcore::kNone ? ftcore::kJournalNone : Current);
+		auto Line = [&Db](uint32 Index)
+		{
+			const ftcore::Scene& Sc = Db.scene(Index);
+			const FString Title = FT::ToFString(Db.view(Sc.title));
+			const FString World = FT::ToFString(Db.view(Sc.world));
+			return World.IsEmpty() ? Title : FString::Printf(TEXT("%s  \u00B7  %s"), *Title, *World);
+		};
+		FString Ids;
+		if (Page.current != ftcore::kJournalNone)
+		{
+			JournalNow = Line(Page.current);
+			Ids = FT::ToFString(Db.view(Db.scene(Page.current).id));
+		}
+		for (uint32 I = 0; I < Page.recentCount; ++I)
+		{
+			JournalBefore.Add(Line(Page.recent[I]));
+			Ids += (I == 0 ? TEXT(" | ") : TEXT(", ")) + FT::ToFString(Db.view(Db.scene(Page.recent[I]).id));
+		}
+		UE_LOG(LogForgottenThird, Log, TEXT("Pause: journal: %s (%d scenes before this one)."), Ids.IsEmpty() ? TEXT("no scene") : *Ids,
+			JournalBefore.Num());
+		return;
+	}
+	UE_LOG(LogForgottenThird, Log, TEXT("Pause: journal: no story."));
 }
 
 void UFTPauseSubsystem::OpenSettings()

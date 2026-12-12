@@ -41,6 +41,7 @@
 #include "ftcore/BeatChoreo.h"
 #include "ftcore/InputBindings.h"
 #include "ftcore/UiPartyScreen.h"
+#include "ftcore/DefeatPrompt.h"
 
 #include "FTArenaBossVfx.h"
 #include "FTFightSession.h"
@@ -231,6 +232,11 @@ public:
 	bool IsIdle() const { return bIdle; }
 	// The result offers to fight again.
 	bool CanFightAgain() const { return bFightAgain; }
+	// A player's lost story fight asks Retry or Quit to Title (ftcore::DefeatPrompt) before the step is judged: the
+	// prompt is up (open), or what was picked (picked). The host or game mode hands the step back only once it closed.
+	const ftcore::DefeatPrompt& GetDefeatPrompt() const { return DefeatAsk; }
+	bool IsDefeatAsking() const { return DefeatAsk.open; }
+	ftcore::DefeatChoice GetDefeatChoice() const { return DefeatAsk.picked; }
 	AFTArenaFighter* GetPlayerFigure() const { return PlayerFigure; }
 	// The partner's figure in a carrying run; null without one.
 	AFTArenaFighter* GetAllyFigure() const { return AllyFigure; }
@@ -1601,6 +1607,10 @@ private:
 	bool bBossSplitAtStart = false;
 	bool bResultLogged = false;
 	double ResultTime = 0.0;
+	ftcore::DefeatPrompt DefeatAsk; // Retry or Quit to Title after a player's lost story fight
+	// -DefeatAskTest=retry|quit (non-shipping): the autopilot's lost story fight asks too, and picks this after 1.5 s.
+	ftcore::DefeatChoice DefeatTestPick = ftcore::DefeatChoice::None;
+	void TickDefeatAsk(float DeltaSeconds);
 	// How long after the result the autopilot fights again (s): kArenaAutoAgain, or longer for a long defeat clip.
 	double AutoAgainWait = 4.0;
 	double BeginNow = 0.0;

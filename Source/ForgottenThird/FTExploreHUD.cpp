@@ -10,6 +10,11 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+#include "ForgottenThird.h"
 
 #include "FTAimReticle.h"
 #include "FTCutsceneDirector.h"
@@ -130,14 +135,29 @@ void AFTExploreHUD::TryMakeMiniMap(const AFTExploreDirector& D)
 	if (!MiniMap->Init(D))
 	{
 		MiniMap = nullptr;
+		return;
+	}
+	// -MapScreenTest: a run opens the map screen as soon as the map is made, for its line.
+	if (FParse::Param(FCommandLine::Get(), TEXT("MapScreenTest")) && !MiniMap->IsOverlay())
+	{
+		ToggleMapOverlay();
 	}
 }
 
 void AFTExploreHUD::ToggleMapOverlay()
 {
-	if (MiniMap)
+	if (!MiniMap)
 	{
-		MiniMap->ToggleOverlay();
+		return;
+	}
+	MiniMap->ToggleOverlay();
+	if (MiniMap->IsOverlay())
+	{
+		const APawn* Pawn = GetOwningPawn();
+		const AFTExploreDirector* D = FindDirector();
+		const FVector At = Pawn ? Pawn->GetActorLocation() * 0.01 : FVector::ZeroVector;
+		UE_LOG(LogForgottenThird, Display, TEXT("Map: the map screen opened on %s (world %s), the player's mark at %.0f,%.0f m."),
+			*UGameplayStatics::GetCurrentLevelName(this, true), D && !D->WorldId.IsEmpty() ? *D->WorldId : TEXT("-"), At.X, At.Y);
 	}
 }
 

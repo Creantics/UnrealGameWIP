@@ -37,6 +37,7 @@
 #include "FTFieldGuard.h"
 #include "FTGameInstance.h"
 #include "FTLocomotionAnimInstance.h"
+#include "FTMapLinkSubsystem.h"
 #include "FTPartyFollower.h"
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
@@ -635,6 +636,10 @@ void AFTExploreDirector::BeginStoryWalk()
 		UGameplayStatics::SetGlobalTimeDilation(this, 8.f);
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: field step for %s at %s beat %d step %d, marker %d%s."), *Carry.Kind, *Carry.Scene, Carry.Beat, Carry.Step, static_cast<int32>(GoalIndex), bFromTable ? TEXT(" (table)") : TEXT(""));
+	if (UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr)
+	{
+		MapLinks->FieldStepBegan(*this);
+	}
 }
 
 void AFTExploreDirector::PlaceInDistrict(const FFTStoryCarry& Carry, const TCHAR* What)
@@ -1320,6 +1325,13 @@ void AFTExploreDirector::Interact()
 	}
 	if (bStoryWalk)
 	{
+		// A door, stair or platform of the -Links tables in reach (or the open stop list) takes the press first.
+		UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;
+		const AFTExploreCharacter* Player = GetPlayerCharacter();
+		if (MapLinks && Player && MapLinks->TryUse(*this, Player->GetActorLocation()))
+		{
+			return;
+		}
 		if (ftcore::demo::fieldStepUsable(bFieldReached, FieldElapsed))
 		{
 			ReturnToStory();
@@ -1510,6 +1522,14 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 	}
 	if (bStoryWalk)
 	{
+		if (UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr)
+		{
+			MapLinks->TickField(*this, Player->GetActorLocation(), DeltaSeconds);
+			if (MapLinks->HoldsField())
+			{
+				return;
+			}
+		}
 		TickStoryWalk(*Player, DeltaSeconds);
 		return;
 	}

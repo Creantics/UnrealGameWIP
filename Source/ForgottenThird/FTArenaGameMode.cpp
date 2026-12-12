@@ -1058,8 +1058,17 @@ void AFTArenaGameMode::Tick(float DeltaSeconds)
 		// The result shows until the longest defeat clip has played (the autopilot's fight-again wait), and at least
 		// 3 s for a player, then the story takes it.
 		const double Hold = Runner->IsAutoPlay() ? Runner->GetAutoAgainWait() : FMath::Max(3.0, Runner->GetAutoAgainWait());
-		if (Runner->IsFinished() && Runner->GetResultAge() >= Hold)
+		if (Runner->IsFinished() && Runner->GetResultAge() >= Hold && !Runner->IsDefeatAsking())
 		{
+			if (Runner->GetDefeatChoice() == ftcore::DefeatChoice::QuitToTitle)
+			{
+				// The defeat prompt's Quit to Title: the step rolls back, the way the pause menu's does.
+				bStoryHandedBack = true;
+				const UFTGameInstance* QuitGI = GetGameInstance<UFTGameInstance>();
+				UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+				FTStep::QuitToTitle(this, QuitGI ? QuitGI->StoryCarry.ReturnMap : FString(), TEXT("the arena's defeat prompt"));
+				return;
+			}
 			HandBackStory();
 			return;
 		}

@@ -23,6 +23,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 
+#include "ftcore/CreditsRoll.h"
 #include "ftcore/StorySave.h"
 #include "ftcore/TitleMenu.h"
 
@@ -63,6 +64,14 @@ public:
 	// The mouse is over a title item: selects it (a greyed one stays unselected).
 	void HoverTitleItem(ftcore::TitleItem Item) { Menu.hover(Item); }
 
+	// ---- the credits after the end card (for AFTStoryHUD) ----
+	// A press on the end card rolls the credits (ftcore::CreditsRoll); when the last line has left the top, or a press
+	// skips them, the title opens. Lines: credits.line1 .. credits.line<kCreditLineCount> in ui.json.
+	static constexpr int32 kCreditLineCount = 6;
+	static constexpr float kCreditLineStep = 72.f; // reference px on a 1080-high screen
+	bool IsCrediting() const { return bCredits; }
+	const ftcore::CreditsRoll& GetCredits() const { return Credits; }
+
 protected:
 	// False on the gameplay screens (battle, exploration, stubs...): they skip StartPlay's story
 	// start, so they must never pick the title in InitGame either, or a screen played on its own
@@ -93,6 +102,7 @@ private:
 	void SpawnDirector();
 	void WatchForEnd();
 	void ReturnToTitle();
+	void StepCredits();
 
 	bool bTitle = false;
 	bool bHeadless = false;
@@ -100,6 +110,10 @@ private:
 	bool bEndCard = false;
 	bool bReturning = false;
 	double EndCardTime = 0.0;
+	bool bCredits = false;
+	ftcore::CreditsRoll Credits;
+	double CreditsClock = 0.0;
+	FTimerHandle CreditsTimer;
 	ftcore::TitleMenu Menu;
 	ftcore::SaveRefusal SaveStatus = ftcore::SaveRefusal::Empty;
 };

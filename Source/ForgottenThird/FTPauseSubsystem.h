@@ -22,7 +22,8 @@
 // contexts), and listens to the controller's menu events like the settings overlay does. Up / Down pick a
 // row, Enter / Space / pad A / click pick it, Backspace / pad B step back, Esc / Start step back through
 // AFTPlayerController. Back on the list resumes. Settings opens the settings overlay on top (its Back
-// returns here). Quit to Title and Quit Game ask first (No is the default).
+// returns here). Journal shows the journal page in place of the list (the scene being played and the ones before it);
+// Confirm or Back closes it. Quit to Title and Quit Game ask first (No is the default).
 //
 // Quit to Title closes the menu (unpauses) and opens the title the way the battle's own "Quit to title"
 // does (FTStep::QuitToTitle): the carry's return map (else the game mode's TitleMap) with the URL option ?Title;
@@ -91,6 +92,13 @@ public:
 	// ---- for the HUD (no allocation) ----
 
 	const ftcore::PauseMenu& GetMenu() const { return Menu; }
+	// The journal page (GetMenu().reading()): built when it opens (ftcore::journalPage) from the story's position: the
+	// scene being played, then the scenes before it, newest first. Each line is the scene's title and its world.
+	// Empty when no story runs.
+	const FString& GetJournalNow() const { return JournalNow; }
+	const TArray<FString>& GetJournalBefore() const { return JournalBefore; }
+	// Builds the page now (the Journal item does; so does -JournalTestScene) and logs its scenes by id.
+	void BuildJournal();
 	// Where the HUD drew a list row and a button of the quit prompt (0 Yes, 1 No), for the mouse.
 	void SetRowRect(int32 Row, const FBox2D& Box) { RowRects[Row] = Box; }
 	void SetChoiceRect(int32 Choice, const FBox2D& Box) { ChoiceRects[Choice] = Box; }
@@ -121,6 +129,8 @@ private:
 	int32 HitChoice(const FVector2D& Point) const;
 
 	ftcore::PauseMenu Menu;
+	FString JournalNow;
+	TArray<FString> JournalBefore;
 	TArray<FBox2D> RowRects;
 	TArray<FBox2D> ChoiceRects;
 	FVector2D LastMouse = FVector2D(-1.0, -1.0);

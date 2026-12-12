@@ -10,6 +10,7 @@
 #include "Engine/World.h"
 
 #include "FTNewUi.h"
+#include "FTGameMode.h"
 #include "FTPauseOverlay.h"
 #include "FTStoryDirector.h"
 #include "FTText.h"
@@ -34,6 +35,14 @@ const FTUiText kContinueBox(TEXT("common.continue"));
 const FTUiText kHintBox(TEXT("story.hint"));
 const FTUiText kEndBox(TEXT("story.end"));
 const FTUiText kEndHintBox(TEXT("story.end_hint"));
+const FTUiText kCredit1Box(TEXT("credits.line1"));
+const FTUiText kCredit2Box(TEXT("credits.line2"));
+const FTUiText kCredit3Box(TEXT("credits.line3"));
+const FTUiText kCredit4Box(TEXT("credits.line4"));
+const FTUiText kCredit5Box(TEXT("credits.line5"));
+const FTUiText kCredit6Box(TEXT("credits.line6"));
+const FTUiText* const kCreditLinesBox[AFTGameMode::kCreditLineCount] = {&kCredit1Box, &kCredit2Box, &kCredit3Box, &kCredit4Box,
+	&kCredit5Box, &kCredit6Box};
 const FTUiText kSkipBox(TEXT("story.skip"));
 const FTUiText kAutoBox(TEXT("story.auto"));
 const FTUiText kLogTitleBox(TEXT("story.log_title"));
@@ -376,6 +385,23 @@ void AFTStoryHUD::DrawBox(const AFTStoryDirector& D)
 	const float S = UiScale;
 	const float CX = Canvas->ClipX * 0.5f;
 
+	const AFTGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<AFTGameMode>() : nullptr;
+	if (State == StoryRunner::State::Finished && Mode && Mode->IsCrediting())
+	{
+		// The credits roll up the screen over a black backing; the first line (the heading) larger and gold.
+		const float K = Canvas->ClipY / 1080.f;
+		DrawRect(FLinearColor::Black, 0.f, 0.f, Canvas->ClipX, Canvas->ClipY);
+		const float Top = Mode->GetCredits().columnTop(1080.f);
+		for (int32 I = 0; I < AFTGameMode::kCreditLineCount; ++I)
+		{
+			const float Y = (Top + AFTGameMode::kCreditLineStep * I) * K;
+			if (Y > -80.f * K && Y < Canvas->ClipY)
+			{
+				DrawStrCentered(*kCreditLinesBox[I], I == 0 ? kGoldBox : kDimBox, CX, Y, I == 0 ? GEngine->GetLargeFont() : Font, I == 0 ? 1.6f : 1.2f);
+			}
+		}
+		return;
+	}
 	if (State == StoryRunner::State::Finished)
 	{
 		const float Y = Canvas->ClipY * 0.4f;

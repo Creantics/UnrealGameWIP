@@ -30,6 +30,8 @@ const FLinearColor kDimPause(0.5f, 0.5f, 0.55f);
 const FTUiText kTitlePause(TEXT("pause.title"));
 const FTUiText kResumePause(TEXT("pause.resume"));
 const FTUiText kSettingsPause(TEXT("pause.settings"));
+const FTUiText kJournalPause(TEXT("pause.journal"));
+const FTUiText kJournalEmptyPause(TEXT("journal.empty"));
 const FTUiText kQuitTitlePause(TEXT("pause.quit_title"));
 const FTUiText kQuitGamePause(TEXT("pause.quit_game"));
 const FTUiText kAskTitlePause(TEXT("pause.ask_title"));
@@ -41,7 +43,7 @@ const FTUiText kHintPause(TEXT("pause.hint"));
 const FTUiText kAskHintPause(TEXT("pause.ask_hint"));
 
 // The labels in ftcore::PauseItem order.
-const FTUiText* const kItemLabelsPause[UFTPauseSubsystem::RowCount] = {&kResumePause, &kSettingsPause, &kQuitTitlePause, &kQuitGamePause};
+const FTUiText* const kItemLabelsPause[UFTPauseSubsystem::RowCount] = {&kResumePause, &kSettingsPause, &kJournalPause, &kQuitTitlePause, &kQuitGamePause};
 
 void DrawCentered(AHUD& Hud, UCanvas& Canvas, const FString& Text, const FLinearColor& Color, float Y, UFont* Font, float Scale)
 {
@@ -79,7 +81,23 @@ void DrawMenu(AHUD& Hud, UCanvas& Canvas, UFTPauseSubsystem& Pause, bool bFollow
 	float W = 0.f;
 	float H = 0.f;
 
-	if (!Menu.confirming())
+	if (Menu.reading())
+	{
+		// The journal page: the scene being played (white), then the ones before it (dim), one row each.
+		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
+		{
+			Pause.SetRowRect(I, FBox2D(ForceInit));
+		}
+		const FString& Now = Pause.GetJournalNow();
+		DrawCentered(Hud, Canvas, Now.IsEmpty() ? kJournalEmptyPause.Get() : Now, kWhitePause, BodyY + 10.f * S, Font, Scale);
+		const TArray<FString>& Before = Pause.GetJournalBefore();
+		for (int32 I = 0; I < Before.Num() && I < UFTPauseSubsystem::RowCount - 1; ++I)
+		{
+			DrawCentered(Hud, Canvas, Before[I], kDimPause, BodyY + 10.f * S + RowH * (I + 1), Small, S);
+		}
+		DrawCentered(Hud, Canvas, kHintPause.Get(), kDimPause, PanelY + PanelH - FooterH * 0.65f, Small, S);
+	}
+	else if (!Menu.confirming())
 	{
 		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
 		{

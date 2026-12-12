@@ -65,6 +65,7 @@ private:
 	ftcore::MapImage Image; // its geometry only (the pixels are freed once uploaded)
 	double PlanSide = 0.0;
 	bool bOverlay = false;
+	bool bDrawnLogged = false;
 
 	// Built once, refilled each frame (their triangle arrays keep their capacity).
 	FCanvasTriangleItem* DiscItem = nullptr;

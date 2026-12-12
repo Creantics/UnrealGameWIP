@@ -828,8 +828,13 @@ void UFTArenaRunner::TickFight(float DeltaSeconds, bool bHold)
 		{
 			Finish();
 		}
-		else if (bFightAgain && !bShots && !bQuitOnFinish)
+		else if (DefeatAsk.open)
 		{
+			TickDefeatAsk(DeltaSeconds); // the step waits for Retry or Quit to Title
+		}
+		else if (bFightAgain && !bShots && !bQuitOnFinish && DefeatAsk.picked == ftcore::DefeatChoice::None)
+		{
+			// Never after a defeat prompt's pick: the host acts on it at the end of its hold.
 			bool bAgain = bAutoPlay && GetResultAge() >= AutoAgainWait;
 			const APlayerController* PC = GetPC();
 			if (!bAgain && PC && !bAutoPlay && GetResultAge() >= kArenaAgainDelay && !UFTPauseSubsystem::IsBlocking(this))
@@ -6474,6 +6479,30 @@ void UFTArenaRunner::Finish()
 		PlayerFigure->ResetFeet(); // handed back (the story, the explore pawn, a result screen): nothing held carries over
 	}
 	const bool bWon = Fight.phase() == ftcore::ArenaPhase::Victory;
+	{
+		// A player's lost story fight asks Retry or Quit to Title before the host hands the step back (a spar that
+		// cannot be lost and a loss branch go on; the autopilot retries up to its cap).
+		const UFTGameInstance* AskGI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
+		const bool bCarried = bStoryFight && AskGI && AskGI->StoryCarry.bValid;
+		bool bAskAuto = bAutoPlay;
+		DefeatTestPick = ftcore::DefeatChoice::None;
+#if !UE_BUILD_SHIPPING
+		FString TestPick;
+		if (FParse::Value(FCommandLine::Get(), TEXT("DefeatAskTest="), TestPick))
+		{
+			DefeatTestPick = TestPick == TEXT("quit") ? ftcore::DefeatChoice::QuitToTitle : ftcore::DefeatChoice::Retry;
+			bAskAuto = false;
+		}
+#endif
+		DefeatAsk = ftcore::DefeatPrompt();
+		if (ftcore::defeatPromptWanted(bCarried, bWon, bAskAuto, bCarried && AskGI->StoryCarry.bCannotLose,
+				bCarried && AskGI->StoryCarry.bLossBranch))
+		{
+			DefeatAsk.begin();
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: the fight at %s beat %d step %d was lost; asking Retry or Quit to Title."),
+				*AskGI->StoryCarry.Scene, AskGI->StoryCarry.Beat, AskGI->StoryCarry.Step);
+		}
+	}
 	if (Session)
 	{
 		// With no partner body the lead's 0 is the old loss: the session calls it a defeat too, never a takeover or a
@@ -7266,8 +7295,45 @@ void UFTArenaRunner::AfterHallucinationStep(const ftcore::ArenaOutput& Out)
 	}
 }
 
+void UFTArenaRunner::TickDefeatAsk(float DeltaSeconds)
+{
+	DefeatAsk.tick(DeltaSeconds);
+	ftcore::DefeatChoice Picked = ftcore::DefeatChoice::None;
+	if (DefeatTestPick != ftcore::DefeatChoice::None)
+	{
+		if (DefeatAsk.age >= 1.5f)
+		{
+			if (DefeatTestPick == ftcore::DefeatChoice::QuitToTitle)
+			{
+				DefeatAsk.move(1);
+			}
+			Picked = DefeatAsk.confirm();
+		}
+	}
+	else if (const APlayerController* PC = GetPC(); PC && !UFTPauseSubsystem::IsBlocking(this))
+	{
+		if (ArenaAnyJustPressed(*PC, EKeys::Up, EKeys::W, EKeys::Gamepad_DPad_Up, EKeys::Gamepad_LeftStick_Up))
+		{
+			DefeatAsk.move(-1);
+		}
+		if (ArenaAnyJustPressed(*PC, EKeys::Down, EKeys::S, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_LeftStick_Down))
+		{
+			DefeatAsk.move(1);
+		}
+		if (ArenaAnyJustPressed(*PC, EKeys::Enter, EKeys::SpaceBar, EKeys::Gamepad_FaceButton_Bottom))
+		{
+			Picked = DefeatAsk.confirm();
+		}
+	}
+	if (Picked != ftcore::DefeatChoice::None)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: defeat prompt: %s picked."), ANSI_TO_TCHAR(ftcore::defeatChoiceName(Picked)));
+	}
+}
+
 void UFTArenaRunner::Restart()
 {
+	DefeatAsk = ftcore::DefeatPrompt();
 	EndSpecial(TEXT("the fight began again"));
 	if (bPartner)
 	{

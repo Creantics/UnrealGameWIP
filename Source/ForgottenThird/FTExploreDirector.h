@@ -196,6 +196,8 @@ public:
 	const FString& GetPrompt() const;
 	const FString& GetObjectiveText(int32 Objective) const;
 	const FString& GetNotice() const { return Notice; }
+	// A notice from outside the director (the door wrapper, FTMapLinkSubsystem): a closed door, the stop list.
+	void ShowNotice(const FString& Text) { SetNotice(Text); }
 	double GetNoticeAge() const;
 	const FString& GetBanner() const { return Banner; }
 	double GetBannerAge() const;

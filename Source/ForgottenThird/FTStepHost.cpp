@@ -7,6 +7,7 @@
 
 #include "ForgottenThird.h"
 #include "FTGameInstance.h"
+#include "FTMapLinkSubsystem.h"
 #include "FTStoryStateSubsystem.h"
 #include "FTStorySubsystem.h"
 #include "FTText.h"
@@ -105,10 +106,36 @@ enum class EPlaced : uint8
 };
 
 // Puts a step on its scene's world map, or on the overworld first when the last field step was in
-// another world.
-EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, const FStepOverride& Own, FStepRoute& Route)
+// another world. A beat that names no place of its own may have one in the -Links folder's scene places (an interior or
+// a station: ftcore::mapScenePlace, the step's row before the scene's): the step opens there, at that start.
+EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, uint32 Beat, uint32 StepIndex, const FStepOverride& Own, FStepRoute& Route)
 {
 	const ftcore::WorldTable& Worlds = GI.GetWorlds();
+	// The places table (scene, beat, step) for a step with no start of its own: a room, a station, or the second
+	// world's half of a two-world scene (its row must be on that world's map).
+	if (Own.Start.empty())
+	{
+		if (UFTMapLinkSubsystem* Links = GI.GetSubsystem<UFTMapLinkSubsystem>(); Links && Links->HasLinks())
+		{
+			FString Map, WorldId;
+			FVector At = FVector::ZeroVector;
+			float Yaw = 0.f;
+			if (Links->PlaceFor(FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), Map, At, Yaw, WorldId)
+				&& (Own.World.empty() || WorldId == FT::ToFString(Own.World)))
+			{
+				const int W = Worlds.findWorld(FT::ToUtf8(WorldId));
+				Route.Map = Map;
+				Route.World = WorldId;
+				Route.District = 0;
+				Route.Style = W >= 0 ? FT::ToFString(Worlds.worlds[static_cast<size_t>(W)].style) : FString();
+				Route.bHasStart = true;
+				Route.StartAt = At;
+				Route.StartYaw = Yaw;
+				UE_LOG(LogForgottenThird, Display, TEXT("Story: %s beat %d step %d opens at its place on %s."), *FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), *Map);
+				return EPlaced::Placed;
+			}
+		}
+	}
 	ftcore::StepPlace Place;
 	std::string Why;
 	if (!ftcore::stepPlace(Worlds, Scene, Own.World, Own.Start, Place, &Why))
@@ -143,6 +170,12 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, const FS
 		Route.StartYaw = static_cast<float>(At.yaw);
 		return EPlaced::Placed;
 	}
+	if (!Own.World.empty())
+	{
+		// A step that names its own world is half of a two-world scene: the other world's map opens at the step
+		// boundary, a cut, with no overworld walk between the halves.
+		return EPlaced::Placed;
+	}
 	const FString OverMap = FT::ToFString(Worlds.overworld.map);
 	if (Worlds.overworld.present && !GI.LastWorld.IsEmpty() && GI.LastWorld != Route.World && MapExists(OverMap))
 	{
@@ -160,7 +193,14 @@ FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 	Route.Map = FTStep::ScreenMap(Route.Screen);
 	if (Route.Screen == GameplayScreen::Field)
 	{
-		PlaceInWorld(GI, Scene, Own, Route);
+		const EPlaced Where = PlaceInWorld(GI, Scene, Beat, StepIndex, Own, Route);
+		// One line per routed field step, for the run's checks: the map it goes to and why (a fallback says so).
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: the field step at %s beat %d step %d goes to %s (%s)."), *FT::ToFString(Scene),
+			static_cast<int32>(Beat), static_cast<int32>(StepIndex), *Route.Map,
+			Where == EPlaced::NotBuilt ? TEXT("its world's map is not built: the Explore map")
+			: Where == EPlaced::NoWorld ? TEXT("no world: the Explore map")
+			: !Route.FromWorld.IsEmpty() ? TEXT("the overworld first")
+			: Route.bHasStart ? TEXT("its start") : TEXT("its world, a district spawn"));
 	}
 	else if (Route.Screen == GameplayScreen::Battle)
 	{
@@ -173,7 +213,7 @@ FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 		std::string Ids;
 		const bool bLineup = ftcore::lineupIds(GI.GetRoster(), Want.entry ? Want.entry->lineup : Table.fallback, Ids);
 		FStepRoute Placed = Route;
-		const EPlaced Where = PlaceInWorld(GI, Scene, Own, Placed);
+		const EPlaced Where = PlaceInWorld(GI, Scene, Beat, StepIndex, Own, Placed);
 		const ftcore::FightPlaced Place = Where == EPlaced::Placed ? ftcore::FightPlaced::Placed
 			: Where == EPlaced::NotBuilt ? ftcore::FightPlaced::NotBuilt : ftcore::FightPlaced::NoWorld;
 		const ftcore::FightRoute Fight = ftcore::routeFight(Want, Want.hasStage(), Place, MapExists(FTStep::ArenaMap()),
@@ -218,7 +258,7 @@ FStepRoute RouteStep(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 		// overworld hop first plays on the stage, and the hop waits for the next field step (the route
 		// keeps no world, so LastWorld stays as it was).
 		FStepRoute Placed = Route;
-		if (PlaceInWorld(GI, Scene, Own, Placed) == EPlaced::Placed && Placed.FromWorld.IsEmpty())
+		if (PlaceInWorld(GI, Scene, Beat, StepIndex, Own, Placed) == EPlaced::Placed && Placed.FromWorld.IsEmpty())
 		{
 			Route = Placed;
 		}

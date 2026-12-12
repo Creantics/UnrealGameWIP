@@ -311,6 +311,17 @@ void AFTArenaHost::StartStepHere()
 	const TCHAR* Cmd = FCommandLine::Get();
 	Setup.bAutoPlay = (Carry && Carry->bAutoPlay) || FParse::Param(Cmd, TEXT("ArenaAutoPlay"));
 	Setup.bIdle = !Setup.bAutoPlay && FParse::Param(Cmd, TEXT("ArenaIdle"));
+#if !UE_BUILD_SHIPPING
+	// -ArenaStoryIdle=<fight id> (a test flag): that story fight's first attempt plays idle, so it is lost (a retry plays
+	// as the run does). With -DefeatAskTest the defeat prompt shows and picks with no one at the keys.
+	FString IdleFight;
+	if (Carry && GI && GI->StepRetries == 0 && FParse::Value(Cmd, TEXT("ArenaStoryIdle="), IdleFight) && IdleFight == Carry->FightId)
+	{
+		Setup.bAutoPlay = false;
+		Setup.bIdle = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: -ArenaStoryIdle: the fight %s plays idle on its first attempt."), *IdleFight);
+	}
+#endif
 	// Only a standalone fight may end the process; a story step hands back to the story.
 	Setup.bQuitOnFinish = !Carry && FParse::Param(Cmd, TEXT("ArenaQuitOnFinish"));
 	Setup.bFightAgain = false;
@@ -409,8 +420,18 @@ void AFTArenaHost::Tick(float DeltaSeconds)
 		}
 	}
 	const double Hold = Runner->IsAutoPlay() ? kArenaHostAutoHold : kArenaHostHold;
-	if (Runner->IsFinished() && Runner->GetResultAge() >= Hold && !bFinished)
+	if (Runner->IsFinished() && Runner->GetResultAge() >= Hold && !bFinished && !Runner->IsDefeatAsking())
 	{
+		if (Runner->GetDefeatChoice() == ftcore::DefeatChoice::QuitToTitle)
+		{
+			// The defeat prompt's Quit to Title: the step rolls back, the way the pause menu's does.
+			bFinished = true;
+			EndInPlace();
+			UGameplayStatics::SetGlobalTimeDilation(this, 1.f);
+			const UFTGameInstance* QuitGI = GetGameInstance<UFTGameInstance>();
+			FTStep::QuitToTitle(this, QuitGI ? QuitGI->StoryCarry.ReturnMap : FString(), TEXT("the arena host's defeat prompt"));
+			return;
+		}
 		Finish();
 	}
 }

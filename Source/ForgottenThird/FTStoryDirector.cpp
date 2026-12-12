@@ -28,11 +28,13 @@
 #include "FTPlayerController.h"
 #include "FTSettingsSubsystem.h"
 #include "FTStepHost.h"
+#include "FTStoryStateSubsystem.h"
 #include "FTStorySubsystem.h"
 #include "FTText.h"
 
 #include "ftcore/GameplayPlan.h"
 #include "ftcore/StoryChain.h"
+#include "ftcore/StoryState.h"
 #include "ftcore/StoryFaces.h"
 
 using ftcore::DialogueCommand;
@@ -475,9 +477,52 @@ bool AFTStoryDirector::Apply(const DialogueCommand& Input)
 		bOk = Story->Advance();
 		break;
 	case DialogueCommand::Kind::Choose:
+	{
 		Story->GetBacklog().noteChoice(Story->GetRunner(), Command.option); // before the move: it reads the choice
+		const ftcore::StoryPosition At = Story->GetRunner().position();
+		const FString Scene = FT::ToFString(At.scene);
+		const FString Picked = FT::ToFString(Story->GetRunner().optionText(Command.option));
 		bOk = Story->Choose(static_cast<int32>(Command.option));
+		// The run line of a picked choice, then each flag its options set, as the story holds it now (the story state
+		// keeps a fact flag and the next save writes it; a refused one has its own StoryState warning).
+		UE_LOG(LogForgottenThird, Display, TEXT("Story: choice at %s beat %u: option %u picked (%s)."), *Scene, At.beat,
+			Command.option, *Picked);
+		const ftcore::StoryDatabase& Db = Story->GetDatabase();
+		const uint32 SceneIndex = Db.findScene(At.scene); // a view into the database, still valid after the move
+		if (bOk && SceneIndex != ftcore::kNone)
+		{
+			const ftcore::Beat& Choice = Db.beat(Db.scene(SceneIndex), At.beat);
+			TArray<uint32, TInlineAllocator<8>> Logged;
+			for (uint32 O = 0; Choice.type == ftcore::BeatType::Choice && O < Choice.optionCount; ++O)
+			{
+				const ftcore::Option& Opt = Db.option(Choice, O);
+				for (uint32 E = 0; E < Opt.effectCount; ++E)
+				{
+					const uint32 Flag = Db.effect(Opt, E).flag;
+					if (Flag == ftcore::kNone || Logged.Contains(Flag))
+					{
+						continue;
+					}
+					Logged.Add(Flag);
+					// The story's flag, then the story state's fact (what the save keeps): an "sf.<fact>" flag only.
+					const std::string_view FlagId = Db.view(Db.flag(Flag).id);
+					int32 Kept = -1;
+					const UFTStoryStateSubsystem* StateSys = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStoryStateSubsystem>() : nullptr;
+					if (StateSys && StateSys->GetState() && StateSys->GetRegistry() && FlagId.substr(0, 3) == "sf.")
+					{
+						const uint16 Slot = ftcore::storyFactSlot(*StateSys->GetRegistry(), FlagId.substr(3));
+						if (Slot != 0) // 0: not a registry fact (unknown or retired)
+						{
+							Kept = ftcore::storyGet(*StateSys->GetState(), *StateSys->GetRegistry(), Slot).value;
+						}
+					}
+					UE_LOG(LogForgottenThird, Display, TEXT("Story: %s is %lld after the choice; the story state keeps %d."), *FT::ToFString(FlagId),
+						static_cast<long long>(Story->GetRunner().flag(Flag).value), Kept);
+				}
+			}
+		}
 		break;
+	}
 	case DialogueCommand::Kind::Resume:
 		bOk = Story->ResumeAfterGameplay();
 		break;
@@ -513,6 +558,18 @@ void AFTStoryDirector::Refresh()
 		SceneTitle = FT::ToFString(Db.view(Runner.scene()->title));
 		SceneStart = GetWorld()->GetTimeSeconds();
 		UE_LOG(LogForgottenThird, Log, TEXT("Story: scene %s"), *FT::ToFString(Db.view(Runner.scene()->id)));
+#if !UE_BUILD_SHIPPING
+		// -JournalTestScene=<id> (a test flag): the pause menu's journal page is built as that scene begins and its scenes
+		// are logged by id (the menu itself never opens in a headless run).
+		FString JournalScene;
+		if (FParse::Value(FCommandLine::Get(), TEXT("JournalTestScene="), JournalScene) && JournalScene == FT::ToFString(Db.view(Runner.scene()->id)))
+		{
+			if (UFTPauseSubsystem* Pause = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTPauseSubsystem>() : nullptr)
+			{
+				Pause->BuildJournal();
+			}
+		}
+#endif
 		PlaceSceneCast();
 		++BeatSerial;
 	}

@@ -351,8 +351,13 @@ void AFTGameMode::SpawnDirector()
 
 void AFTGameMode::WatchForEnd()
 {
-	// Headless runs keep the director's own ending (-StoryQuitOnFinish quits).
-	if (bWatchingEnd || bHeadless || FParse::Param(FCommandLine::Get(), TEXT("StoryQuitOnFinish")))
+	// Headless runs keep the director's own ending (-StoryQuitOnFinish quits). -CreditsTest (a test flag) watches the end
+	// of a headless run too: the end card is pressed by itself and the credits roll to the title.
+	bool bCreditsTest = false;
+#if !UE_BUILD_SHIPPING
+	bCreditsTest = FParse::Param(FCommandLine::Get(), TEXT("CreditsTest"));
+#endif
+	if (bWatchingEnd || (bHeadless && !bCreditsTest) || FParse::Param(FCommandLine::Get(), TEXT("StoryQuitOnFinish")))
 	{
 		return;
 	}
@@ -373,13 +378,50 @@ void AFTGameMode::HandleStoryFinished()
 	bEndCard = true;
 	EndCardTime = GetWorld()->GetTimeSeconds();
 	UE_LOG(LogForgottenThird, Log, TEXT("Title: end card up."));
+#if !UE_BUILD_SHIPPING
+	if (FParse::Param(FCommandLine::Get(), TEXT("CreditsTest")))
+	{
+		FTimerHandle Press;
+		GetWorldTimerManager().SetTimer(Press, this, &AFTGameMode::HandleEndPress, EndCardDelay + 0.5f, false);
+	}
+#endif
 }
 
 void AFTGameMode::HandleEndPress()
 {
 	// The pause menu owns the keys while it is up (and for the rest of the frame it closed in).
-	if (bEndCard && !bReturning && GetWorld()->GetTimeSeconds() - EndCardTime >= EndCardDelay && !UFTPauseSubsystem::IsBlocking(this))
+	if (!bEndCard || bReturning || UFTPauseSubsystem::IsBlocking(this))
 	{
+		return;
+	}
+	if (bCredits)
+	{
+		if (Credits.press())
+		{
+			UE_LOG(LogForgottenThird, Log, TEXT("Title: credits skipped at %.1f s."), Credits.age);
+			ReturnToTitle();
+		}
+		return;
+	}
+	if (GetWorld()->GetTimeSeconds() - EndCardTime >= EndCardDelay)
+	{
+		bCredits = true;
+		Credits.begin();
+		CreditsClock = GetWorld()->GetTimeSeconds();
+		GetWorldTimerManager().SetTimer(CreditsTimer, this, &AFTGameMode::StepCredits, 1.f / 60.f, true);
+		UE_LOG(LogForgottenThird, Log, TEXT("Title: credits rolling (%d lines)."), kCreditLineCount);
+	}
+}
+
+void AFTGameMode::StepCredits()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	Credits.tick(static_cast<float>(Now - CreditsClock));
+	CreditsClock = Now;
+	if (bCredits && !bReturning && Credits.finished(kCreditLineCount * kCreditLineStep, 1080.f))
+	{
+		UE_LOG(LogForgottenThird, Log, TEXT("Title: credits done after %.1f s."), Credits.age);
+		GetWorldTimerManager().ClearTimer(CreditsTimer);
 		ReturnToTitle();
 	}
 }

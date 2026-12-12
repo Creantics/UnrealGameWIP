@@ -22,12 +22,12 @@ void goTo(PauseMenu& m, PauseItem item) {
 } // namespace
 
 TEST_CASE("pause menu starts on Resume with every item enabled") {
-    static_assert(PauseMenu::kItemCount == 4);
+    static_assert(PauseMenu::kItemCount == 5);
     PauseMenu m;
     CHECK(m.selected() == PauseItem::Resume);
     CHECK_FALSE(m.confirming());
     CHECK_FALSE(m.confirmYes());
-    for (PauseItem item : {PauseItem::Resume, PauseItem::Settings, PauseItem::QuitToTitle, PauseItem::QuitGame}) CHECK(m.enabled(item));
+    for (PauseItem item : {PauseItem::Resume, PauseItem::Settings, PauseItem::Journal, PauseItem::QuitToTitle, PauseItem::QuitGame}) CHECK(m.enabled(item));
     m.open();
     CHECK(m.selected() == PauseItem::Resume);
     CHECK_FALSE(m.confirming());
@@ -40,6 +40,8 @@ TEST_CASE("pause menu: Up and Down step through the items without wrapping") {
     CHECK(m.selected() == PauseItem::Resume);
     CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
     CHECK(m.selected() == PauseItem::Settings);
+    CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
+    CHECK(m.selected() == PauseItem::Journal);
     CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
     CHECK(m.selected() == PauseItem::QuitToTitle);
     CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
@@ -177,7 +179,7 @@ TEST_CASE("pause menu: greyed items are skipped by the keys and the mouse") {
     CHECK_FALSE(m.enabled(PauseItem::Settings));
     CHECK(m.enabled(PauseItem::QuitToTitle));
     CHECK(m.press(PauseKey::Down) == PauseAction::Moved); // steps over the greyed Settings
-    CHECK(m.selected() == PauseItem::QuitToTitle);
+    CHECK(m.selected() == PauseItem::Journal);
     CHECK(m.press(PauseKey::Up) == PauseAction::Moved); // and back over it
     CHECK(m.selected() == PauseItem::Resume);
     m.hover(PauseItem::Settings); // the mouse can't land on it either
@@ -240,7 +242,7 @@ TEST_CASE("pause menu: Resume can be greyed, and Back still resumes") {
 
 TEST_CASE("pause menu: with every item greyed nothing can be picked but Back still resumes") {
     PauseMenu m;
-    for (PauseItem item : {PauseItem::Resume, PauseItem::Settings, PauseItem::QuitToTitle, PauseItem::QuitGame}) m.setEnabled(item, false);
+    for (PauseItem item : {PauseItem::Resume, PauseItem::Settings, PauseItem::Journal, PauseItem::QuitToTitle, PauseItem::QuitGame}) m.setEnabled(item, false);
     m.open();
     CHECK(m.press(PauseKey::Confirm) == PauseAction::None);
     CHECK(m.press(PauseKey::Down) == PauseAction::None);
@@ -294,7 +296,7 @@ TEST_CASE("pause menu: open starts over but keeps the greyed items") {
     CHECK_FALSE(m.enabled(PauseItem::Settings)); // the flags belong to the screen, not to one opening
     CHECK(m.press(PauseKey::Confirm) == PauseAction::Resume);
     CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
-    CHECK(m.selected() == PauseItem::QuitToTitle);
+    CHECK(m.selected() == PauseItem::Journal);
 }
 
 TEST_CASE("pause menu allocates nothing") {
@@ -315,4 +317,41 @@ TEST_CASE("pause menu allocates nothing") {
     const auto after = ftcore_test::allocStats().count;
     CHECK(acted > 0);
     if (counting) CHECK(after == before);
+}
+
+TEST_CASE("pause menu: Journal opens its page in place of the list; Confirm or Back closes it") {
+    PauseMenu m;
+    m.open();
+    goTo(m, PauseItem::Journal);
+    CHECK_FALSE(m.reading());
+    CHECK(m.press(PauseKey::Confirm) == PauseAction::OpenJournal);
+    CHECK(m.reading());
+    CHECK_FALSE(m.confirming());
+    // The list is covered: the keys and the mouse move nothing.
+    CHECK(m.press(PauseKey::Down) == PauseAction::None);
+    CHECK(m.press(PauseKey::Up) == PauseAction::None);
+    m.hover(PauseItem::Resume);
+    CHECK(m.selected() == PauseItem::Journal);
+    // Back closes the page onto Journal; a second Back resumes.
+    CHECK(m.press(PauseKey::Back) == PauseAction::Moved);
+    CHECK_FALSE(m.reading());
+    CHECK(m.selected() == PauseItem::Journal);
+    CHECK(m.press(PauseKey::Confirm) == PauseAction::OpenJournal);
+    CHECK(m.press(PauseKey::Confirm) == PauseAction::Moved); // Confirm closes it too
+    CHECK_FALSE(m.reading());
+    CHECK(m.press(PauseKey::Back) == PauseAction::Resume);
+    // A fresh opening never starts on the page.
+    REQUIRE(m.press(PauseKey::Confirm) == PauseAction::OpenJournal);
+    m.open();
+    CHECK_FALSE(m.reading());
+    CHECK(m.selected() == PauseItem::Resume);
+    // Greying Journal while its page is up closes the page.
+    goTo(m, PauseItem::Journal);
+    REQUIRE(m.press(PauseKey::Confirm) == PauseAction::OpenJournal);
+    m.setEnabled(PauseItem::Journal, false);
+    CHECK_FALSE(m.reading());
+    CHECK(m.selected() == PauseItem::Resume);
+    CHECK(m.press(PauseKey::Down) == PauseAction::Moved);
+    CHECK(m.press(PauseKey::Down) == PauseAction::Moved); // over the greyed Journal
+    CHECK(m.selected() == PauseItem::QuitToTitle);
 }

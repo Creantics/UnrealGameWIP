@@ -2,13 +2,17 @@
 
 #include "CanvasItem.h"
 #include "CanvasTypes.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/HUD.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -17,6 +21,7 @@
 
 #include "FTExploreCharacter.h"
 #include "FTExploreDirector.h"
+#include "FTGameInstance.h"
 #include "FTMapOverlay.h"
 #include "FTMiniMapSource.h"
 #include "FTPartyFollower.h"
@@ -26,6 +31,9 @@
 #include <cmath>
 #include <string>
 #include <utility>
+#include <vector>
+
+#include "ftcore/MiniMapBlocks.h"
 
 namespace FTMiniMapDetail
 {
@@ -43,6 +51,72 @@ const FLinearColor kDim(0.f, 0.f, 0.f, 0.7f);
 const FString kNorth(TEXT("N"));
 const FString kOverlayTitle(TEXT("MAP"));
 const FString kOverlayHint(TEXT("M to close"));
+
+// A grey map has no baked minimap: there (and under -MiniMapFromLevel) the map is drawn from the level's blocks.
+bool UsesLevelBlocks(const AFTExploreDirector& Director)
+{
+	if (FParse::Param(FCommandLine::Get(), TEXT("MiniMapFromLevel")))
+	{
+		return true;
+	}
+	const UFTGameInstance* GI = Director.GetGameInstance<UFTGameInstance>();
+	return GI && GI->bGreyMaps && !Director.IsOverworld();
+}
+
+// The level's own blocks (ftcore/MiniMapBlocks.h): every visible static mesh's oriented box, and each instance of an
+// instanced one, off pawns, in engine metres. Run once at Init.
+bool BuildFromLevel(const UWorld& World, ftcore::MiniMapModel& Out, int32& Kept, int32& Seen)
+{
+	std::vector<ftcore::MapBlock> Blocks;
+	const auto Add = [&Blocks](const FTransform& T, const FBox& Local, const FBox& WorldBox)
+	{
+		const FVector C = T.TransformPosition(Local.GetCenter());
+		const FVector E = Local.GetExtent() * T.GetScale3D().GetAbs();
+		ftcore::MapBlock B;
+		B.cx = static_cast<float>(C.X * 0.01);
+		B.cy = static_cast<float>(C.Y * 0.01);
+		B.hx = static_cast<float>(E.X * 0.01);
+		B.hy = static_cast<float>(E.Y * 0.01);
+		B.rot = static_cast<float>(FMath::DegreesToRadians(T.Rotator().Yaw));
+		B.z0 = static_cast<float>(WorldBox.Min.Z * 0.01);
+		B.z1 = static_cast<float>(WorldBox.Max.Z * 0.01);
+		Blocks.push_back(B);
+	};
+	for (TActorIterator<AActor> It(&World); It; ++It)
+	{
+		if (It->IsA<APawn>() || It->IsHidden())
+		{
+			continue;
+		}
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(*It);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (!Mesh || !Mesh->GetStaticMesh() || !Mesh->IsVisible() || Mesh->bHiddenInGame)
+			{
+				continue;
+			}
+			const FBox Local = Mesh->GetStaticMesh()->GetBoundingBox();
+			if (const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(Mesh))
+			{
+				for (int32 I = 0; I < Ism->GetInstanceCount(); ++I)
+				{
+					FTransform T;
+					if (Ism->GetInstanceTransform(I, T, true))
+					{
+						Add(T, Local, Local.TransformBy(T));
+					}
+				}
+				continue;
+			}
+			Add(Mesh->GetComponentTransform(), Local, Mesh->Bounds.GetBox());
+		}
+	}
+	Seen = static_cast<int32>(Blocks.size());
+	size_t N = 0;
+	const bool bOk = ftcore::miniMapFromBlocks(Blocks.data(), Blocks.size(), Out, &N);
+	Kept = static_cast<int32>(N);
+	return bOk;
+}
 
 // A transient BGRA8 texture of the image with a box-filtered mip chain.
 UTexture2D* MakeMapTexture(UObject* Outer, const ftcore::MapImage& Img)
@@ -187,6 +261,15 @@ bool UFTMiniMap::Init(const AFTExploreDirector& Director)
 			UE_LOG(LogForgottenThird, Error, TEXT("MiniMap: the level's blob: %s"), UTF8_TO_TCHAR(Why.c_str()));
 		}
 	}
+	else if (UsesLevelBlocks(Director))
+	{
+		// A grey map (or -MiniMapFromLevel): no blob is baked there, so the map is drawn from the level's own blocks.
+		From = TEXT("level blocks");
+		int32 Kept = 0, Seen = 0;
+		bOk = Director.GetWorld() && BuildFromLevel(*Director.GetWorld(), Model, Kept, Seen);
+		UE_LOG(LogForgottenThird, Display, TEXT("MiniMap: %s from the level's blocks: %d of %d drawn, area %.0f,%.0f to %.0f,%.0f m."),
+			bOk ? TEXT("built") : TEXT("not built"), Kept, Seen, Model.minX, Model.minY, Model.maxX, Model.maxY);
+	}
 	else
 	{
 		UE_LOG(LogForgottenThird, Display, TEXT("MiniMap: this level has none (no baked blob)"));
@@ -319,6 +402,14 @@ void UFTMiniMap::Draw(AHUD& Hud, UCanvas& Canvas, float S)
 		return;
 	}
 	const double Now = World->GetTimeSeconds();
+	if (!bDrawnLogged)
+	{
+		// Once per map: the first frame the minimap (or the map screen) is drawn.
+		bDrawnLogged = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("MiniMap: drawn on %s (%s), %d buildings, area %.0f,%.0f to %.0f,%.0f m."),
+			*World->GetMapName(), bOverlay ? TEXT("map screen") : TEXT("corner"), static_cast<int32>(Model.buildings.size()), Model.minX, Model.minY,
+			Model.maxX, Model.maxY);
+	}
 	if (Now >= NextScan && (!Van.IsValid() || !Followers[0].IsValid() || !Followers[1].IsValid()))
 	{
 		FindActors(*World);
