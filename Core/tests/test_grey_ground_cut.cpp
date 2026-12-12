@@ -210,28 +210,33 @@ TEST_CASE("GreyGroundCut: a field it can't read is handed back unchanged") {
     CHECK(out.grid == g);
 }
 
-TEST_CASE("GreyGroundCut: CellsInHost keeps the street outside the room's host and clears the rest") {
+TEST_CASE("GreyGroundCut: CellsInHost moves no ground outside the room's host, a face on a grid line included") {
     const std::vector<std::uint16_t> g = field(10.0, 0.5);
     const std::vector<MassingBox> boxes(1, [] {
-        MassingBox b; // x 2 to 8.5, y 0 to 10
-        b.cx = 5.25, b.cy = 5.0, b.sx = 6.5, b.sy = 10.0;
+        MassingBox b; // x 2 to 8 (its east face on the samples at x 8), y 0 to 10
+        b.cx = 5.0, b.cy = 5.0, b.sx = 6.0, b.sy = 10.0;
         return b;
     }());
     GreyRooms rooms;
-    rooms.plans.push_back(room(6.4, 5.0, 3.8, 3.0, 11.0)); // x 4.5 to 8.3, y 3.5 to 6.5: its east wall near the host's face
+    rooms.plans.push_back(room(6.15, 5.0, 3.3, 3.0, 11.0)); // x 4.5 to 7.8, y 3.5 to 6.5: its east wall near the host's face
     rooms.plans[0].host = 0;
     GreyGroundCuts cells, inHost;
     REQUIRE(greyGroundCut(rooms, &boxes, g.data(), kN, kN, 1.0, 0.0, 0.0, GreyCutReach::Cells, kGreyGroundCutMargin, cells));
     REQUIRE(greyGroundCut(rooms, &boxes, g.data(), kN, kN, 1.0, 0.0, 0.0, GreyCutReach::CellsInHost, kGreyGroundCutMargin, inHost));
-    CHECK(cells.samples == 30);  // corners x 4..9, y 3..7
-    CHECK(inHost.samples == 25); // x 9 lies past the host's face
+    CHECK(cells.samples == 25);  // corners x 4..8, y 3..7
+    CHECK(inHost.samples == 20); // x 8 lies on the face: its cells reach outside
     for (std::size_t j = 3; j <= 7; ++j) {
-        CHECK(cells.grid[j * kN + 9] < g[j * kN + 9]);
-        CHECK(inHost.grid[j * kN + 9] == g[j * kN + 9]);
-        for (std::size_t i = 4; i <= 8; ++i) CHECK(inHost.grid[j * kN + i] == cells.grid[j * kN + i]);
+        CHECK(cells.grid[j * kN + 8] < g[j * kN + 8]);
+        CHECK(inHost.grid[j * kN + 8] == g[j * kN + 8]);
+        for (std::size_t i = 4; i <= 7; ++i) CHECK(inHost.grid[j * kN + i] == cells.grid[j * kN + i]);
     }
+    for (const double x : {8.0, 8.25, 8.5, 9.0})
+        for (const double y : {3.0, 5.0, 7.0}) {
+            CHECK(groundAt(inHost.grid, x, y) == doctest::Approx(groundAt(g, x, y)));
+        }
+    CHECK(groundAt(cells.grid, 8.25, 5.0) < groundAt(g, 8.25, 5.0) - 1.0); // Cells digs there
     CHECK(groundAt(inHost.grid, 6.0, 5.0) <= 11.0 - kGreyGroundCutMargin);
-    CHECK(groundAt(inHost.grid, 8.25, 5.0) > 11.0); // the wall is the host's face: the slope stays in the room there
+    CHECK(groundAt(inHost.grid, 7.75, 5.0) > 11.0); // the wall is near the host's face: the slope stays in the room there
 
     rooms.plans[0].host = 1; // not among the boxes: nothing cut
     GreyGroundCuts none;

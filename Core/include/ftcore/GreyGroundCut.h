@@ -21,10 +21,11 @@
 // - Cells: every corner of every cell that overlaps the clear footprint goes down. No ground is left in the clear volume
 //   (every point of such a cell lies between its corners), but the slope then lies outside the walls: the ground there
 //   drops by as much as the room was buried, up to one spacing out and a further cell of slope.
-// - CellsInHost: as Cells, but a sample outside the footprint of the room's own host (its box, as the plan names it) never
-//   moves, so the street round the building keeps its ground. Where a wall is the host's own face, the slope stays in the
-//   room as with Inside, within one spacing of that wall; everywhere else the room is clear. It needs the boxes the rooms
-//   were built on; a room whose host isn't among them cuts nothing.
+// - CellsInHost: as Cells, but a sample moves only when all four cells round it lie within the footprint of the room's own
+//   host (its box, as the plan names it): a sample on a host's face, or within a spacing of it, would tilt the cell outside.
+//   So no ground outside the host moves, anywhere. Where a wall stands within a spacing of the host's face, the slope stays
+//   in the room, up to two spacings in from that face; elsewhere the room is clear. It needs the boxes the rooms were built
+//   on; a room whose host isn't among them cuts nothing.
 // Only carved rooms are cut; shells, refused rooms and skipped rows cut nothing.
 
 #include "ftcore/GreyRoom.h"
@@ -123,10 +124,14 @@ inline bool greyGroundCut(const GreyRooms& built, const std::vector<MassingBox>*
         const auto lower = [&](std::size_t i, std::size_t j) {
             const std::size_t at = j * samplesX + i;
             if (host != nullptr) {
-                const double hx = originX + static_cast<double>(i) * spacing - host->cx;
-                const double hy = originY + static_cast<double>(j) * spacing - host->cy;
-                if (std::fabs(hx * hc + hy * hs) > host->sx * 0.5 + kGreyGroundCutEps || std::fabs(-hx * hs + hy * hc) > host->sy * 0.5 + kGreyGroundCutEps)
-                    return;
+                // The four cells round the sample: their outer corners, a spacing off each way, all within the host.
+                for (int k = 0; k < 4; ++k) {
+                    const double hx = originX + (static_cast<double>(i) + (k & 1 ? 1.0 : -1.0)) * spacing - host->cx;
+                    const double hy = originY + (static_cast<double>(j) + (k & 2 ? 1.0 : -1.0)) * spacing - host->cy;
+                    if (std::fabs(hx * hc + hy * hs) > host->sx * 0.5 + kGreyGroundCutEps ||
+                        std::fabs(-hx * hs + hy * hc) > host->sy * 0.5 + kGreyGroundCutEps)
+                        return;
+                }
             }
             if (target >= grid[at]) return;
             const double drop = (static_cast<double>(grid[at]) - static_cast<double>(target)) / 128.0;
