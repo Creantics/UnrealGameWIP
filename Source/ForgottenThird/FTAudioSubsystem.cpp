@@ -2,6 +2,9 @@
 
 #include "Components/AudioComponent.h"
 #include "ForgottenThird.h"
+#include "Engine/World.h"
+#include "FTGameMode.h"
+#include "FTMapLinkSubsystem.h"
 #include "FTSettingsSubsystem.h"
 #include "FTText.h"
 #include "Kismet/GameplayStatics.h"
@@ -163,6 +166,10 @@ void UFTAudioSubsystem::StopVoice()
 
 void UFTAudioSubsystem::HandleStoryCue(const FString& CueId, const FString& Kind, EFTCueAction Action)
 {
+	if (IsSilenceCue(CueId))
+	{
+		bStorySilenced = true; // the story's silence holds the moment as its music would
+	}
 	HandleCue(CueId, Action);
 }
 
@@ -218,6 +225,10 @@ void UFTAudioSubsystem::HandleCue(const FString& CueId, EFTCueAction Action)
 		if (USoundBase* Sound = FindSound(*Cue))
 		{
 			Music = Spawn(*Cue, Sound, false);
+			if (Music && DuckGain < 1.f)
+			{
+				Music->SetVolumeMultiplier(VolumeFor(*Cue) * DuckGain); // starts ducked under a line already shown
+			}
 		}
 		MusicLoop = ftcore::loopRegionFor(*Cue);
 		MusicCursor = -1.0;
@@ -377,6 +388,7 @@ void UFTAudioSubsystem::LogOnce(const FString& CueId, const TCHAR* Why)
 void UFTAudioSubsystem::Tick(float DeltaTime)
 {
 	TickMusicLoop();
+	TickPlaceholder(DeltaTime);
 	const UFTSettingsSubsystem* Settings = GetGameInstance()->GetSubsystem<UFTSettingsSubsystem>();
 	if (!Settings || Settings->GetRevision() == SettingsRevision)
 	{
@@ -388,7 +400,7 @@ void UFTAudioSubsystem::Tick(float DeltaTime)
 	{
 		if (const ftcore::AudioCue* Cue = Cues.find(FT::ToUtf8(CurrentMusicId)))
 		{
-			Music->SetVolumeMultiplier(VolumeFor(*Cue));
+			Music->SetVolumeMultiplier(VolumeFor(*Cue) * DuckGain);
 		}
 	}
 	if (Voice)
@@ -413,4 +425,81 @@ TStatId UFTAudioSubsystem::GetStatId() const
 ETickableTickType UFTAudioSubsystem::GetTickableTickType() const
 {
 	return IsTemplate() ? ETickableTickType::Never : ETickableTickType::Always;
+}
+
+UFTAudioSubsystem* UFTAudioSubsystem::Of(const UWorld* World)
+{
+	const UGameInstance* GI = World ? World->GetGameInstance() : nullptr;
+	return GI ? GI->GetSubsystem<UFTAudioSubsystem>() : nullptr;
+}
+
+void UFTAudioSubsystem::SetFightMoment(const UWorld* World, bool bFight)
+{
+	FightWorld = bFight ? World : nullptr;
+}
+
+void UFTAudioSubsystem::TickPlaceholder(float DeltaTime)
+{
+	const UGameInstance* GI = GetGameInstance();
+	const UWorld* World = GI ? GI->GetWorld() : nullptr;
+	if (!World || !bManifestLoaded)
+	{
+		return;
+	}
+	// The world's place in worlds.json, read once per map (the links' map table knows the grey maps and the stations).
+	if (MomentWorld.Get() != World)
+	{
+		MomentWorld = World;
+		MomentWorldIndex = -1;
+		if (UFTMapLinkSubsystem* Links = GI->GetSubsystem<UFTMapLinkSubsystem>())
+		{
+			MomentWorldIndex = Links->WorldIndexOfCurrentMap();
+		}
+	}
+	ftcore::MusicMoment Moment;
+	const AFTGameMode* Mode = Cast<AFTGameMode>(World->GetAuthGameMode());
+	Moment.menu = Mode && Mode->IsTitleShown();
+	Moment.fight = FightWorld.IsValid() && FightWorld.Get() == World;
+	Moment.world = MomentWorldIndex;
+	Moment.storyMusic = !CurrentMusicId.IsEmpty() && !CurrentMusicId.StartsWith(TEXT("MUS-PH-"), ESearchCase::CaseSensitive);
+	Moment.storySilenced = bStorySilenced;
+	bStorySilenced = false;
+	if (Placeholder.update(Moment))
+	{
+		const char* Id = ftcore::placeholderMusicId(Placeholder.current());
+		const ftcore::MusicChoice Now = Placeholder.current();
+		const FString For = Now.pick == ftcore::MusicPick::Menu ? FString(TEXT("the menus"))
+			: Now.pick == ftcore::MusicPick::Fight ? FString(TEXT("a fight"))
+			: FString::Printf(TEXT("world %d"), Now.world + 1);
+		UE_LOG(LogForgottenThird, Display, TEXT("Music: placeholder %hs for %s (was %s)."), Id, *For,
+			CurrentMusicId.IsEmpty() ? TEXT("none") : *CurrentMusicId);
+		HandleCue(FString(ANSI_TO_TCHAR(Id)), EFTCueAction::Play);
+	}
+
+	// The duck: down under a shown line or choice, back up after.
+	const UFTStorySubsystem* Story = GI->GetSubsystem<UFTStorySubsystem>();
+	const bool bDialogue = Story && (Story->GetState() == EFTStoryState::Line || Story->GetState() == EFTStoryState::Choice);
+	const float Gain = Duck.update(bDialogue, DeltaTime);
+	if (Duck.down() && !bDuckLoggedDown)
+	{
+		bDuckLoggedDown = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("Music: ducked %.0f dB under the line (%s)."), ftcore::MusicDuck::kDuckDb,
+			CurrentMusicId.IsEmpty() ? TEXT("no music") : *CurrentMusicId);
+	}
+	else if (Duck.up() && bDuckLoggedDown)
+	{
+		bDuckLoggedDown = false;
+		UE_LOG(LogForgottenThird, Display, TEXT("Music: back up after the line (%s)."), CurrentMusicId.IsEmpty() ? TEXT("no music") : *CurrentMusicId);
+	}
+	if (Gain != DuckGain)
+	{
+		DuckGain = Gain;
+		if (Music)
+		{
+			if (const ftcore::AudioCue* Cue = GetMusicCue())
+			{
+				Music->SetVolumeMultiplier(VolumeFor(*Cue) * DuckGain);
+			}
+		}
+	}
 }

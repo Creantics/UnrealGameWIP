@@ -96,6 +96,16 @@
     {"id": "SFX-SETDN", "bus": "sfx", "playback": "oneshot"},
     {"id": "SFX-QUES", "bus": "sfx", "playback": "oneshot"},
     {"id": "MUS-WRD", "bus": "music", "playback": "loop", "bpm": 72, "fadeIn": 1.0, "fadeOut": 2.0},
-    {"id": "MUS-BB-CINE", "bus": "music", "playback": "loop"}
+    {"id": "MUS-BB-CINE", "bus": "music", "playback": "loop"},
+    {"id": "MUS-PH-MENU", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-FIGHT", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W1", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W2", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W3", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W4", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W5", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W6", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W7", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5},
+    {"id": "MUS-PH-W8", "bus": "music", "playback": "loop", "fadeIn": 1.0, "fadeOut": 1.5}
   ]
 }

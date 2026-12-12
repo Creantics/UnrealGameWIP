@@ -24,6 +24,13 @@
 // without an imported asset is silent and logged once at Display (never a warning, so headless runs
 // stay clean). Without an audio device (-nosound) nothing plays but the bookkeeping still runs.
 // Logs carry cue and line ids only.
+//
+// Placeholder music (row 2.11, ftcore/MusicPlaceholder.h): where no story music plays, a placeholder music cue plays for
+// the moment: the title's menus (MUS-PH-MENU) over a fight (MUS-PH-FIGHT, told by UFTArenaRunner) over the world of the
+// map shown (MUS-PH-W1.., by its place in worlds.json, read through the links' map table). The story's music, or its
+// silence, holds the moment until it changes. Each change logs "Music: placeholder <id> for <moment> (was <id>)."; the
+// cues have no sounds yet, so they play silent. The music ducks under a shown line or choice (ftcore::MusicDuck),
+// logged as it goes fully down and comes back up.
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
@@ -31,6 +38,7 @@
 
 #include "ftcore/AudioCues.h"
 #include "ftcore/MusicLoop.h"
+#include "ftcore/MusicPlaceholder.h"
 
 #include "FTStorySubsystem.h"
 
@@ -92,6 +100,11 @@ public:
 	// reach them; with the music paused its cursor stops, and so does the conductor that follows it.
 	void SetGamePaused(bool bPaused);
 
+	// The game instance's audio for a world, or null.
+	static UFTAudioSubsystem* Of(const UWorld* World);
+	// An arena fight began or ended in `World` (its placeholder music; a map change ends it too).
+	void SetFightMoment(const UWorld* World, bool bFight);
+
 	// FTickableGameObject
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
@@ -114,6 +127,8 @@ private:
 	// Seeks the music back to loopStart as the cursor reaches loopEnd.
 	void TickMusicLoop();
 	void LogOnce(const FString& CueId, const TCHAR* Why);
+	// Placeholder music and the duck, once a frame.
+	void TickPlaceholder(float DeltaTime);
 
 	ftcore::AudioCueTable Cues;
 	bool bManifestLoaded = false;
@@ -138,4 +153,13 @@ private:
 	bool bLoggedNoVoice = false;
 
 	uint32 SettingsRevision = MAX_uint32;
+
+	ftcore::PlaceholderMusic Placeholder;
+	ftcore::MusicDuck Duck;
+	float DuckGain = 1.f;      // the gain last put on the music for the duck
+	bool bDuckLoggedDown = false;
+	bool bStorySilenced = false; // a -NONE cue from the story since the last frame
+	TWeakObjectPtr<const UWorld> FightWorld; // where a fight is on (none: null)
+	TWeakObjectPtr<const UWorld> MomentWorld; // the world the map's world index was read for
+	int32 MomentWorldIndex = -1;
 };

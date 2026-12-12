@@ -716,6 +716,10 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 	Fight.setLone(LoneAccepted(SessionLeadOf(Setup.Lead)), LoneTuning);
 
 	bBegun = true;
+	if (UFTAudioSubsystem* Audio = UFTAudioSubsystem::Of(GetWorld()))
+	{
+		Audio->SetFightMoment(GetWorld(), true); // the fight's placeholder music (row 2.11)
+	}
 	bDrawSnap = FParse::Param(FCommandLine::Get(), TEXT("ArenaDrawSnap"));
 	bWasDodging = false;
 	BeginNow = Now;
@@ -947,6 +951,10 @@ void UFTArenaRunner::End()
 	}
 	bFiguresSpawned = false;
 	bBegun = false;
+	if (UFTAudioSubsystem* Audio = UFTAudioSubsystem::Of(GetWorld()))
+	{
+		Audio->SetFightMoment(GetWorld(), false);
+	}
 }
 
 double UFTArenaRunner::SampleGround(const UWorld* World, const ftcore::Vec2& P)
