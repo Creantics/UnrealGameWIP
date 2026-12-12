@@ -24,6 +24,7 @@
 
 #include "ftcore/Api.h"
 #include "ftcore/CameraPresetId.h"
+#include "ftcore/InputBindings.h"
 #include "ftcore/Skip.h"
 #include "ftcore/UiFirstUse.h"
 #include "ftcore/UiGlyphs.h"
@@ -41,6 +42,21 @@ enum class TextSpeed : std::uint8_t { Slow, Normal, Fast, Instant };
 enum class SubtitleSize : std::uint8_t { Small, Medium, Large };
 // Off: the combat stream's normal defence window. Wide: a more forgiving one.
 enum class DefenceAssist : std::uint8_t { Off, Wide };
+// The game window's mode; As launched leaves the window as it started.
+enum class WindowMode : std::uint8_t { AsLaunched, Windowed, Borderless, Fullscreen };
+
+// The resolution row's sizes: index 0 is as launched (0 x 0), the rest common 16:9 sizes.
+struct SettingsResolution {
+    int width = 0;
+    int height = 0;
+};
+inline constexpr int kSettingsResolutionCount = 6;
+// Out of range: as launched.
+FTCORE_API SettingsResolution settingsResolution(int index);
+// The language row's cultures (Data/Loc/<culture>/ui.json): index 0 is as launched ("": -UiCulture=, else the system's).
+inline constexpr int kSettingsLanguageCount = 2;
+// Out of range: "".
+FTCORE_API const char* settingsLanguageCulture(int index);
 
 struct Settings {
     static constexpr int kVersion = 1;
@@ -77,6 +93,9 @@ struct Settings {
     UiPalette palette = UiPalette::Default; // the colour-vision or high-contrast token set every UI colour comes from
     bool reduceMotion = false;    // UI movement (rises, slides, wobbles) stills to fades and cuts
     UiGlyphMode glyphMode = UiGlyphMode::Auto; // button prompts: follow the last device used, or always keys or pad
+    WindowMode windowMode = WindowMode::AsLaunched; // the game window (applied as it changes and at start-up)
+    int resolution = 0;           // 0 as launched, else settingsResolution(resolution)
+    int language = 0;             // 0 as launched, else settingsLanguageCulture(language), from the next start
 
     // Characters per second the dialogue types out at (0: whole text at once).
     float textCharsPerSecond() const {
@@ -117,10 +136,11 @@ FTCORE_API void clampSettings(Settings& s);
 //  "music":0.8,"voice":1.0,"sfx":1.0,"defenceAssist":0,"aimAssist":true,"subtitleSize":1,"reduceFlashes":false,
 //  "qteAutoComplete":false,"holdToggle":false,"skipChoices":false,"stickFlicks":false,"cameraShake":1.0,
 //  "lockFraming":true,"cameraPreset":0,"uiFirstUse":0,"hudScale":100,"hudSafeMargin":0,"showBasicControls":0,
-//  "textScale":100,"palette":0,"reduceMotion":false,"glyphMode":0}
+//  "textScale":100,"palette":0,"reduceMotion":false,"glyphMode":0,"windowMode":0,"resolution":0,"language":0}
 // Enums are written as their number (the order above: textSpeed slow..instant, skipMode all/seen,
 // defenceAssist off/wide, subtitleSize small..large, cameraPreset classic/close, showBasicControls first
-// fights/always/never, palette default/protan/deutan/tritan/high contrast, glyphMode auto/keys/pad).
+// fights/always/never, palette default/protan/deutan/tritan/high contrast, glyphMode auto/keys/pad, windowMode as
+// launched/windowed/borderless/fullscreen; resolution and language are indices).
 FTCORE_API std::string encodeSettings(const Settings& s);
 // Reads settings text. Needs valid JSON with an integer "version" from 1 to Settings::kVersion;
 // otherwise false (`*error` says why) and `out` is untouched. A missing or wrong-typed field keeps
@@ -156,9 +176,13 @@ enum class SettingsRow : std::uint8_t {
     Palette,
     ReduceMotion,
     GlyphMode,
+    WindowMode,
+    Resolution,
+    Language,
+    Rebind, // picks an action (Left / Right) and asks for its key (Confirm: SettingsAction::Rebind)
     Back,
 };
-inline constexpr std::uint32_t kSettingsRowCount = 27;
+inline constexpr std::uint32_t kSettingsRowCount = 31;
 
 // The settings screen's sections, in their order on screen. Every row but Back is in exactly one.
 enum class SettingsGroup : std::uint8_t { Text, Sound, Play, Camera, Display, Access };
@@ -180,6 +204,7 @@ enum class SettingsAction : std::uint8_t {
     Moved,   // the selection changed
     Changed, // a value changed: apply and save
     Close,   // Back was picked
+    Rebind,  // Confirm on the Rebind row: the owner waits for a key for SettingsMenu::rebindAction()
 };
 
 // "Text speed", "Auto-advance", ... ; "" for an out-of-range row.
@@ -196,6 +221,8 @@ FTCORE_API const char* settingsValueKey(const Settings& s, SettingsRow row);
 // stops at its ends, and without wrap so does every row (a toggle just sets itself). True when the
 // value changed.
 FTCORE_API bool adjustSetting(Settings& s, SettingsRow row, int dir, bool wrap);
+// The Rebind row's value while the owner waits for a key (an interface text key).
+FTCORE_API const char* settingsRebindPromptKey();
 
 // ---- options the story can read ----
 
@@ -217,6 +244,8 @@ public:
     SettingsRow selected() const { return selected_; }
     void select(SettingsRow row) { selected_ = static_cast<std::uint8_t>(row) < kSettingsRowCount ? row : SettingsRow::TextSpeed; }
     void reset() { selected_ = SettingsRow::TextSpeed; }
+    // The action the Rebind row would rebind: Left / Right on that row step it through every action (wrapping).
+    InputAction rebindAction() const { return rebind_; }
 
     // Up / Down move in screen order (settingsScreenRow; no wrap). Left / Right step the selected value. Confirm cycles it (wrapping), or
     // closes on Back.
@@ -226,6 +255,7 @@ public:
 
 private:
     SettingsRow selected_ = SettingsRow::TextSpeed;
+    InputAction rebind_ = InputAction::Interact;
 };
 
 } // namespace ftcore

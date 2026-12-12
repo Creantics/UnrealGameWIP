@@ -113,7 +113,8 @@ public:
 
 	// Menu navigation (the title screen): a third mapping context, on top of the story's, only
 	// between BeginMenuInput and EndMenuInput. Up arrow, W, pad d-pad up
-	// and left give OnMenuStep(-1); Down arrow, S, pad d-pad down and right give OnMenuStep(+1).
+	// and left give OnMenuStep(-1); Down arrow, S, pad d-pad down and right give OnMenuStep(+1) (d-pad left and
+	// right adjust instead while SetPadAdjusts is on).
 	// Its actions consume those keys, so the d-pad stops reaching the story's choose actions. Space,
 	// Enter, click and pad A still arrive as OnAdvance / OnConfirm, and 1 / 2 as OnChoose. Pad Start
 	// arrives as OnConfirm here too: the menu context maps it for the title (which keeps Start as
@@ -127,9 +128,15 @@ public:
 	// -1 up, +1 down.
 	UPROPERTY(BlueprintAssignable, Category = "Input|Menu")
 	FFTBattleStepEvent OnMenuStep;
-	// Left arrow / A give OnMenuAdjust(-1); Right arrow / D give +1 (the d-pad stays on OnMenuStep).
+	// Left arrow / A give OnMenuAdjust(-1); Right arrow / D give +1. The pad's d-pad left and right step (OnMenuStep)
+	// on a list, but adjust (OnMenuAdjust) while a screen that adjusts values says so (ftcore/MenuPad.h).
 	UPROPERTY(BlueprintAssignable, Category = "Input|Menu")
 	FFTBattleStepEvent OnMenuAdjust;
+	// The settings overlay sets this while it is open: the d-pad's left and right then step its values.
+	void SetPadAdjusts(bool bAdjusts) { bPadAdjusts = bAdjusts; }
+	// Every key pressed goes to the settings' Rebind capture first while it waits (UFTSettingsSubsystem::CaptureKey), which
+	// keeps it from every other action.
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 	// BeginMenuInput also shows the mouse cursor (and lets it move); EndMenuInput puts both back.
 
 	// ---- pause ----
@@ -201,6 +208,9 @@ private:
 	void HandleMenuLeft() { HandleMenuAdjust(-1); }
 	void HandleMenuRight() { HandleMenuAdjust(1); }
 	void HandleMenuAdjust(int32 Direction);
+	void HandlePadLeft() { HandleMenuPad(false); }
+	void HandlePadRight() { HandleMenuPad(true); }
+	void HandleMenuPad(bool bRight);
 
 	// Pause: Esc / pad Start. Backs out of the topmost layer first (the settings overlay, the pause menu
 	// itself, then OnBack's listeners), else opens the pause menu.
@@ -229,6 +239,12 @@ private:
 	TObjectPtr<UInputAction> MenuLeftAction;
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> MenuRightAction;
+	// The pad's d-pad left and right in a menu (HandleMenuPad: a step or an adjust).
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> MenuPadLeftAction;
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> MenuPadRightAction;
+	bool bPadAdjusts = false;
 	bool bPrevShowCursor = false;
 
 	UPROPERTY(Transient)

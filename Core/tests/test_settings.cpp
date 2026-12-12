@@ -319,7 +319,7 @@ TEST_CASE("settings menu: stick flicks are off by default and the row toggles th
     REQUIRE(decodeSettings(R"({"version":1})", out, nullptr));
     CHECK_FALSE(out.stickFlicks);
     // The row sits above Camera shake, Lock framing, Camera, HUD scale, HUD safe margin, Basic controls and Back.
-    CHECK(static_cast<std::uint32_t>(SettingsRow::StickFlicks) + 12u == kSettingsRowCount);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::StickFlicks) + 16u == kSettingsRowCount);
 }
 
 TEST_CASE("settings menu: camera shake is full by default, steps by a tenth down to 0, and saves") {
@@ -348,7 +348,7 @@ TEST_CASE("settings menu: camera shake is full by default, steps by a tenth down
     REQUIRE(decodeSettings(R"({"version":1,"cameraShake":-2})", out, nullptr));
     CHECK(out.cameraShake == 0.f);
     // The row sits above Lock framing, Camera, HUD scale, HUD safe margin, Basic controls and Back.
-    CHECK(static_cast<std::uint32_t>(SettingsRow::CameraShake) + 11u == kSettingsRowCount);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::CameraShake) + 15u == kSettingsRowCount);
 }
 
 TEST_CASE("settings menu: HUD scale runs 80% to 130% in tens, 100% by default, and saves") {
@@ -382,7 +382,7 @@ TEST_CASE("settings menu: HUD scale runs 80% to 130% in tens, 100% by default, a
     CHECK(out.hudScale == 100);
     // The row sits under Camera and above HUD safe margin, Basic controls and Back.
     CHECK(static_cast<std::uint32_t>(SettingsRow::HudScale) == static_cast<std::uint32_t>(SettingsRow::CameraPreset) + 1u);
-    CHECK(static_cast<std::uint32_t>(SettingsRow::HudScale) + 8u == kSettingsRowCount);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::HudScale) + 12u == kSettingsRowCount);
 }
 
 TEST_CASE("settings menu: HUD safe margin runs 0% to 10% in ones, 0% by default, and saves") {
@@ -432,7 +432,7 @@ TEST_CASE("settings menu: HUD safe margin runs 0% to 10% in ones, 0% by default,
     CHECK(wild.hudSafeMargin == 0);
     // The row sits under HUD scale and above Basic controls and Back.
     CHECK(static_cast<std::uint32_t>(SettingsRow::HudSafeMargin) == static_cast<std::uint32_t>(SettingsRow::HudScale) + 1u);
-    CHECK(static_cast<std::uint32_t>(SettingsRow::HudSafeMargin) + 7u == kSettingsRowCount);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::HudSafeMargin) + 11u == kSettingsRowCount);
 }
 
 TEST_CASE("settings menu: basic controls default to the first fights, cycle through Always and Never, and save") {
@@ -493,8 +493,8 @@ TEST_CASE("settings menu: basic controls default to the first fights, cycle thro
     // The row sits under HUD safe margin, above the access rows and Back.
     CHECK(static_cast<std::uint32_t>(SettingsRow::ShowBasicControls) ==
           static_cast<std::uint32_t>(SettingsRow::HudSafeMargin) + 1u);
-    CHECK(static_cast<std::uint32_t>(SettingsRow::ShowBasicControls) + 6u == kSettingsRowCount);
-    CHECK(kSettingsRowCount == 27u);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::ShowBasicControls) + 10u == kSettingsRowCount);
+    CHECK(kSettingsRowCount == 31u);
 }
 
 TEST_CASE("settings: the fight HUD's first-use bits survive a save; a bad value reads as nothing taught") {
@@ -588,7 +588,7 @@ TEST_CASE("settings menu: aim assist is on by default, sits under Defence window
     REQUIRE(decodeSettings(R"({"version":1})", out, nullptr));
     CHECK(out.aimAssist);
     CHECK(static_cast<std::uint32_t>(SettingsRow::AimAssist) == static_cast<std::uint32_t>(SettingsRow::DefenceAssist) + 1u);
-    CHECK(kSettingsRowCount == 27u);
+    CHECK(kSettingsRowCount == 31u);
 }
 
 TEST_CASE("settings menu: lock framing is on by default, sits under Camera shake, toggles and saves") {
@@ -670,7 +670,7 @@ TEST_CASE("settings: the access rows (text size, colours, reduce motion, button 
     CHECK(static_cast<std::uint32_t>(SettingsRow::Palette) == static_cast<std::uint32_t>(SettingsRow::TextScale) + 1u);
     CHECK(static_cast<std::uint32_t>(SettingsRow::ReduceMotion) == static_cast<std::uint32_t>(SettingsRow::Palette) + 1u);
     CHECK(static_cast<std::uint32_t>(SettingsRow::GlyphMode) == static_cast<std::uint32_t>(SettingsRow::ReduceMotion) + 1u);
-    CHECK(static_cast<std::uint32_t>(SettingsRow::GlyphMode) + 2u == kSettingsRowCount);
+    CHECK(static_cast<std::uint32_t>(SettingsRow::GlyphMode) + 6u == kSettingsRowCount);
 
     char value[24];
     CHECK(std::string(settingsRowLabel(SettingsRow::TextScale)) == "Text size");
@@ -836,8 +836,15 @@ TEST_CASE("settings screen: Up / Down walk the rows section by section, Back las
     CHECK(m.selected() == SettingsRow::Master);
     CHECK(m.press(s, SettingsKey::Up) == SettingsAction::Moved);
     CHECK(m.selected() == SettingsRow::SkipChoices);
-    // Text size sits in Access, after Subtitle size and its neighbours, not after Basic controls.
+    // Display goes on from Basic controls to the window, resolution and language rows (row 2.10).
     m.select(SettingsRow::ShowBasicControls);
+    CHECK(m.press(s, SettingsKey::Down) == SettingsAction::Moved);
+    CHECK(m.selected() == SettingsRow::WindowMode);
+    CHECK(m.press(s, SettingsKey::Down) == SettingsAction::Moved);
+    CHECK(m.selected() == SettingsRow::Resolution);
+    CHECK(m.press(s, SettingsKey::Down) == SettingsAction::Moved);
+    CHECK(m.selected() == SettingsRow::Language);
+    // Text size sits in Access, after Subtitle size and its neighbours, not after the display rows.
     CHECK(m.press(s, SettingsKey::Down) == SettingsAction::Moved);
     CHECK(settingsRowGroup(m.selected()) == SettingsGroup::Access);
     CHECK(m.selected() == SettingsRow::SubtitleSize);
@@ -845,4 +852,93 @@ TEST_CASE("settings screen: Up / Down walk the rows section by section, Back las
     CHECK(m.press(s, SettingsKey::Down) == SettingsAction::None);
     CHECK(m.press(s, SettingsKey::Up) == SettingsAction::Moved);
     CHECK(m.selected() == SettingsRow::ReduceMotion);
+}
+
+TEST_CASE("settings: window mode, resolution and language rows (row 2.10)") {
+    Settings s;
+    CHECK(s.windowMode == WindowMode::AsLaunched);
+    CHECK(s.resolution == 0);
+    CHECK(s.language == 0);
+    char value[24];
+    settingsRowValue(s, SettingsRow::Resolution, value, sizeof value);
+    CHECK(std::string(value) == "As launched");
+
+    // Each steps, stops at its ends without wrap, wraps round with it.
+    CHECK(adjustSetting(s, SettingsRow::WindowMode, 1, false));
+    CHECK(s.windowMode == WindowMode::Windowed);
+    CHECK(adjustSetting(s, SettingsRow::WindowMode, -1, false));
+    CHECK(s.windowMode == WindowMode::AsLaunched);
+    CHECK_FALSE(adjustSetting(s, SettingsRow::WindowMode, -1, false));
+    CHECK(adjustSetting(s, SettingsRow::WindowMode, -1, true));
+    CHECK(s.windowMode == WindowMode::Fullscreen);
+
+    for (int i = 1; i < kSettingsResolutionCount; ++i) CHECK(adjustSetting(s, SettingsRow::Resolution, 1, false));
+    CHECK(s.resolution == kSettingsResolutionCount - 1);
+    CHECK_FALSE(adjustSetting(s, SettingsRow::Resolution, 1, false));
+    settingsRowValue(s, SettingsRow::Resolution, value, sizeof value);
+    CHECK(std::string(value) == "3840 x 2160");
+    CHECK(settingsValueKey(s, SettingsRow::Resolution) == nullptr); // a size is a number, not a word
+    CHECK(adjustSetting(s, SettingsRow::Resolution, 1, true));
+    CHECK(s.resolution == 0);
+    CHECK(settingsResolution(3).width == 1920);
+    CHECK(settingsResolution(3).height == 1080);
+    CHECK(settingsResolution(0).width == 0);
+    CHECK(settingsResolution(99).width == 0);
+
+    CHECK(std::string(settingsLanguageCulture(0)).empty()); // as launched: -UiCulture=, else the system's
+    CHECK(adjustSetting(s, SettingsRow::Language, 1, false));
+    CHECK(std::string(settingsLanguageCulture(s.language)) == "en");
+    CHECK(std::string(settingsLanguageCulture(-1)).empty());
+
+    CHECK(settingsRowGroup(SettingsRow::WindowMode) == SettingsGroup::Display);
+    CHECK(settingsRowGroup(SettingsRow::Resolution) == SettingsGroup::Display);
+    CHECK(settingsRowGroup(SettingsRow::Language) == SettingsGroup::Display);
+    CHECK(settingsRowGroup(SettingsRow::Rebind) == SettingsGroup::Play);
+}
+
+TEST_CASE("settings: the new rows round-trip, and a file without them keeps the defaults") {
+    Settings s;
+    s.windowMode = WindowMode::Borderless;
+    s.resolution = 3;
+    s.language = 1;
+    Settings back;
+    REQUIRE(decodeSettings(encodeSettings(s), back, nullptr));
+    CHECK(back == s);
+
+    Settings old;
+    REQUIRE(decodeSettings(R"({"version":1,"textScale":120})", old, nullptr));
+    CHECK(old.textScale == 120);
+    CHECK(old.windowMode == WindowMode::AsLaunched);
+    CHECK(old.resolution == 0);
+    CHECK(old.language == 0);
+
+    Settings wild;
+    REQUIRE(decodeSettings(R"({"version":1,"windowMode":9,"resolution":-4,"language":77})", wild, nullptr));
+    CHECK(wild.windowMode == WindowMode::Fullscreen);
+    CHECK(wild.resolution == 0);
+    CHECK(wild.language == kSettingsLanguageCount - 1);
+}
+
+TEST_CASE("settings menu: the Rebind row steps its action and asks for a key") {
+    Settings s;
+    const Settings before = s;
+    SettingsMenu m;
+    m.select(SettingsRow::Rebind);
+    CHECK(m.rebindAction() == InputAction::Interact);
+    CHECK(m.press(s, SettingsKey::Right) == SettingsAction::Changed);
+    CHECK(m.rebindAction() == InputAction::Run);
+    CHECK(m.press(s, SettingsKey::Left) == SettingsAction::Changed);
+    CHECK(m.rebindAction() == InputAction::Interact);
+    for (std::size_t i = 0; i < kInputActionCount; ++i) m.press(s, SettingsKey::Right); // round the whole list
+    CHECK(m.rebindAction() == InputAction::Interact);
+    CHECK(m.press(s, SettingsKey::Confirm) == SettingsAction::Rebind);
+    CHECK(m.selected() == SettingsRow::Rebind);
+    CHECK(s == before); // the row stores no setting
+    CHECK(std::string(settingsRebindPromptKey()) == "settings.rebind.press");
+    // The first action wraps back to the last.
+    SettingsMenu w;
+    w.select(SettingsRow::Rebind);
+    while (w.rebindAction() != InputAction::MoveForward) w.press(s, SettingsKey::Right);
+    w.press(s, SettingsKey::Left);
+    CHECK(w.rebindAction() == InputAction::Special);
 }

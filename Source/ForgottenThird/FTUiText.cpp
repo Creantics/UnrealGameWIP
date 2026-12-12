@@ -10,6 +10,7 @@
 #include "ForgottenThird.h"
 #include "FTGameInstance.h"
 
+#include "ftcore/Settings.h"
 #include "ftcore/UiText.h"
 
 #include <string>
@@ -79,9 +80,23 @@ FUiTextStore& Store()
 		}
 		ApplyOverlay(S->English);
 		FString Wanted;
+		// -UiCulture= first, then the settings' Language row (read here from Saved/Settings.json: the table loads before
+		// the settings subsystem may exist, and once, so a change there shows from the next start), then the system's.
 		if (!FParse::Value(FCommandLine::Get(), TEXT("-UiCulture="), Wanted))
 		{
-			Wanted = FInternationalization::Get().GetCurrentCulture()->GetName();
+			FString SettingsText;
+			ftcore::Settings Saved;
+			const FString SettingsPath = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Settings.json"));
+			const char* Chosen = "";
+			if (FFileHelper::LoadFileToString(SettingsText, *SettingsPath))
+			{
+				const FTCHARToUTF8 SettingsUtf8(*SettingsText);
+				if (ftcore::decodeSettings(std::string_view(SettingsUtf8.Get(), static_cast<size_t>(SettingsUtf8.Length())), Saved))
+				{
+					Chosen = ftcore::settingsLanguageCulture(Saved.language);
+				}
+			}
+			Wanted = Chosen[0] ? FString(UTF8_TO_TCHAR(Chosen)) : FInternationalization::Get().GetCurrentCulture()->GetName();
 		}
 		if (Wanted.Equals(TEXT("pseudo"), ESearchCase::IgnoreCase))
 		{

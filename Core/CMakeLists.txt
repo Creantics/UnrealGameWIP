@@ -599,6 +599,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_battle_items.cpp
         tests/test_shop.cpp
         tests/test_pause.cpp
+        tests/test_menu_pad.cpp
         tests/test_arena.cpp
         tests/test_arena_load.cpp
         tests/test_hallucination.cpp

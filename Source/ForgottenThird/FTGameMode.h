@@ -97,6 +97,11 @@ private:
 	void OpenSettings();
 	void EnterTitle(UFTStorySubsystem& Story);
 	void ApplyTitleAction(ftcore::TitleAction Action);
+	// The title's Continue on save slot Slot (0 the autosave; the pause menu's Load asks for any of the four through
+	// UFTGameInstance::PendingLoadSlot): loads it and enters the story, else greys Continue and stays on the title.
+	void ContinueFrom(int32 Slot);
+	// -SaveSlotTest (with -SaveRunTest): the scene, beat, xp and gold now, for its log lines.
+	FString SaveSlotState() const;
 	// Leaves the title state for the story (already started or loaded) and spawns its director.
 	void EnterStory();
 	void SpawnDirector();

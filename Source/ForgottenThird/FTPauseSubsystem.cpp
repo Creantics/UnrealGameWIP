@@ -20,12 +20,18 @@
 #include "FTStepHost.h"
 #include "FTStorySubsystem.h"
 #include "FTText.h"
+#include "FTUiText.h"
 #include "ftcore/JournalPage.h"
 #include "ftcore/StoryDatabase.h"
 #include "ftcore/StoryRunner.h"
 
 namespace
 {
+// The save slot list's words: "Autosave", "Slot {0}", "Empty".
+const FTUiText kSlotAutoUi(TEXT("pause.slot_auto"));
+const FTUiText kSlotUi(TEXT("pause.slot"));
+const FTUiText kSlotEmptyUi(TEXT("pause.slot_empty"));
+
 // The pause-aware wall clock's books, process-wide so they outlive the game instance and every map:
 // the seconds spent paused so far, and when the pause now running began.
 double GPausedTotal = 0.0;
@@ -96,6 +102,7 @@ void UFTPauseSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Collection.InitializeDependency<UFTAudioSubsystem>();
 	RowRects.Init(FBox2D(ForceInit), RowCount);
 	ChoiceRects.Init(FBox2D(ForceInit), 2);
+	SlotLabels.Init(FString(), ftcore::kSaveSlotCount);
 	EndClockPause(); // a clock left stopped by an earlier game instance (a play-in-editor session) starts again
 	FCoreUObjectDelegates::PreLoadMap.AddUObject(this, &UFTPauseSubsystem::HandlePreLoadMap);
 }
@@ -152,6 +159,7 @@ bool UFTPauseSubsystem::Open(UWorld* World)
 	Menu.open();
 	LastMouse = FVector2D(-1.0, -1.0);
 	PausedWorld = World;
+	RefreshSlots();
 	BeginClockPause();
 	UFTGcPacingSubsystem::HiddenMoment(World, TEXT("pause menu")); // the hitch lands behind the menu
 
@@ -267,6 +275,12 @@ void UFTPauseSubsystem::Apply(ftcore::PauseAction Action)
 	case ftcore::PauseAction::QuitGame:
 		QuitGame();
 		break;
+	case ftcore::PauseAction::SaveSlot:
+		SaveTo(Menu.chosenSlot());
+		break;
+	case ftcore::PauseAction::LoadSlot:
+		LoadFrom(Menu.chosenSlot());
+		break;
 	case ftcore::PauseAction::None:
 	case ftcore::PauseAction::Moved:
 	case ftcore::PauseAction::Prompt:
@@ -324,9 +338,59 @@ void UFTPauseSubsystem::OpenSettings()
 	}
 }
 
+void UFTPauseSubsystem::RefreshSlots()
+{
+	const UGameInstance* GameInstance = GetGameInstance();
+	const UFTStorySubsystem* Story = GameInstance ? GameInstance->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	const bool bStory = Story && Story->IsLoaded() && Story->GetState() != EFTStoryState::Idle && !Story->GetSceneId().IsEmpty();
+	Menu.setEnabled(ftcore::PauseItem::Save, bStory);
+	for (int32 Slot = 0; Slot < static_cast<int32>(ftcore::kSaveSlotCount); ++Slot)
+	{
+		const FString Name = Slot == 0 ? kSlotAutoUi.Get() : FString::Format(*kSlotUi.Get(), {Slot});
+		FString Scene;
+		const bool bFilled = Story && Story->CheckSlotAt(Slot) == ftcore::SaveRefusal::None && Story->PeekSlotScene(Slot, Scene);
+		Menu.setSlotFilled(static_cast<uint8>(Slot), bFilled);
+		SlotLabels[Slot] = FString::Printf(TEXT("%s  \u00B7  %s"), *Name, bFilled ? *Scene : *kSlotEmptyUi.Get());
+	}
+}
+
+bool UFTPauseSubsystem::SaveTo(int32 Slot)
+{
+	const UGameInstance* GameInstance = GetGameInstance();
+	UFTStorySubsystem* Story = GameInstance ? GameInstance->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	const bool bSaved = Story && Story->SaveToSlot(Slot);
+	if (bSaved)
+	{
+		UE_LOG(LogForgottenThird, Log, TEXT("Pause: saved to slot %d."), Slot);
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Pause: saving to slot %d failed."), Slot);
+	}
+	RefreshSlots();
+	return bSaved;
+}
+
+bool UFTPauseSubsystem::LoadFrom(int32 Slot)
+{
+	UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
+	const UFTStorySubsystem* Story = GI ? GI->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (!Story || Story->CheckSlotAt(Slot) != ftcore::SaveRefusal::None)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Pause: slot %d can't load."), Slot);
+		return false;
+	}
+	UE_LOG(LogForgottenThird, Log, TEXT("Pause: load slot %d."), Slot);
+	// The title loads it the moment it shows, as its Continue does (AFTGameMode::EnterTitle): one way in for both.
+	GI->PendingLoadSlot = Slot;
+	QuitToTitle();
+	return true;
+}
+
 void UFTPauseSubsystem::QuitToTitle()
 {
-	UWorld* World = PausedWorld.Get();
+	// The paused world; else (a Load from -SaveSlotTest with the menu shut) the game instance's.
+	UWorld* World = PausedWorld.IsValid() ? PausedWorld.Get() : (GetGameInstance() ? GetGameInstance()->GetWorld() : nullptr);
 	UE_LOG(LogForgottenThird, Log, TEXT("Pause: quit to title."));
 	Teardown(); // unpaused first, as the map change would find a paused world
 
@@ -402,6 +466,19 @@ void UFTPauseSubsystem::HandlePress()
 			}
 			Menu.hoverChoice(Choice == 0);
 		}
+		else if (Menu.picking())
+		{
+			const int32 Row = HitRow(Mouse);
+			if (Row < 0)
+			{
+				return;
+			}
+			Menu.hoverSlot(Row);
+			if (Menu.slotRow() != Row)
+			{
+				return;
+			}
+		}
 		else
 		{
 			const int32 Row = HitRow(Mouse);
@@ -470,7 +547,11 @@ void UFTPauseSubsystem::UpdateHover(const FVector2D& Mouse)
 		return;
 	}
 	const int32 Row = HitRow(Mouse);
-	if (Row >= 0)
+	if (Row >= 0 && Menu.picking())
+	{
+		Menu.hoverSlot(Row);
+	}
+	else if (Row >= 0)
 	{
 		Menu.hover(static_cast<ftcore::PauseItem>(Row));
 	}

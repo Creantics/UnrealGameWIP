@@ -13,6 +13,7 @@
 
 #include "ftcore/ArenaRewards.h"
 #include "ftcore/Backlog.h"
+#include "ftcore/PauseMenu.h"
 #include "ftcore/Seen.h"
 #include "ftcore/Settings.h"
 #include "ftcore/ShopPlaces.h"
@@ -203,12 +204,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Story")
 	bool ApplySave(const FFTStorySave& Save, TArray<FString>& OutSkippedFlags);
 
-	// ---- the save slot ----
-	// One slot ("Slot0", user index 0; Saved/SaveGames/Slot0.sav) holding a UFTStorySaveGame. The
-	// story is saved there at every scene start (HandleSceneChanged), except in headless runs
-	// (IsHeadlessRun) so an autoplay check never overwrites a player's save.
+	// ---- the save slots ----
+	// Four slots, each a UFTStorySaveGame under user index 0 (Saved/SaveGames/SlotN.sav; ftcore::saveSlotName). Slot 0
+	// ("Slot0") is the autosave: the story is saved there at every scene start (HandleSceneChanged), except in headless
+	// runs (IsHeadlessRun) so an autoplay check never overwrites a player's save; the title's Continue reads it. Slots 1
+	// to 3 are the player's: the pause menu's Save writes one (SaveToSlot), its Load reads any of the four.
 
 	static const TCHAR* GetSlotName() { return TEXT("Slot0"); }
+	// "Slot0".."Slot3"; empty outside 0..3.
+	static FString GetSlotNameOf(int32 Slot);
 	// True when a command-line flag asks for an unattended run: -StoryAutoPlay, -StoryAutoPlayFast,
 	// -StoryAutoPlayHandoff, -AlphaAutoPlay, -StoryScene=, -StoryStateCheck or -ArenaStoryProbe.
 	static bool IsHeadlessRun();
@@ -216,13 +220,21 @@ public:
 	// Writes the story's current progress to the slot. False when the story isn't on a scene or
 	// the write failed.
 	UFUNCTION(BlueprintCallable, Category = "Story")
-	bool Autosave();
-	// Reads the slot and checks it against the loaded story without applying it. None: Continue
-	// would work. Logs nothing.
-	ftcore::SaveRefusal CheckSlot() const;
-	// Loads the slot into the story. On refusal the story is untouched (except SceneMissing from
+	bool Autosave() { return WriteSlot(0); }
+	// The same into manual slot 1..3 (false outside them). Its NPC block, while the NPC tables aren't loaded, is the
+	// running game's (the loaded save's hold, else the autosave's), never what the manual slot held before.
+	bool SaveToSlot(int32 Slot) { return Slot >= 1 && Slot < static_cast<int32>(ftcore::kSaveSlotCount) && WriteSlot(Slot); }
+	// Reads the autosave (or slot `Slot`) and checks it against the loaded story without applying it. None: Continue
+	// (or a Load of it) would work. Logs nothing.
+	ftcore::SaveRefusal CheckSlot() const { return CheckSlotAt(0); }
+	ftcore::SaveRefusal CheckSlotAt(int32 Slot) const;
+	// The title of the scene slot Slot saved at (for the pause menu's slot list). False when it is empty, unreadable or
+	// its scene is gone.
+	bool PeekSlotScene(int32 Slot, FString& OutTitle) const;
+	// Loads the autosave (or slot `Slot`) into the story. On refusal the story is untouched (except SceneMissing from
 	// the apply step, which stops it) and the code says why; it is logged by code only.
-	ftcore::SaveRefusal LoadSlot();
+	ftcore::SaveRefusal LoadSlot() { return LoadSlotAt(0); }
+	ftcore::SaveRefusal LoadSlotAt(int32 Slot);
 
 	// ---- reading state (kept here so it outlives the story map's director) ----
 
@@ -308,6 +320,8 @@ private:
 	static void HandleCue(void* User, const ftcore::CueEvent& Event);
 	UFUNCTION()
 	void HandleSceneChanged(const FString& SceneId);
+	// Writes the story's progress to slot 0..3 (Autosave, SaveToSlot).
+	bool WriteSlot(int32 Slot);
 	// Broadcasts queued cues and beat / scene changes. Called after every move.
 	void Flush();
 

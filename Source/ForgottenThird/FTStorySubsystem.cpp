@@ -389,8 +389,18 @@ bool UFTStorySubsystem::IsHeadlessRun()
 		FParse::Param(Cmd, TEXT("ArenaStoryProbe"));
 }
 
-bool UFTStorySubsystem::Autosave()
+FString UFTStorySubsystem::GetSlotNameOf(int32 Slot)
 {
+	return Slot >= 0 && Slot < static_cast<int32>(ftcore::kSaveSlotCount) ? FString(ANSI_TO_TCHAR(ftcore::saveSlotName(static_cast<uint8>(Slot)))) : FString();
+}
+
+bool UFTStorySubsystem::WriteSlot(int32 SlotIndex)
+{
+	const FString SlotName = GetSlotNameOf(SlotIndex);
+	if (SlotName.IsEmpty())
+	{
+		return false;
+	}
 	UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::CreateSaveGameObject(UFTStorySaveGame::StaticClass()));
 	if (!Slot)
 	{
@@ -398,7 +408,8 @@ bool UFTStorySubsystem::Autosave()
 	}
 	// While the NPC tables aren't loaded, CaptureFrom keeps the object's NPC block, and a fresh object has none: put in
 	// what this game's save carries (ftcore::NpcSaveHold): a loaded save's block held for the tables, nothing after New
-	// Game, else the slot's own (read only then), so this autosave doesn't write an empty block over remembered NPCs.
+	// Game, else the autosave's own (read only then), so this save doesn't write an empty block over remembered NPCs. A
+	// manual slot takes it from the autosave too, never from what that manual slot held before.
 	const UFTNpcSubsystem* Npcs = GetGameInstance()->GetSubsystem<UFTNpcSubsystem>();
 	const bool bNpcReady = Npcs && Npcs->IsReady();
 	const ftcore::NpcUnreadyBlock NpcSource = Npcs ? Npcs->GetSaveHold().unreadySource() : ftcore::NpcUnreadyBlock::Slot;
@@ -418,12 +429,13 @@ bool UFTStorySubsystem::Autosave()
 	{
 		return false;
 	}
-	if (!UGameplayStatics::SaveGameToSlot(Slot, GetSlotName(), 0))
+	if (!UGameplayStatics::SaveGameToSlot(Slot, SlotName, 0))
 	{
-		UE_LOG(LogFTStory, Warning, TEXT("Save: writing the slot failed."));
+		UE_LOG(LogFTStory, Warning, TEXT("Save: writing the slot%s failed."), SlotIndex == 0 ? TEXT("") : *FString::Printf(TEXT(" %d"), SlotIndex));
 		return false;
 	}
-	UE_LOG(LogFTStory, Log, TEXT("Save: slot written at scene %s; NPC block %d chars (%s)."), *GetSceneId(), Slot->NpcSaveJson.Len(),
+	UE_LOG(LogFTStory, Log, TEXT("Save: slot%s written at scene %s; NPC block %d chars (%s)."),
+		SlotIndex == 0 ? TEXT("") : *FString::Printf(TEXT(" %d (manual)"), SlotIndex), *GetSceneId(), Slot->NpcSaveJson.Len(),
 		bNpcReady									 ? TEXT("captured")
 		: NpcSource == ftcore::NpcUnreadyBlock::Held ? (Slot->NpcSaveJson.IsEmpty() ? TEXT("held from the loaded save, which has none: the NPC tables aren't loaded")
 														: TEXT("held from the loaded save: the NPC tables aren't loaded"))
@@ -455,17 +467,18 @@ void UFTStorySubsystem::AdoptSeenFromSlot()
 	}
 }
 
-ftcore::SaveRefusal UFTStorySubsystem::CheckSlot() const
+ftcore::SaveRefusal UFTStorySubsystem::CheckSlotAt(int32 SlotIndex) const
 {
 	if (!bLoaded)
 	{
 		return ftcore::SaveRefusal::NoStory;
 	}
-	if (!UGameplayStatics::DoesSaveGameExist(GetSlotName(), 0))
+	const FString SlotName = GetSlotNameOf(SlotIndex);
+	if (SlotName.IsEmpty() || !UGameplayStatics::DoesSaveGameExist(SlotName, 0))
 	{
 		return ftcore::SaveRefusal::Empty;
 	}
-	const UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::LoadGameFromSlot(GetSlotName(), 0));
+	const UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
 	if (!Slot)
 	{
 		return ftcore::SaveRefusal::Invalid; // unreadable, or not our save class
@@ -473,15 +486,37 @@ ftcore::SaveRefusal UFTStorySubsystem::CheckSlot() const
 	return ftcore::checkStorySave(FT::ToUtf8(Slot->SaveJson), Database.Get());
 }
 
-ftcore::SaveRefusal UFTStorySubsystem::LoadSlot()
+bool UFTStorySubsystem::PeekSlotScene(int32 SlotIndex, FString& OutTitle) const
 {
-	const ftcore::SaveRefusal Check = CheckSlot();
+	const FString SlotName = GetSlotNameOf(SlotIndex);
+	if (!bLoaded || SlotName.IsEmpty() || !UGameplayStatics::DoesSaveGameExist(SlotName, 0))
+	{
+		return false;
+	}
+	const UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::LoadGameFromSlot(SlotName, 0));
+	ftcore::StorySave Save;
+	if (!Slot || !ftcore::decodeStorySave(FT::ToUtf8(Slot->SaveJson), Save))
+	{
+		return false;
+	}
+	const uint32 Index = Database->findScene(Save.scene);
+	if (Index == ftcore::kNone)
+	{
+		return false;
+	}
+	OutTitle = FT::ToFString(Database->view(Database->scene(Index).title));
+	return true;
+}
+
+ftcore::SaveRefusal UFTStorySubsystem::LoadSlotAt(int32 SlotIndex)
+{
+	const ftcore::SaveRefusal Check = CheckSlotAt(SlotIndex);
 	if (Check != ftcore::SaveRefusal::None)
 	{
 		UE_LOG(LogFTStory, Warning, TEXT("Save: load refused (%hs)."), ftcore::saveRefusalName(Check));
 		return Check;
 	}
-	const UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::LoadGameFromSlot(GetSlotName(), 0));
+	const UFTStorySaveGame* Slot = Cast<UFTStorySaveGame>(UGameplayStatics::LoadGameFromSlot(GetSlotNameOf(SlotIndex), 0));
 	FString Error;
 	TArray<FString> Skipped;
 	if (!Slot || !Slot->ApplyTo(this, Error, Skipped))
@@ -489,7 +524,8 @@ ftcore::SaveRefusal UFTStorySubsystem::LoadSlot()
 		UE_LOG(LogFTStory, Warning, TEXT("Save: load refused (%hs)."), ftcore::saveRefusalName(ftcore::SaveRefusal::SceneMissing));
 		return ftcore::SaveRefusal::SceneMissing;
 	}
-	UE_LOG(LogFTStory, Log, TEXT("Save: loaded the slot at scene %s, %d flags skipped."), *GetSceneId(), Skipped.Num());
+	UE_LOG(LogFTStory, Log, TEXT("Save: loaded the slot%s at scene %s, %d flags skipped."),
+		SlotIndex == 0 ? TEXT("") : *FString::Printf(TEXT(" %d"), SlotIndex), *GetSceneId(), Skipped.Num());
 	return ftcore::SaveRefusal::None;
 }
 

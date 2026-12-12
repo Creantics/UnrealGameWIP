@@ -142,6 +142,13 @@ public:
 	FFTExploreCarry ExploreCarry;
 	FFTStoryCarry StoryCarry;
 
+	// The pause menu's Load: the save slot (0..3) the title loads the moment it shows, as its Continue does; -1 none.
+	// It outlives the trip to the title's map, and the title clears it as it reads it.
+	int32 PendingLoadSlot = -1;
+	// -SaveSlotTest's stage and what it saw at the manual save (FTGameMode), kept across that same trip.
+	int32 SaveSlotTestStage = 0;
+	FString SaveSlotTestBefore;
+
 	// The lowered plan of the gameplay beat in progress and the step it is on; the director on the
 	// story map reads it when a screen comes back.
 	ftcore::StoryChain Chain;

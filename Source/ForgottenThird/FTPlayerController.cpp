@@ -7,6 +7,7 @@
 #include "Engine/LocalPlayer.h"
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
+#include "InputKeyEventArgs.h"
 #include "InputMappingContext.h"
 
 #include "ForgottenThird.h"
@@ -15,6 +16,8 @@
 #include "FTPauseSubsystem.h"
 #include "FTSettingsSubsystem.h"
 #include "FTStorySubsystem.h"
+
+#include "ftcore/MenuPad.h"
 
 void AFTPlayerController::CreateInputObjects()
 {
@@ -126,18 +129,21 @@ void AFTPlayerController::CreateInputObjects()
 	MenuContext->MapKey(MenuUpAction, EKeys::Up);
 	MenuContext->MapKey(MenuUpAction, EKeys::W);
 	MenuContext->MapKey(MenuUpAction, EKeys::Gamepad_DPad_Up);
-	MenuContext->MapKey(MenuUpAction, EKeys::Gamepad_DPad_Left);
 	MenuDownAction = MakeAction(TEXT("IA_MenuDown"));
 	MenuContext->MapKey(MenuDownAction, EKeys::Down);
 	MenuContext->MapKey(MenuDownAction, EKeys::S);
 	MenuContext->MapKey(MenuDownAction, EKeys::Gamepad_DPad_Down);
-	MenuContext->MapKey(MenuDownAction, EKeys::Gamepad_DPad_Right);
 	MenuLeftAction = MakeAction(TEXT("IA_MenuLeft"));
 	MenuContext->MapKey(MenuLeftAction, EKeys::Left);
 	MenuContext->MapKey(MenuLeftAction, EKeys::A);
 	MenuRightAction = MakeAction(TEXT("IA_MenuRight"));
 	MenuContext->MapKey(MenuRightAction, EKeys::Right);
 	MenuContext->MapKey(MenuRightAction, EKeys::D);
+	// The d-pad's left and right: a step on a list, an adjust on a value screen (HandleMenuPad).
+	MenuPadLeftAction = MakeAction(TEXT("IA_MenuPadLeft"));
+	MenuContext->MapKey(MenuPadLeftAction, EKeys::Gamepad_DPad_Left);
+	MenuPadRightAction = MakeAction(TEXT("IA_MenuPadRight"));
+	MenuContext->MapKey(MenuPadRightAction, EKeys::Gamepad_DPad_Right);
 	// Pad Start confirms in a menu: it is the title's confirm key (the story context no longer has it).
 	// On a gameplay screen the pause context (one priority up) takes Start before this mapping sees it.
 	MenuContext->MapKey(ConfirmAction, EKeys::Gamepad_Special_Right);
@@ -196,6 +202,8 @@ void AFTPlayerController::SetupInputComponent()
 	Input->BindAction(MenuDownAction, ETriggerEvent::Started, this, &AFTPlayerController::HandleMenuDown);
 	Input->BindAction(MenuLeftAction, ETriggerEvent::Started, this, &AFTPlayerController::HandleMenuLeft);
 	Input->BindAction(MenuRightAction, ETriggerEvent::Started, this, &AFTPlayerController::HandleMenuRight);
+	Input->BindAction(MenuPadLeftAction, ETriggerEvent::Started, this, &AFTPlayerController::HandlePadLeft);
+	Input->BindAction(MenuPadRightAction, ETriggerEvent::Started, this, &AFTPlayerController::HandlePadRight);
 	BindPauseInput(*Input);
 }
 
@@ -283,13 +291,41 @@ void AFTPlayerController::HandleMenuAdjust(int32 Direction)
 	}
 }
 
+bool AFTPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	if (Params.Event == IE_Pressed)
+	{
+		const UGameInstance* KeyGI = GetGameInstance();
+		UFTSettingsSubsystem* Settings = KeyGI ? KeyGI->GetSubsystem<UFTSettingsSubsystem>() : nullptr;
+		if (Settings && Settings->IsCapturing() && Settings->CaptureKey(Params.Key))
+		{
+			return true;
+		}
+	}
+	return Super::InputKey(Params);
+}
+
+void AFTPlayerController::HandleMenuPad(bool bRight)
+{
+	const ftcore::MenuPadMove Move = ftcore::menuPadMove(bRight ? ftcore::MenuPadDir::Right : ftcore::MenuPadDir::Left, bPadAdjusts);
+	if (Move.adjust != 0)
+	{
+		HandleMenuAdjust(Move.adjust);
+	}
+	else if (Move.step != 0)
+	{
+		HandleMenuStep(Move.step);
+	}
+}
+
 // ---- pause ----
 
 void AFTPlayerController::CreatePauseInput()
 {
 	// The actions the pause menu and the settings overlay opened from it read keep firing while the game
 	// is paused; an action without this stands still then.
-	UInputAction* const WhilePaused[] = {AdvanceAction, ConfirmAction, CancelAction, MenuUpAction, MenuDownAction, MenuLeftAction, MenuRightAction};
+	UInputAction* const WhilePaused[] = {AdvanceAction, ConfirmAction, CancelAction, MenuUpAction, MenuDownAction, MenuLeftAction, MenuRightAction,
+		MenuPadLeftAction, MenuPadRightAction};
 	for (UInputAction* Action : WhilePaused)
 	{
 		Action->bTriggerWhenPaused = true;
@@ -309,11 +345,11 @@ void AFTPlayerController::CreatePauseInput()
 	PauseMenuContext->MapKey(MenuUpAction, EKeys::Up);
 	PauseMenuContext->MapKey(MenuUpAction, EKeys::W);
 	PauseMenuContext->MapKey(MenuUpAction, EKeys::Gamepad_DPad_Up);
-	PauseMenuContext->MapKey(MenuUpAction, EKeys::Gamepad_DPad_Left);
+	PauseMenuContext->MapKey(MenuPadLeftAction, EKeys::Gamepad_DPad_Left);
 	PauseMenuContext->MapKey(MenuDownAction, EKeys::Down);
 	PauseMenuContext->MapKey(MenuDownAction, EKeys::S);
 	PauseMenuContext->MapKey(MenuDownAction, EKeys::Gamepad_DPad_Down);
-	PauseMenuContext->MapKey(MenuDownAction, EKeys::Gamepad_DPad_Right);
+	PauseMenuContext->MapKey(MenuPadRightAction, EKeys::Gamepad_DPad_Right);
 	PauseMenuContext->MapKey(MenuLeftAction, EKeys::Left);
 	PauseMenuContext->MapKey(MenuLeftAction, EKeys::A);
 	PauseMenuContext->MapKey(MenuRightAction, EKeys::Right);

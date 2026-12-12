@@ -58,6 +58,18 @@ bool stepEnum(E& v, int dir, E last, bool wrap) {
     return true;
 }
 
+// An index row (resolution, language): one step within 0..count-1, wrapping round when asked. True when it moved.
+bool stepIndex(int& v, int step, int count, bool wrap) {
+    int next = v + step;
+    if (next < 0 || next >= count) {
+        if (!wrap) return false;
+        next = next < 0 ? count - 1 : 0;
+    }
+    if (next == v) return false;
+    v = next;
+    return true;
+}
+
 bool stepFloat(float& v, float next) {
     if (next == v) return false;
     v = next;
@@ -86,6 +98,9 @@ void clampSettings(Settings& s) {
     s.textScale = (std::clamp(s.textScale, Settings::kMinTextScale, Settings::kMaxTextScale) + 5) / 10 * 10; // the menu's steps
     s.palette = clampEnum(static_cast<std::int64_t>(s.palette), UiPalette::HighContrast, d.palette);
     s.glyphMode = clampEnum(static_cast<std::int64_t>(s.glyphMode), UiGlyphMode::Pad, d.glyphMode);
+    s.windowMode = clampEnum(static_cast<std::int64_t>(s.windowMode), WindowMode::Fullscreen, d.windowMode);
+    s.resolution = std::clamp(s.resolution, 0, kSettingsResolutionCount - 1);
+    s.language = std::clamp(s.language, 0, kSettingsLanguageCount - 1);
 }
 
 std::string encodeSettings(const Settings& in) {
@@ -98,7 +113,8 @@ std::string encodeSettings(const Settings& in) {
                   "\"aimAssist\":%s,\"subtitleSize\":%d,\"reduceFlashes\":%s,\"qteAutoComplete\":%s,\"holdToggle\":%s,"
                   "\"skipChoices\":%s,\"stickFlicks\":%s,\"cameraShake\":%.3f,\"lockFraming\":%s,\"cameraPreset\":%d,"
                   "\"uiFirstUse\":%u,\"hudScale\":%d,\"hudSafeMargin\":%d,\"showBasicControls\":%d,"
-                  "\"textScale\":%d,\"palette\":%d,\"reduceMotion\":%s,\"glyphMode\":%d}",
+                  "\"textScale\":%d,\"palette\":%d,\"reduceMotion\":%s,\"glyphMode\":%d,\"windowMode\":%d,\"resolution\":%d,"
+                  "\"language\":%d}",
                   Settings::kVersion, static_cast<int>(s.textSpeed), s.autoAdvance ? "true" : "false",
                   static_cast<double>(s.autoDelay), static_cast<int>(s.skipMode), static_cast<double>(s.master),
                   static_cast<double>(s.music), static_cast<double>(s.voice), static_cast<double>(s.sfx),
@@ -108,7 +124,8 @@ std::string encodeSettings(const Settings& in) {
                   s.stickFlicks ? "true" : "false", static_cast<double>(s.cameraShake), s.lockFraming ? "true" : "false",
                   static_cast<int>(s.cameraPreset), static_cast<unsigned>(s.uiFirstUse), s.hudScale, s.hudSafeMargin,
                   static_cast<int>(s.showBasicControls), s.textScale, static_cast<int>(s.palette),
-                  s.reduceMotion ? "true" : "false", static_cast<int>(s.glyphMode));
+                  s.reduceMotion ? "true" : "false", static_cast<int>(s.glyphMode), static_cast<int>(s.windowMode),
+                  s.resolution, s.language);
     return buf;
 }
 
@@ -175,6 +192,9 @@ bool decodeSettings(std::string_view text, Settings& out, std::string* error) {
     s.palette = clampEnum(intField("palette", static_cast<std::int64_t>(s.palette)), UiPalette::HighContrast, s.palette);
     s.reduceMotion = boolField("reduceMotion", s.reduceMotion);
     s.glyphMode = clampEnum(intField("glyphMode", static_cast<std::int64_t>(s.glyphMode)), UiGlyphMode::Pad, s.glyphMode);
+    s.windowMode = clampEnum(intField("windowMode", static_cast<std::int64_t>(s.windowMode)), WindowMode::Fullscreen, s.windowMode);
+    s.resolution = static_cast<int>(std::clamp<std::int64_t>(intField("resolution", s.resolution), 0, kSettingsResolutionCount - 1));
+    s.language = static_cast<int>(std::clamp<std::int64_t>(intField("language", s.language), 0, kSettingsLanguageCount - 1));
     clampSettings(s);
     out = s;
     return true;
@@ -208,6 +228,10 @@ const char* settingsRowLabel(SettingsRow row) {
     case SettingsRow::Palette: return "Colours";
     case SettingsRow::ReduceMotion: return "Reduce motion";
     case SettingsRow::GlyphMode: return "Button prompts";
+    case SettingsRow::WindowMode: return "Window mode";
+    case SettingsRow::Resolution: return "Resolution";
+    case SettingsRow::Language: return "Language";
+    case SettingsRow::Rebind: return "Rebind";
     case SettingsRow::Back: return "Back";
     }
     return "";
@@ -256,6 +280,17 @@ std::size_t settingsRowValue(const Settings& s, SettingsRow row, char* buf, std:
     case SettingsRow::GlyphMode:
         word = s.glyphMode == UiGlyphMode::Keys ? "Keyboard" : s.glyphMode == UiGlyphMode::Pad ? "Controller" : "Last used";
         break;
+    case SettingsRow::WindowMode:
+        word = s.windowMode == WindowMode::Windowed     ? "Windowed"
+               : s.windowMode == WindowMode::Borderless ? "Borderless"
+               : s.windowMode == WindowMode::Fullscreen ? "Fullscreen"
+                                                        : "As launched";
+        break;
+    case SettingsRow::Resolution:
+        if (s.resolution <= 0) word = "As launched";
+        break;
+    case SettingsRow::Language: word = s.language == 1 ? "English" : "As launched"; break;
+    case SettingsRow::Rebind: word = "Choose"; break;
     case SettingsRow::Back: word = ""; break;
     default: break;
     }
@@ -268,6 +303,9 @@ std::size_t settingsRowValue(const Settings& s, SettingsRow row, char* buf, std:
         n = std::snprintf(buf, cap, "%d%%", s.textScale);
     } else if (row == SettingsRow::HudSafeMargin) {
         n = std::snprintf(buf, cap, "%d%%", s.hudSafeMargin);
+    } else if (row == SettingsRow::Resolution) {
+        const SettingsResolution r = settingsResolution(s.resolution);
+        n = std::snprintf(buf, cap, "%d x %d", r.width, r.height);
     } else if (row == SettingsRow::AutoDelay) {
         n = std::snprintf(buf, cap, "%.2f s", static_cast<double>(s.autoDelay));
     } else {
@@ -313,6 +351,10 @@ const char* settingsRowKey(SettingsRow row) {
     case SettingsRow::Palette: return "settings.colours";
     case SettingsRow::ReduceMotion: return "settings.reduce_motion";
     case SettingsRow::GlyphMode: return "settings.button_prompts";
+    case SettingsRow::WindowMode: return "settings.window_mode";
+    case SettingsRow::Resolution: return "settings.resolution";
+    case SettingsRow::Language: return "settings.language";
+    case SettingsRow::Rebind: return "settings.rebind";
     case SettingsRow::Back: return "settings.back";
     }
     return "";
@@ -360,6 +402,14 @@ const char* settingsValueKey(const Settings& s, SettingsRow row) {
         return s.glyphMode == UiGlyphMode::Keys  ? "settings.button_prompts.keyboard"
                : s.glyphMode == UiGlyphMode::Pad ? "settings.button_prompts.controller"
                                                  : "settings.button_prompts.last_used";
+    case SettingsRow::WindowMode:
+        return s.windowMode == WindowMode::Windowed     ? "settings.window_mode.windowed"
+               : s.windowMode == WindowMode::Borderless ? "settings.window_mode.borderless"
+               : s.windowMode == WindowMode::Fullscreen ? "settings.window_mode.fullscreen"
+                                                        : "settings.window_mode.as_launched";
+    case SettingsRow::Resolution: return s.resolution <= 0 ? "settings.resolution.as_launched" : nullptr;
+    case SettingsRow::Language: return s.language == 1 ? "settings.language.en" : "settings.language.as_launched";
+    case SettingsRow::Rebind: return "settings.rebind.choose";
     default: return nullptr;
     }
 }
@@ -408,6 +458,10 @@ bool adjustSetting(Settings& s, SettingsRow row, int dir, bool wrap) {
     case SettingsRow::Palette: return stepEnum(s.palette, dir, UiPalette::HighContrast, wrap);
     case SettingsRow::ReduceMotion: return setBool(s.reduceMotion, dir, wrap);
     case SettingsRow::GlyphMode: return stepEnum(s.glyphMode, dir, UiGlyphMode::Pad, wrap);
+    case SettingsRow::WindowMode: return stepEnum(s.windowMode, dir, WindowMode::Fullscreen, wrap);
+    case SettingsRow::Resolution: return stepIndex(s.resolution, step, kSettingsResolutionCount, wrap);
+    case SettingsRow::Language: return stepIndex(s.language, step, kSettingsLanguageCount, wrap);
+    case SettingsRow::Rebind: // no stored value: SettingsMenu steps its action
     case SettingsRow::Back: break;
     }
     return false;
@@ -430,13 +484,17 @@ constexpr SettingsGroup groupOf(SettingsRow row) {
     case SettingsRow::DefenceAssist:
     case SettingsRow::AimAssist:
     case SettingsRow::StickFlicks:
-    case SettingsRow::GlyphMode: return SettingsGroup::Play;
+    case SettingsRow::GlyphMode:
+    case SettingsRow::Rebind: return SettingsGroup::Play;
     case SettingsRow::CameraShake:
     case SettingsRow::LockFraming:
     case SettingsRow::CameraPreset: return SettingsGroup::Camera;
     case SettingsRow::HudScale:
     case SettingsRow::HudSafeMargin:
-    case SettingsRow::ShowBasicControls: return SettingsGroup::Display;
+    case SettingsRow::ShowBasicControls:
+    case SettingsRow::WindowMode:
+    case SettingsRow::Resolution:
+    case SettingsRow::Language: return SettingsGroup::Display;
     case SettingsRow::SubtitleSize:
     case SettingsRow::ReduceFlashes:
     case SettingsRow::QteAutoComplete:
@@ -500,6 +558,16 @@ const char* settingsGroupLabel(SettingsGroup group) {
     return "";
 }
 
+SettingsResolution settingsResolution(int index) {
+    constexpr SettingsResolution kSizes[kSettingsResolutionCount] = {{0, 0}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+    return index > 0 && index < kSettingsResolutionCount ? kSizes[index] : SettingsResolution{};
+}
+const char* settingsLanguageCulture(int index) {
+    constexpr const char* kCultures[kSettingsLanguageCount] = {"", "en"};
+    return index > 0 && index < kSettingsLanguageCount ? kCultures[index] : "";
+}
+const char* settingsRebindPromptKey() { return "settings.rebind.press"; }
+
 std::array<OptionFlag, kOptionFlagCount> settingsOptionFlags(const Settings& s) {
     return {{{"F_SYS_OPT_QTE_AUTOCOMPLETE", s.qteAutoComplete},
              {"F_SYS_OPT_HOLD_TOGGLE", s.holdToggle},
@@ -517,10 +585,18 @@ SettingsAction SettingsMenu::press(Settings& s, SettingsKey key) {
         if (at + 1u >= kSettingsRowCount) return SettingsAction::None;
         selected_ = settingsScreenRow(at + 1);
         return SettingsAction::Moved;
-    case SettingsKey::Left: return adjustSetting(s, selected_, -1, false) ? SettingsAction::Changed : SettingsAction::None;
-    case SettingsKey::Right: return adjustSetting(s, selected_, 1, false) ? SettingsAction::Changed : SettingsAction::None;
+    case SettingsKey::Left:
+    case SettingsKey::Right:
+        if (selected_ == SettingsRow::Rebind) {
+            const int n = static_cast<int>(kInputActionCount);
+            const int next = (static_cast<int>(rebind_) + (key == SettingsKey::Left ? n - 1 : 1)) % n;
+            rebind_ = static_cast<InputAction>(next);
+            return SettingsAction::Changed;
+        }
+        return adjustSetting(s, selected_, key == SettingsKey::Left ? -1 : 1, false) ? SettingsAction::Changed : SettingsAction::None;
     case SettingsKey::Confirm:
         if (selected_ == SettingsRow::Back) return SettingsAction::Close;
+        if (selected_ == SettingsRow::Rebind) return SettingsAction::Rebind;
         return adjustSetting(s, selected_, 1, true) ? SettingsAction::Changed : SettingsAction::None;
     }
     return SettingsAction::None;

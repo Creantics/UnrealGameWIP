@@ -3,11 +3,13 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/FileManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "TimerManager.h"
 
 #include "ForgottenThird.h"
@@ -141,6 +143,28 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 		PC->BeginMenuInput();
 	}
 
+	// The pause menu's Load: the slot it asked for loads on the next tick (the title fully up), the way Continue does.
+	if (UFTGameInstance* LoadGI = Cast<UFTGameInstance>(GetGameInstance()); LoadGI && LoadGI->PendingLoadSlot >= 0)
+	{
+		const int32 LoadSlot = LoadGI->PendingLoadSlot;
+		LoadGI->PendingLoadSlot = -1;
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, LoadGI, LoadSlot]()
+		{
+			UE_LOG(LogForgottenThird, Log, TEXT("Title: load slot %d."), LoadSlot);
+			ContinueFrom(LoadSlot);
+#if !UE_BUILD_SHIPPING
+			if (LoadGI->SaveSlotTestStage == 1)
+			{
+				LoadGI->SaveSlotTestStage = 2;
+				const FString After = SaveSlotState();
+				const bool bSame = !bTitle && After == LoadGI->SaveSlotTestBefore;
+				UE_LOG(LogForgottenThird, Log, TEXT("SAVESLOT loaded slot %d at %s: %s the save."), LoadSlot, *After,
+					bSame ? TEXT("matches") : TEXT("DIFFERS FROM"));
+			}
+#endif
+		}));
+	}
+
 #if !UE_BUILD_SHIPPING
 	// Test runs: -SaveRunTest=new|continue picks New Game or Continue by itself 3 s after the title first shows, and the
 	// game quits 5 s later, logging what NPC memory holds, so a save/load run needs no input (the autosave and the load
@@ -210,6 +234,47 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 				RunStory->Autosave();
 			}), 1.f, false);
 		}), 3.f, false);
+		// -SaveSlotTest (row 2.10): 2 s into the story it saves to slot 2 through the pause menu's Save and logs the state and
+		// whether the autosave file was left alone, moves the party's gold on by 7, and 1 s later loads slot 2 through the
+		// pause menu's Load (the title's Continue path); the title then logs the loaded state against the saved one. Give it
+		// -SaveRunQuitAt=20 or so.
+		if (FParse::Param(FCommandLine::Get(), TEXT("SaveSlotTest")))
+		{
+			FTimerHandle SlotTimer;
+			GetWorldTimerManager().SetTimer(SlotTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				UFTGameInstance* TestGI = Cast<UFTGameInstance>(GetGameInstance());
+				UFTPauseSubsystem* Pause = TestGI ? TestGI->GetSubsystem<UFTPauseSubsystem>() : nullptr;
+				UFTStorySubsystem* TestStory = GetStory();
+				if (!Pause || !TestStory || bTitle)
+				{
+					UE_LOG(LogForgottenThird, Warning, TEXT("SAVESLOT skipped: not in the story."));
+					return;
+				}
+				const FString AutoPath = FPaths::ProjectSavedDir() / TEXT("SaveGames") / FString(UFTStorySubsystem::GetSlotName()) + TEXT(".sav");
+				const FDateTime AutoStamp = IFileManager::Get().GetTimeStamp(*AutoPath);
+				const int64 AutoSize = IFileManager::Get().FileSize(*AutoPath);
+				const FString Before = SaveSlotState();
+				const bool bSaved = Pause->SaveTo(2);
+				const bool bAutoSame = IFileManager::Get().GetTimeStamp(*AutoPath) == AutoStamp && IFileManager::Get().FileSize(*AutoPath) == AutoSize;
+				UE_LOG(LogForgottenThird, Log, TEXT("SAVESLOT saved to slot 2: %s at %s; the autosave %s."), bSaved ? TEXT("ok") : TEXT("FAILED"),
+					*Before, bAutoSame ? TEXT("untouched") : TEXT("WRITTEN"));
+				TestGI->SaveSlotTestBefore = Before;
+				TestGI->SaveSlotTestStage = 1;
+				ftcore::PartyProgress Moved = TestStory->GetParty();
+				Moved.gold += 7;
+				TestStory->SetParty(Moved);
+				UE_LOG(LogForgottenThird, Log, TEXT("SAVESLOT moved on to %s (the test's +7 gold)."), *SaveSlotState());
+				FTimerHandle LoadTimer;
+				GetWorldTimerManager().SetTimer(LoadTimer, FTimerDelegate::CreateWeakLambda(Pause, [Pause]()
+				{
+					if (!Pause->LoadFrom(2))
+					{
+						UE_LOG(LogForgottenThird, Warning, TEXT("SAVESLOT load of slot 2 refused."));
+					}
+				}), 1.f, false);
+			}), 5.f, false);
+		}
 		// -SaveRunQuitAt=<s> (above 0) moves the quit later, so a run can play on past the pick; without it the quit stays at 8 s.
 		float QuitAfter = 8.f;
 		float QuitAt = 0.f;
@@ -230,6 +295,29 @@ void AFTGameMode::EnterTitle(UFTStorySubsystem& Story)
 					Captured.Len(), FCrc::StrCrc32(*Captured));
 				FTRequestExit(0, TEXT("SaveRunTest"));
 			}), QuitAfter, false);
+		}
+	}
+	// -SettingsRowsTest (row 2.10): 2 s after the title first shows, the settings' new rows are stepped and put back and
+	// Interact is rebound and put back (UFTSettingsSubsystem::RunRowsTest, "SETROWS" lines); the run quits 2 s later.
+	static bool bRowsTestArmed = false;
+	if (!bRowsTestArmed && FParse::Param(FCommandLine::Get(), TEXT("SettingsRowsTest")))
+	{
+		bRowsTestArmed = true;
+		if (UGameInstance* RowsGI = GetGameInstance())
+		{
+			FTimerHandle RowsTimer;
+			RowsGI->GetTimerManager().SetTimer(RowsTimer, FTimerDelegate::CreateWeakLambda(RowsGI, [RowsGI]()
+			{
+				if (UFTSettingsSubsystem* Rows = RowsGI->GetSubsystem<UFTSettingsSubsystem>())
+				{
+					Rows->RunRowsTest();
+				}
+				FTimerHandle EndTimer;
+				RowsGI->GetTimerManager().SetTimer(EndTimer, FTimerDelegate::CreateWeakLambda(RowsGI, []()
+				{
+					FTRequestExit(0, TEXT("SettingsRowsTest"));
+				}), 2.f, false);
+			}), 2.f, false);
 		}
 	}
 #endif
@@ -312,14 +400,35 @@ void AFTGameMode::ApplyTitleAction(ftcore::TitleAction Action)
 	else if (Action == ftcore::TitleAction::Continue)
 	{
 		UE_LOG(LogForgottenThird, Log, TEXT("Title: Continue."));
-		SaveStatus = Story->LoadSlot();
-		if (SaveStatus != ftcore::SaveRefusal::None)
-		{
-			Menu.setContinueEnabled(false); // refused: grey it out and stay on the title
-			return;
-		}
-		EnterStory();
+		ContinueFrom(0);
 	}
+}
+
+void AFTGameMode::ContinueFrom(int32 Slot)
+{
+	UFTStorySubsystem* Story = GetStory();
+	if (!Story || !bTitle)
+	{
+		return;
+	}
+	SaveStatus = Story->LoadSlotAt(Slot);
+	if (SaveStatus != ftcore::SaveRefusal::None)
+	{
+		Menu.setContinueEnabled(Story->CheckSlot() == ftcore::SaveRefusal::None); // refused: stay on the title
+		return;
+	}
+	EnterStory();
+}
+
+FString AFTGameMode::SaveSlotState() const
+{
+	const UFTStorySubsystem* Story = GetStory();
+	if (!Story || !Story->IsLoaded())
+	{
+		return TEXT("no story");
+	}
+	return FString::Printf(TEXT("scene %s beat %u xp %d gold %d"), *Story->GetSceneId(), Story->GetRunner().position().beat,
+		Story->GetParty().xp, Story->GetParty().gold);
 }
 
 void AFTGameMode::EnterStory()

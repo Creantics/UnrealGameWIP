@@ -21,7 +21,12 @@
 // its pause menu context (every key the menu and the settings overlay need, above the screen's own
 // contexts), and listens to the controller's menu events like the settings overlay does. Up / Down pick a
 // row, Enter / Space / pad A / click pick it, Backspace / pad B step back, Esc / Start step back through
-// AFTPlayerController. Back on the list resumes. Settings opens the settings overlay on top (its Back
+// AFTPlayerController. Back on the list resumes. Save and Load show the save slots in place of the list
+// (ftcore::PauseMenu): Save writes manual slot 1, 2 or 3 (asking first over a filled one) and goes back to the
+// list; it is greyed while no story runs. A save made while a screen holds the story (a fight, the field) writes
+// the story as it was when that screen opened (the step's mark), so loading it starts that screen again. Load
+// lists the autosave and the three, empty ones greyed, asks first, then quits to the title, which loads the
+// slot as its Continue does (UFTGameInstance::PendingLoadSlot). Settings opens the settings overlay on top (its Back
 // returns here). Journal shows the journal page in place of the list (the scene being played and the ones before it);
 // Confirm or Back closes it. Quit to Title and Quit Game ask first (No is the default).
 //
@@ -32,7 +37,8 @@
 // UKismetSystemLibrary::QuitGame. Headless runs (-StoryAutoPlay*, -AlphaAutoPlay, -ExploreAutoPlay,
 // -BattleAutoPlay, -WorldAutoPlay, -OverworldAutoPlay, a carry on autoplay) never open it. A map load
 // closes it and puts every item back on. Logs carry no text: "Pause: opened.", "Pause: resumed.",
-// "Pause: settings.", "Pause: quit to title.", "Pause: quit game."
+// "Pause: settings.", "Pause: quit to title.", "Pause: quit game.", "Pause: saved to slot N." (or "Pause: saving
+// to slot N failed."), "Pause: load slot N."
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
@@ -99,6 +105,13 @@ public:
 	const TArray<FString>& GetJournalBefore() const { return JournalBefore; }
 	// Builds the page now (the Journal item does; so does -JournalTestScene) and logs its scenes by id.
 	void BuildJournal();
+	// The save slot list's line for slot 0..3 ("Autosave" or "Slot N", then the saved scene's title or "Empty"), built
+	// when the menu opens and after a save.
+	const FString& GetSlotLabel(int32 Slot) const { return SlotLabels[FMath::Clamp(Slot, 0, SlotLabels.Num() - 1)]; }
+	// What the slot list's Save and Load do (also -SaveSlotTest's way in). SaveTo writes manual slot 1..3 and logs it;
+	// false when refused. LoadFrom asks the title to load `Slot` and quits to it; false when the slot can't load.
+	bool SaveTo(int32 Slot);
+	bool LoadFrom(int32 Slot);
 	// Where the HUD drew a list row and a button of the quit prompt (0 Yes, 1 No), for the mouse.
 	void SetRowRect(int32 Row, const FBox2D& Box) { RowRects[Row] = Box; }
 	void SetChoiceRect(int32 Choice, const FBox2D& Box) { ChoiceRects[Choice] = Box; }
@@ -118,6 +131,8 @@ private:
 
 	void Apply(ftcore::PauseAction Action);
 	void OpenSettings();
+	// Reads the four slots into the menu (filled or not) and their lines; greys Save while no story runs.
+	void RefreshSlots();
 	void QuitToTitle();
 	void QuitGame();
 	// Undoes Open without logging: the controller's input, the pause of the world, the story, the audio
@@ -131,6 +146,7 @@ private:
 	ftcore::PauseMenu Menu;
 	FString JournalNow;
 	TArray<FString> JournalBefore;
+	TArray<FString> SlotLabels;
 	TArray<FBox2D> RowRects;
 	TArray<FBox2D> ChoiceRects;
 	FVector2D LastMouse = FVector2D(-1.0, -1.0);

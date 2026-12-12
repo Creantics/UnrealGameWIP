@@ -7472,6 +7472,11 @@ const FTUiText kMenuYesUi(TEXT("pause.yes"));
 const FTUiText kMenuNoUi(TEXT("pause.no"));
 const FTUiText kMenuHintUi(TEXT("pause.hint"));
 const FTUiText kMenuAskHintUi(TEXT("pause.ask_hint"));
+const FTUiText kMenuSaveUi(TEXT("pause.save"));
+const FTUiText kMenuLoadUi(TEXT("pause.load"));
+const FTUiText kMenuAskOverwriteUi(TEXT("pause.ask_overwrite"));
+const FTUiText kMenuAskLoadUi(TEXT("pause.ask_load"));
+const FTUiText kMenuOverwriteNoteUi(TEXT("pause.overwrite_note"));
 // The settings screen's hint on the device in use (A cycles a row's value, B goes back), and its section names.
 const FTUiText kMenuSettingsHintUi(TEXT("settings.hint"));
 const FTUiText kMenuSettingsHintPadUi(TEXT("settings.hint_pad"));
@@ -7704,7 +7709,8 @@ private:
 		JournalBeforeWord = CasedFor(UiTextRole::Label, kMenuJournalBeforeUi.Get());
 		JournalEmpty = kMenuJournalEmptyUi.Get();
 		PauseTitleW = TextWidth(PauseTitle, TitleFont);
-		const FTUiText* const Items[UFTPauseSubsystem::RowCount] = {&kMenuResumeUi, &kMenuSettingsUi, &kMenuJournalUi, &kMenuQuitTitleUi, &kMenuQuitGameUi};
+		const FTUiText* const Items[UFTPauseSubsystem::RowCount] = {&kMenuResumeUi, &kMenuSaveUi, &kMenuLoadUi, &kMenuSettingsUi, &kMenuJournalUi,
+			&kMenuQuitTitleUi, &kMenuQuitGameUi};
 		MaxItemW = 0.f;
 		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
 		{
@@ -7712,14 +7718,21 @@ private:
 			ItemW[I] = TextWidth(ItemWord[I], RowFont);
 			MaxItemW = FMath::Max(MaxItemW, ItemW[I]);
 		}
-		AskTitle = kMenuAskTitleUi.Get();
-		AskGame = kMenuAskGameUi.Get();
+		AskWord[0] = kMenuAskTitleUi.Get();
+		AskWord[1] = kMenuAskGameUi.Get();
+		AskWord[2] = kMenuAskOverwriteUi.Get();
+		AskWord[3] = kMenuAskLoadUi.Get();
 		AskNote = kMenuAskNoteUi.Get();
+		OverwriteNote = kMenuOverwriteNoteUi.Get();
 		YesWord = CasedFor(UiTextRole::Label, kMenuYesUi.Get());
 		NoWord = CasedFor(UiTextRole::Label, kMenuNoUi.Get());
 		YesW = TextWidth(YesWord, RowFont);
 		NoW = TextWidth(NoWord, RowFont);
-		AskW = FMath::Max3(TextWidth(AskTitle, HeadFont), TextWidth(AskGame, HeadFont), TextWidth(AskNote, NoteFont));
+		AskW = FMath::Max(TextWidth(AskNote, NoteFont), TextWidth(OverwriteNote, NoteFont));
+		for (const FString& Ask : AskWord)
+		{
+			AskW = FMath::Max(AskW, TextWidth(Ask, HeadFont));
+		}
 		PauseHint = kMenuHintUi.Get();
 		AskHint = kMenuAskHintUi.Get();
 
@@ -7819,14 +7832,34 @@ private:
 		bConfirm = Menu.confirming();
 		bReading = Menu.reading();
 		JournalOf = &Pause;
-		bAskGame = Menu.selected() == ftcore::PauseItem::QuitGame;
+		const ftcore::PausePrompt Ask = Menu.prompt();
+		AskKind = Ask == ftcore::PausePrompt::QuitGame ? 1 : Ask == ftcore::PausePrompt::Overwrite ? 2 : Ask == ftcore::PausePrompt::Load ? 3 : 0;
 		bYes = Menu.confirmYes();
 		Selected = static_cast<int32>(Menu.selected());
+		// The save slots in place of the list (Save, Load): their lines live on the subsystem (JournalOf), measured here.
+		bPicking = Menu.picking();
+		PickTitle = static_cast<int32>(Menu.pickingLoad() ? ftcore::PauseItem::Load : ftcore::PauseItem::Save);
+		SlotRows = bPicking ? Menu.slotRowCount() : 0;
+		MaxSlotW = 0.f;
+		for (int32 I = 0; I < SlotRows; ++I)
+		{
+			SlotOf[I] = Menu.slotOfRow(I);
+			bSlotOn[I] = Menu.slotRowEnabled(I);
+			SlotW[I] = TextWidth(Pause.GetSlotLabel(SlotOf[I]), RowFont);
+			MaxSlotW = FMath::Max(MaxSlotW, SlotW[I]);
+		}
+		if (bPicking)
+		{
+			Selected = Menu.slotRow();
+		}
 		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
 		{
 			RowTop[I] = First + Step * I;
 			bItemOn[I] = Menu.enabled(static_cast<ftcore::PauseItem>(I));
-			Pause.SetRowRect(I, bConfirm || bReading ? FBox2D(ForceInit) : WordBox(X0, RowTop[I], ItemW[I], RowAsc));
+			const FBox2D Box = bConfirm || bReading ? FBox2D(ForceInit)
+				: bPicking						? (I < SlotRows ? WordBox(X0, RowTop[I], SlotW[I], RowAsc) : FBox2D(ForceInit))
+											: WordBox(X0, RowTop[I], ItemW[I], RowAsc);
+			Pause.SetRowRect(I, Box);
 		}
 		AskTop = First;
 		NoteTop = AskTop + HeadAsc + 24.f * S;
@@ -7835,7 +7868,7 @@ private:
 		Pause.SetChoiceRect(0, bConfirm ? WordBox(X0, ChoiceTop, YesW, RowAsc) : FBox2D(ForceInit));
 		Pause.SetChoiceRect(1, bConfirm ? WordBox(NoX, ChoiceTop, NoW, RowAsc) : FBox2D(ForceInit));
 		HintTop = ShownSize.Y - Hud::Margin * S - NoteAsc;
-		TextRight = X0 + FMath::Max3(bConfirm ? FMath::Max(AskW, YesW + 2.f * RowEm + NoW) : MaxItemW, PauseTitleW, bConfirm ? AskHintW : PauseHintW);
+		TextRight = X0 + FMath::Max3(bConfirm ? FMath::Max(AskW, YesW + 2.f * RowEm + NoW) : bPicking ? MaxSlotW : MaxItemW, PauseTitleW, bConfirm ? AskHintW : PauseHintW);
 		ShadeRight = TextRight + kMenuShadeFall * S;
 	}
 
@@ -7976,10 +8009,26 @@ private:
 
 	void PaintPause(const FPainter& P) const
 	{
-		P.Text(X0, TitleTop, bReading ? ItemWord[static_cast<int32>(ftcore::PauseItem::Journal)] : PauseTitle, TitleFont, Tok(UiToken::Ink));
+		P.Text(X0, TitleTop, bReading ? ItemWord[static_cast<int32>(ftcore::PauseItem::Journal)] : bPicking ? ItemWord[PickTitle] : PauseTitle, TitleFont,
+			Tok(UiToken::Ink));
 		if (bReading)
 		{
 			PaintJournal(P);
+			PaintHint(P, PauseHint, PauseHint2);
+			return;
+		}
+		const UFTPauseSubsystem* PauseOf = JournalOf.Get();
+		if (!bConfirm && bPicking && PauseOf)
+		{
+			for (int32 I = 0; I < SlotRows; ++I)
+			{
+				const bool bSel = I == Selected && bSlotOn[I];
+				P.Text(X0, RowTop[I], PauseOf->GetSlotLabel(SlotOf[I]), RowFont, Tok(UiToken::Ink, !bSlotOn[I] ? kMenuOffInk : bSel ? 1.f : kMenuRestInk));
+				if (bSel)
+				{
+					SelectMark(X0, SlotW[I], RowTop[I], RowAsc);
+				}
+			}
 			PaintHint(P, PauseHint, PauseHint2);
 			return;
 		}
@@ -7997,8 +8046,8 @@ private:
 			PaintHint(P, PauseHint, PauseHint2);
 			return;
 		}
-		P.Text(X0, AskTop, bAskGame ? AskGame : AskTitle, HeadFont, Tok(UiToken::Ink));
-		P.Text(X0, NoteTop, AskNote, NoteFont, Tok(UiToken::Ink, Hud::NoteInk));
+		P.Text(X0, AskTop, AskWord[AskKind], HeadFont, Tok(UiToken::Ink));
+		P.Text(X0, NoteTop, AskKind == 2 ? OverwriteNote : AskNote, NoteFont, Tok(UiToken::Ink, Hud::NoteInk));
 		P.Text(X0, ChoiceTop, YesWord, RowFont, Tok(UiToken::Ink, bYes ? 1.f : kMenuRestInk));
 		P.Text(NoX, ChoiceTop, NoWord, RowFont, Tok(UiToken::Ink, bYes ? kMenuRestInk : 1.f));
 		if (bYes)
@@ -8089,7 +8138,21 @@ private:
 		};
 		if (bPause)
 		{
-			AddLine(X0, TitleTop, PauseTitleW, TitleAsc, 1.f, PauseTitle);
+			const FString& Head = bPicking ? ItemWord[PickTitle] : PauseTitle;
+			AddLine(X0, TitleTop, bPicking ? TextWidth(Head, TitleFont) : PauseTitleW, TitleAsc, 1.f, Head);
+			const UFTPauseSubsystem* PauseOf = JournalOf.Get();
+			if (!bConfirm && bPicking && PauseOf)
+			{
+				for (int32 I = 0; I < SlotRows; ++I)
+				{
+					if (bSlotOn[I])
+					{
+						AddLine(X0, RowTop[I], SlotW[I], RowAsc, kMenuRestInk, PauseOf->GetSlotLabel(SlotOf[I]));
+					}
+				}
+				HintLines(PauseHint, PauseHint2);
+				return;
+			}
 			if (!bConfirm)
 			{
 				for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
@@ -8102,9 +8165,10 @@ private:
 				HintLines(PauseHint, PauseHint2);
 				return;
 			}
-			const FString& Ask = bAskGame ? AskGame : AskTitle;
+			const FString& Ask = AskWord[AskKind];
+			const FString& Note = AskKind == 2 ? OverwriteNote : AskNote;
 			AddLine(X0, AskTop, TextWidth(Ask, HeadFont), HeadAsc, 1.f, Ask);
-			AddLine(X0, NoteTop, TextWidth(AskNote, NoteFont), NoteAsc, Hud::NoteInk, AskNote);
+			AddLine(X0, NoteTop, TextWidth(Note, NoteFont), NoteAsc, Hud::NoteInk, Note);
 			AddLine(X0, ChoiceTop, YesW, RowAsc, kMenuRestInk, YesWord);
 			AddLine(NoX, ChoiceTop, NoW, RowAsc, kMenuRestInk, NoWord);
 			HintLines(AskHint, AskHint2);
@@ -8357,12 +8421,22 @@ private:
 	float TitleAsc = 0.f, HeadAsc = 0.f, RowAsc = 0.f, NoteAsc = 0.f, HeadEm = 0.f, RowEm = 0.f;
 
 	// pause
-	FString PauseTitle, AskTitle, AskGame, AskNote, YesWord, NoWord, PauseHint, AskHint, PauseHint2, AskHint2;
+	FString PauseTitle, AskNote, OverwriteNote, YesWord, NoWord, PauseHint, AskHint, PauseHint2, AskHint2;
+	// The prompt's question by AskKind: quit to title, quit game, save over a filled slot, load.
+	FString AskWord[4];
+	int32 AskKind = 0;
+	// The save slot list (bPicking): its rows' slots, widths and whether each can be picked; PickTitle is the Save or Load item.
+	bool bPicking = false;
+	int32 PickTitle = 0, SlotRows = 0;
+	int32 SlotOf[ftcore::kSaveSlotCount] = {};
+	float SlotW[ftcore::kSaveSlotCount] = {};
+	bool bSlotOn[ftcore::kSaveSlotCount] = {};
+	float MaxSlotW = 0.f;
 	FString ItemWord[UFTPauseSubsystem::RowCount];
 	float ItemW[UFTPauseSubsystem::RowCount] = {};
 	bool bItemOn[UFTPauseSubsystem::RowCount] = {};
 	float MaxItemW = 0.f, YesW = 0.f, NoW = 0.f, AskW = 0.f, PauseTitleW = 0.f, PauseHintW = 0.f, AskHintW = 0.f;
-	bool bConfirm = false, bAskGame = false, bYes = false;
+	bool bConfirm = false, bYes = false;
 	bool bReading = false; // the journal page is up
 	TWeakObjectPtr<const UFTPauseSubsystem> JournalOf;
 	FString JournalNowWord, JournalBeforeWord, JournalEmpty;

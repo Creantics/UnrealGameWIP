@@ -41,9 +41,15 @@ const FTUiText kYesPause(TEXT("pause.yes"));
 const FTUiText kNoPause(TEXT("pause.no"));
 const FTUiText kHintPause(TEXT("pause.hint"));
 const FTUiText kAskHintPause(TEXT("pause.ask_hint"));
+const FTUiText kSavePause(TEXT("pause.save"));
+const FTUiText kLoadPause(TEXT("pause.load"));
+const FTUiText kAskOverwritePause(TEXT("pause.ask_overwrite"));
+const FTUiText kAskLoadPause(TEXT("pause.ask_load"));
+const FTUiText kOverwriteNotePause(TEXT("pause.overwrite_note"));
 
 // The labels in ftcore::PauseItem order.
-const FTUiText* const kItemLabelsPause[UFTPauseSubsystem::RowCount] = {&kResumePause, &kSettingsPause, &kJournalPause, &kQuitTitlePause, &kQuitGamePause};
+const FTUiText* const kItemLabelsPause[UFTPauseSubsystem::RowCount] = {&kResumePause, &kSavePause, &kLoadPause, &kSettingsPause, &kJournalPause,
+	&kQuitTitlePause, &kQuitGamePause};
 
 void DrawCentered(AHUD& Hud, UCanvas& Canvas, const FString& Text, const FLinearColor& Color, float Y, UFont* Font, float Scale)
 {
@@ -73,7 +79,8 @@ void DrawMenu(AHUD& Hud, UCanvas& Canvas, UFTPauseSubsystem& Pause, bool bFollow
 	const float PanelX = Canvas.ClipX * 0.5f - PanelW * 0.5f;
 	const float PanelY = FMath::Max(16.f * S, Canvas.ClipY * 0.5f - PanelH * 0.5f);
 	Hud.DrawRect(kPanelPause, PanelX, PanelY, PanelW, PanelH);
-	DrawCentered(Hud, Canvas, kTitlePause.Get(), kGoldPause, PanelY + 28.f * S, GEngine->GetLargeFont(), 1.5f * S);
+	const FString& Title = !Menu.picking() ? kTitlePause.Get() : Menu.pickingLoad() ? kLoadPause.Get() : kSavePause.Get();
+	DrawCentered(Hud, Canvas, Title, kGoldPause, PanelY + 28.f * S, GEngine->GetLargeFont(), 1.5f * S);
 
 	const float BodyY = PanelY + HeaderH;
 	const float RowX0 = PanelX + 24.f * S;
@@ -94,6 +101,31 @@ void DrawMenu(AHUD& Hud, UCanvas& Canvas, UFTPauseSubsystem& Pause, bool bFollow
 		for (int32 I = 0; I < Before.Num() && I < UFTPauseSubsystem::RowCount - 1; ++I)
 		{
 			DrawCentered(Hud, Canvas, Before[I], kDimPause, BodyY + 10.f * S + RowH * (I + 1), Small, S);
+		}
+		DrawCentered(Hud, Canvas, kHintPause.Get(), kDimPause, PanelY + PanelH - FooterH * 0.65f, Small, S);
+	}
+	else if (!Menu.confirming() && Menu.picking())
+	{
+		// The save slots: "Autosave" (Load only) and Slots 1 to 3, each with its scene or "Empty"; Load greys the empty ones.
+		for (int32 I = 0; I < UFTPauseSubsystem::RowCount; ++I)
+		{
+			const float Y0 = BodyY + RowH * I;
+			const float Y1 = Y0 + RowH - 6.f * S;
+			if (I >= Menu.slotRowCount())
+			{
+				Pause.SetRowRect(I, FBox2D(ForceInit));
+				continue;
+			}
+			Pause.SetRowRect(I, FBox2D(FVector2D(RowX0, Y0), FVector2D(RowX1, Y1)));
+			const bool bOn = Menu.slotRowEnabled(I);
+			const bool bSel = bOn && Menu.slotRow() == I;
+			if (bSel)
+			{
+				Hud.DrawRect(kRowPause, RowX0, Y0, RowX1 - RowX0, Y1 - Y0);
+			}
+			const FString& Label = Pause.GetSlotLabel(Menu.slotOfRow(I));
+			Hud.GetTextSize(Label, W, H, Font, Scale);
+			Hud.DrawText(Label, !bOn ? kGreyPause : bSel ? kGoldPause : kWhitePause, Canvas.ClipX * 0.5f - W * 0.5f, Y0 + (Y1 - Y0 - H) * 0.5f, Font, Scale);
 		}
 		DrawCentered(Hud, Canvas, kHintPause.Get(), kDimPause, PanelY + PanelH - FooterH * 0.65f, Small, S);
 	}
@@ -120,10 +152,14 @@ void DrawMenu(AHUD& Hud, UCanvas& Canvas, UFTPauseSubsystem& Pause, bool bFollow
 	}
 	else
 	{
-		// The Yes / No prompt of the selected quit item: the question, a note, then the two buttons.
-		const bool bGame = Menu.selected() == ftcore::PauseItem::QuitGame;
-		DrawCentered(Hud, Canvas, bGame ? kAskGamePause.Get() : kAskTitlePause.Get(), kWhitePause, BodyY + 10.f * S, Font, Scale);
-		DrawCentered(Hud, Canvas, kAskNotePause.Get(), kDimPause, BodyY + 10.f * S + RowH * 0.8f, Small, S);
+		// The Yes / No prompt (a quit item, a save over a filled slot, a load): the question, a note, then the two buttons.
+		const ftcore::PausePrompt Ask = Menu.prompt();
+		const FString& Question = Ask == ftcore::PausePrompt::QuitGame ? kAskGamePause.Get()
+			: Ask == ftcore::PausePrompt::Overwrite                     ? kAskOverwritePause.Get()
+			: Ask == ftcore::PausePrompt::Load                          ? kAskLoadPause.Get()
+																   : kAskTitlePause.Get();
+		DrawCentered(Hud, Canvas, Question, kWhitePause, BodyY + 10.f * S, Font, Scale);
+		DrawCentered(Hud, Canvas, Ask == ftcore::PausePrompt::Overwrite ? kOverwriteNotePause.Get() : kAskNotePause.Get(), kDimPause, BodyY + 10.f * S + RowH * 0.8f, Small, S);
 
 		const float ButtonW = 190.f * S;
 		const float Gap = 40.f * S;
