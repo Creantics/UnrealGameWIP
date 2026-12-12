@@ -84,6 +84,7 @@
 
 #include "ftcore/DeleteGuard.h"
 #include "ftcore/Greybox.h"
+#include "ftcore/GreyGroundCut.h"
 #include "ftcore/GreyRoom.h"
 #include "ftcore/HeroCorner.h"
 #include "ftcore/Interior.h"
@@ -2677,6 +2678,46 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: %s: %d rows read."), *GreyRoomsFile, static_cast<int32>(GreyRoomRows.size()));
 	}
+	// -GroundCut=host|cells|inside (with -Rooms only): the ground lowered under the carved rooms once they are built, before
+	// anything else reads it (ftcore/GreyGroundCut.h). host moves no ground outside a room's own building; cells clears every
+	// room and may dig outside its walls; inside lowers the samples in a room's footprint only. -GroundCutOut=<r16>: the cut
+	// field written out, the input's size and order, so the offline checks read the ground the map is built on.
+	FString GroundCutText;
+	FString GroundCutOut;
+	FParse::Value(*Params, TEXT("GroundCut="), GroundCutText);
+	FParse::Value(*Params, TEXT("GroundCutOut="), GroundCutOut);
+	const bool bGroundCut = !GroundCutText.IsEmpty();
+	ftcore::GreyCutReach GroundCutReach = ftcore::GreyCutReach::CellsInHost;
+	if (bGroundCut)
+	{
+		if (GreyRoomsFile.IsEmpty())
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCut= is read with -Rooms= only; nothing built."));
+			return 1;
+		}
+		if (GroundCutText == TEXT("host"))
+		{
+			GroundCutReach = ftcore::GreyCutReach::CellsInHost;
+		}
+		else if (GroundCutText == TEXT("cells"))
+		{
+			GroundCutReach = ftcore::GreyCutReach::Cells;
+		}
+		else if (GroundCutText == TEXT("inside"))
+		{
+			GroundCutReach = ftcore::GreyCutReach::Inside;
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCut=%s: not host, cells or inside; nothing built."), *GroundCutText);
+			return 1;
+		}
+	}
+	if (!GroundCutOut.IsEmpty() && !bGroundCut)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCutOut= is read with -GroundCut= only; nothing built."));
+		return 1;
+	}
 	if (bGrey)
 	{
 		FString GivenMap;
@@ -3104,6 +3145,53 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		{
 			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Rooms: host %s out of the build (its pieces stand in its place)."),
 				*Utf8(Boxes[H].id));
+		}
+		// -GroundCut: the rooms were placed on the field as loaded (a street+ floor reads the ground at its centre); from here
+		// on every reader, the Landscape first, takes the cut ground. greyRoomsIntoBoxes only appended pieces, so each plan's
+		// host still indexes its own box.
+		if (bGroundCut)
+		{
+			for (size_t I = 0; I < GreyRoomsBuilt.plans.size(); ++I)
+			{
+				const ftcore::GreyRoomPlan& Plan = GreyRoomsBuilt.plans[I];
+				if (Plan.fate == ftcore::GreyRoomFate::Carved && Plan.host >= Boxes.size())
+				{
+					UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCut: %s is carved but its host is not among the boxes; nothing built."),
+						UTF8_TO_TCHAR(GreyRoomRows[I].room.c_str()));
+					return 1;
+				}
+			}
+			ftcore::GreyGroundCuts GroundCuts;
+			if (!ftcore::greyGroundCut(GreyRoomsBuilt, &Boxes, Field.Grid.GetData(), static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY),
+					Field.Spacing, Field.OriginX, Field.OriginY, GroundCutReach, ftcore::kGreyGroundCutMargin, GroundCuts) ||
+				GroundCuts.grid.size() != static_cast<size_t>(Field.Grid.Num()))
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCut: the height field can't be cut (no samples or no spacing); nothing built."));
+				return 1;
+			}
+			for (size_t I = 0; I < GreyRoomsBuilt.plans.size(); ++I)
+			{
+				if (GroundCuts.rooms[I].samples > 0)
+				{
+					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -GroundCut: %s: %d samples lowered, the deepest by %.2f m."),
+						UTF8_TO_TCHAR(GreyRoomRows[I].room.c_str()), static_cast<int32>(GroundCuts.rooms[I].samples), GroundCuts.rooms[I].deepest);
+				}
+			}
+			FMemory::Memcpy(Field.Grid.GetData(), GroundCuts.grid.data(), GroundCuts.grid.size() * sizeof(uint16));
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -GroundCut=%s: %d rooms cut, %d samples lowered, the deepest by %.2f m; the build "
+				"reads the cut ground from here on."), *GroundCutText, GroundCuts.roomsCut, static_cast<int32>(GroundCuts.samples), GroundCuts.deepest);
+			if (!GroundCutOut.IsEmpty())
+			{
+				TArray<uint8> GroundCutBytes;
+				GroundCutBytes.Append(reinterpret_cast<const uint8*>(Field.Grid.GetData()), Field.Grid.Num() * static_cast<int32>(sizeof(uint16)));
+				if (!FFileHelper::SaveArrayToFile(GroundCutBytes, *GroundCutOut))
+				{
+					UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -GroundCutOut: %s can't be written; nothing built."), *GroundCutOut);
+					return 1;
+				}
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -GroundCutOut: %s: %d bytes (%d x %d samples, as the field given)."), *GroundCutOut,
+					GroundCutBytes.Num(), Field.SamplesX, Field.SamplesY);
+			}
 		}
 	}
 	// The hero corner's bay index of box I, or -1.
