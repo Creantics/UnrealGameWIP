@@ -119,6 +119,17 @@ TEST_CASE("stick flick: a held stick ignores a NaN reading and keeps its arrow")
     CHECK(*a == Arrow::Left);
 }
 
+TEST_CASE("stick flick: a held stick ignores a NaN x and is not re-armed") {
+    StickFlick f;
+    rest(f);
+    CHECK(*f.update(0.7f, 0.f) == Arrow::Right);
+    CHECK_FALSE(f.update(kNaN, 0.f).has_value());
+    CHECK_FALSE(f.update(0.7f, 0.f).has_value()); // still held, no second fire
+    const auto a = f.update(-0.7f, 0.f);
+    REQUIRE(a.has_value());
+    CHECK(*a == Arrow::Left);
+}
+
 TEST_CASE("stick flick: a NaN reading on a fresh stick is not a rest") {
     StickFlick f;
     CHECK_FALSE(f.update(kNaN, 0.f).has_value());
