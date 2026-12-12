@@ -630,6 +630,8 @@ if(FTCORE_BUILD_TESTS)
         tests/test_inertial.cpp
         tests/test_map_links.cpp
         tests/test_minimap_blocks.cpp
+        tests/test_defeat_prompt.cpp
+        tests/test_journal_credits.cpp
     )
     target_link_libraries(ftcore_tests PRIVATE ftcore doctest::doctest ftcore_warnings)
     # The real-data tests read the newengine checkout's assets in place (skipped when absent).
