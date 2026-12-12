@@ -159,6 +159,10 @@ struct FFTArenaRunSetup
 	// fight, so nothing of the fight is read from it: no row, rule, waves, boss script, story hand-off, defeat prompt or
 	// result ids.
 	bool bFieldFight = false;
+	// An optional fight's boss script (AFTArenaHost::StartOptionalFight; Data/Battle/boss_script/<id>.json), played on
+	// slot 0 as a story boss's is. Read only when no story step carries one. A script that can't be read, is refused or
+	// doesn't start is an Error then, and the fight is no boss beaten (BossScriptStarted). Empty: none.
+	FString BossScript;
 };
 
 UCLASS()
@@ -213,6 +217,8 @@ public:
 
 	// ---- for AFTArenaHUD and the owner (no allocation) ----
 	bool IsBegun() const { return bBegun; }
+	// The fight's boss script started on its boss (BeginStoryBoss): a story boss's or an optional fight's.
+	bool BossScriptStarted() const { return bStoryBossStarted; }
 	// The fight was refused (no playable lead: Begin's guard, or the session's check): it never runs.
 	bool IsRefused() const { return bLeadRefused; }
 	// A special move's cinematic is playing (FTArenaRunnerSpecial.cpp): Core frozen (ArenaFight::frozen), the world
@@ -1674,6 +1680,9 @@ private:
 	int32 StoryBossSlot = -1;
 	FString StoryBossId;
 	bool bStoryBossOverLogged = false;
+	bool bStoryBossStarted = false;
+	// Setup.BossScript: an optional fight's boss script.
+	FString SetupBossScript;
 	ftcore::FightRuleRun FightRule;
 	FString FightRuleFight;
 	bool bFightRuleSeenLogged = false;

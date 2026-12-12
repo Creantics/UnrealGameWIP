@@ -1,3 +1,4 @@
+#include "ftcore/ArenaBoss.h"
 #include "ftcore/ArenaFight.h"
 #include "ftcore/OptionalFight.h"
 
@@ -41,10 +42,10 @@ constexpr std::string_view kMaps =
 const std::vector<std::string> kKinds{"brute", "skirmisher", "breaker"};
 
 constexpr std::string_view kFights = R"({ "version": 1, "fights": [
-    { "id": "opt_01", "world": "alpha", "enemies": ["brute"] },
-    { "id": "opt_02", "world": "alpha", "enemies": ["brute", "skirmisher"] },
-    { "id": "opt_03", "world": "beta", "enemies": ["breaker"] },
-    { "id": "opt_04", "world": "alpha", "enemies": ["skirmisher"] } ] })";
+    { "id": "opt_01", "world": "alpha", "boss": "boss_a", "enemies": ["brute"] },
+    { "id": "opt_02", "world": "alpha", "boss": "boss_b", "enemies": ["brute", "skirmisher"] },
+    { "id": "opt_03", "world": "beta", "boss": "boss_c", "enemies": ["breaker"] },
+    { "id": "opt_04", "world": "alpha", "boss": "boss_d", "enemies": ["skirmisher", "brute", "brute"] } ] })";
 
 // Two arenas on Arena_A (listed out of fight order), one on Arena_B, one in alpha's own grey map.
 constexpr std::string_view kArenas =
@@ -112,7 +113,9 @@ TEST_CASE("optional fights: each fight's world and line-up are read, the line-up
     CHECK(t.fights[2].worldIndex == 1);
     CHECK(t.fights[1].enemies == std::vector<std::string>{"brute", "skirmisher"});
     CHECK(t.fights[1].lineup == "brute,skirmisher");
+    CHECK(t.fights[1].boss == "boss_b");
     CHECK(t.fights[0].lineup == "brute");
+    CHECK(t.fights[3].lineup == "skirmisher,brute,brute");
     CHECK(t.find("opt_03") == 2);
     CHECK(t.find("opt_09") == -1);
 }
@@ -120,20 +123,32 @@ TEST_CASE("optional fights: each fight's world and line-up are read, the line-up
 TEST_CASE("optional fights: a bad table is refused whole, naming the fight") {
     CHECK(fightsRefused(R"({ "fights": [] })", "version"));
     CHECK(fightsRefused(R"({ "version": 1 })", "fights: expected an array"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "Opt-1", "world": "alpha", "enemies": ["brute"] } ] })",
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "Opt-1", "world": "alpha", "boss": "b", "enemies": ["brute"] } ] })",
                         "fights[0].id"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": ["brute"] },
-                                                       { "id": "a", "world": "beta", "enemies": ["brute"] } ] })",
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "b", "enemies": ["brute"] },
+                                                       { "id": "a", "world": "beta", "boss": "c", "enemies": ["brute"] } ] })",
                         "fight a given twice"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "gamma", "enemies": ["brute"] } ] })",
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "gamma", "boss": "b", "enemies": ["brute"] } ] })",
                         "fights[0].world"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": [] } ] })",
-                        "fights[0].enemies: expected 1..5"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha",
-                           "enemies": ["brute", "brute", "brute", "brute", "brute", "brute"] } ] })",
-                        "fights[0].enemies: expected 1..5"));
-    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": ["brute", "dragon"] } ] })",
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "b", "enemies": [] } ] })",
+                        "fights[0].enemies: expected 1..3"));
+    // The boss and at most two grunts.
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "b",
+                           "enemies": ["brute", "brute", "brute", "brute"] } ] })",
+                        "fights[0].enemies: expected 1..3"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "b", "enemies": ["brute", "dragon"] } ] })",
                         "fights[0].enemies[1]: 'dragon'"));
+    // Every fight has exactly one boss of its own.
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "enemies": ["brute"] } ] })", "fights[0].boss"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "", "enemies": ["brute"] } ] })",
+                        "fights[0].boss"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "Boss-1", "enemies": ["brute"] } ] })",
+                        "fights[0].boss"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "a_boss_id_too_long", "enemies": ["brute"] } ] })",
+                        "fights[0].boss"));
+    CHECK(fightsRefused(R"({ "version": 1, "fights": [ { "id": "a", "world": "alpha", "boss": "b", "enemies": ["brute"] },
+                                                       { "id": "c", "world": "alpha", "boss": "b", "enemies": ["brute"] } ] })",
+                        "fights[1].boss: boss b is fight a's too"));
     CHECK(fightsRefused("{ not json", "optional fights: "));
 }
 
@@ -229,6 +244,26 @@ TEST_CASE("optional fights: the shipped table reads against the shipped arena ki
     OptionalFightTable fights;
     REQUIRE_MESSAGE(importOptionalFights(text, arena.enemyIds, worlds, fights, &err), err);
     CHECK(fights.fights.size() == 22);
+    // Every fight's one boss: a script that loads, with its moves, two phases or more, a weak point and a rule of its own.
+    for (const OptionalFight& f : fights.fights) {
+        INFO("fight ", f.id, ", boss ", f.boss);
+        std::string script;
+        REQUIRE(ftcore_test::readProjectData("Battle/boss_script/" + f.boss + ".json", script));
+        BossScriptDef def;
+        std::string why;
+        REQUIRE_MESSAGE(importBossScript(script, def, &why), why);
+        CHECK(def.id() == f.boss);
+        CHECK(def.moveCount >= 2);
+        CHECK(def.phaseCount >= 2);
+        bool exposes = false;
+        for (std::uint8_t m = 0; m < def.moveCount; ++m) exposes = exposes || def.moves[m].exposeSeconds > 0.f || def.moves[m].unlocksOnCounter;
+        CHECK_MESSAGE(exposes, "no move opens the weak point");
+        CHECK(def.lock.keys != 0);
+        CHECK(def.critMultiplier > 1.f);
+        CHECK_MESSAGE(def.rules.mask != 0, "no special rule");
+        // At most two grunts beside the boss; the boss's stand-in is in the arena table.
+        CHECK(f.enemies.size() <= 3);
+    }
     // No optional fight shares an id with a story fight (encounters.json), so no story count or lookup can take one.
     if (!ftcore_test::readProjectData("Battle/encounters.json", text)) FAIL("Data/Battle/encounters.json not found");
     JsonDocument doc;
@@ -238,4 +273,19 @@ TEST_CASE("optional fights: the shipped table reads against the shipped arena ki
         const std::string_view id = rows[i]["fight"].string();
         CHECK_MESSAGE(fights.find(id) < 0, id);
     }
+}
+
+TEST_CASE("optional fights: a fight counts as its boss beaten only when built, its script started and won; the run quits 0 only when every boss is") {
+    CHECK(optionalFightEnd(true, true, true) == OptionalEnd::Beaten);
+    CHECK(optionalFightEnd(true, true, false) == OptionalEnd::Lost);
+    CHECK(optionalFightEnd(true, false, true) == OptionalEnd::ScriptRefused);
+    CHECK(optionalFightEnd(true, false, false) == OptionalEnd::ScriptRefused);
+    CHECK(optionalFightEnd(false, false, false) == OptionalEnd::Refused);
+    CHECK(optionalFightEnd(false, true, true) == OptionalEnd::Refused);
+    CHECK(std::string(optionalEndName(OptionalEnd::Beaten)) == "BEATEN");
+    CHECK(std::string(optionalEndName(OptionalEnd::ScriptRefused)).find("SCRIPT REFUSED") == 0);
+    CHECK(optionalRunStatus(3, 3) == 0);
+    CHECK(optionalRunStatus(3, 2) == 1);
+    CHECK(optionalRunStatus(0, 0) == 1); // a map with no optional fight proves nothing
+    CHECK(optionalRunStatus(1, 1) == 0);
 }

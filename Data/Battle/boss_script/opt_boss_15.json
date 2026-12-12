@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": "opt_boss_15",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "jab",
+      "counter": "recover",
+      "tell": 1.6,
+      "window": 1.5,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "fan",
+      "counter": "dodge",
+      "tell": 1.2,
+      "window": 0.4,
+      "recover": 1.5
+    },
+    {
+      "id": "dart",
+      "counter": "dodge",
+      "tell": 0.8,
+      "window": 1.5,
+      "recover": 1.5
+    },
+    {
+      "id": "flank",
+      "counter": "recover",
+      "tell": 0.8,
+      "window": 1.5,
+      "recover": 1.5
+    },
+    {
+      "id": "clap",
+      "counter": "strike",
+      "tell": 2.4,
+      "window": 0.3,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "fan",
+        "dart",
+        "flank",
+        "jab"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "clap",
+        "jab"
+      ]
+    },
+    {
+      "enterAt": 0.15,
+      "moves": [
+        "flank",
+        "clap",
+        "jab"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "repeatPunish": true
+  }
+}

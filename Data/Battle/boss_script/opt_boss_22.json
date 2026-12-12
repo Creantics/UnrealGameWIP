@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "opt_boss_22",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "slam",
+      "counter": "dodge",
+      "tell": 2.5,
+      "window": 0.8,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "fling",
+      "counter": "dodge",
+      "tell": 2.4,
+      "window": 0.8,
+      "recover": 1.3
+    },
+    {
+      "id": "whirl",
+      "counter": "dodge",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.2
+    },
+    {
+      "id": "butt",
+      "counter": "strike",
+      "tell": 2.4,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "lunge",
+      "counter": "take_half",
+      "tell": 2.4,
+      "window": 0.8,
+      "recover": 1.4
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "fling",
+        "whirl",
+        "butt",
+        "slam"
+      ]
+    },
+    {
+      "enterAt": 0.6,
+      "moves": [
+        "lunge",
+        "slam"
+      ]
+    },
+    {
+      "enterAt": 0.25,
+      "moves": [
+        "fling",
+        "slam"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "ringPath": {
+      "radius": 5.0,
+      "speed": 0.5
+    }
+  }
+}

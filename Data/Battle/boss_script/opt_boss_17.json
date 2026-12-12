@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "id": "opt_boss_17",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "stamp",
+      "counter": "strike_on_count",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "swipe",
+      "counter": "strike",
+      "tell": 1.8,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "hop",
+      "counter": "dodge",
+      "tell": 2.5,
+      "window": 1.0,
+      "recover": 1.0
+    },
+    {
+      "id": "drop",
+      "counter": "strike_on_count",
+      "tell": 0.6,
+      "window": 1.5,
+      "recover": 1.5
+    },
+    {
+      "id": "bounce",
+      "counter": "dodge",
+      "tell": 1.7,
+      "window": 0.3,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "swipe",
+        "hop",
+        "drop",
+        "stamp"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "bounce",
+        "stamp"
+      ]
+    },
+    {
+      "enterAt": 0.15,
+      "moves": [
+        "swipe",
+        "bounce",
+        "stamp"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "swing": {
+      "period": 4,
+      "topSeconds": 1.0,
+      "halfAngle": 0.6,
+      "safeRadius": 1.5
+    }
+  }
+}

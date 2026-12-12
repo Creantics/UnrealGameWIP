@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "opt_boss_04",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "clamp",
+      "counter": "guard",
+      "tell": 2.5,
+      "window": 0.83,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "lash",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "drop",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.83,
+      "recover": 1.5
+    },
+    {
+      "id": "gulp",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.83,
+      "recover": 1.5
+    },
+    {
+      "id": "pinch",
+      "counter": "guard",
+      "tell": 1.7,
+      "window": 0.83,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "lash",
+        "drop",
+        "gulp",
+        "pinch"
+      ]
+    },
+    {
+      "enterAt": 0.6,
+      "moves": [
+        "lash",
+        "gulp",
+        "clamp"
+      ]
+    },
+    {
+      "enterAt": 0.3,
+      "moves": [
+        "lash",
+        "pinch",
+        "clamp"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "holdSeconds": 10
+  }
+}

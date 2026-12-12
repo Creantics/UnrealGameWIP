@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "id": "opt_boss_01",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "crash",
+      "counter": "guard",
+      "tell": 2.5,
+      "window": 0.45,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "surge",
+      "counter": "guard",
+      "tell": 2.3,
+      "window": 0.45,
+      "recover": 1.5
+    },
+    {
+      "id": "curl",
+      "counter": "dodge",
+      "tell": 1.8,
+      "window": 0.9,
+      "recover": 1.5
+    },
+    {
+      "id": "spray",
+      "counter": "guard",
+      "tell": 1.8,
+      "window": 0.9,
+      "recover": 1.5
+    },
+    {
+      "id": "hurl",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "surge",
+        "curl",
+        "spray",
+        "crash"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "surge",
+        "hurl",
+        "crash"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "edgeRadius": 7.0
+  }
+}

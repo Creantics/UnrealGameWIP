@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "id": "opt_boss_14",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "refusal"
+    ],
+    "openSeconds": 3.0
+  },
+  "key": "refusal",
+  "moves": [
+    {
+      "id": "press",
+      "counter": "strike",
+      "tell": 1.9,
+      "window": 1.5,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "rock",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.9,
+      "recover": 1.5
+    },
+    {
+      "id": "swing",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.3,
+      "recover": 1.5
+    },
+    {
+      "id": "shove",
+      "counter": "carry_together",
+      "tell": 1.9,
+      "window": 0.9,
+      "recover": 1.5
+    },
+    {
+      "id": "skim",
+      "counter": "dodge",
+      "tell": 2.5,
+      "window": 0.4,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "rock",
+        "swing",
+        "shove",
+        "press"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "skim",
+        "swing",
+        "press"
+      ]
+    },
+    {
+      "enterAt": 0.15,
+      "moves": [
+        "skim",
+        "shove",
+        "press"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "swing": {
+      "period": 5.0,
+      "topSeconds": 1.0,
+      "halfAngle": 0.6,
+      "safeRadius": 1.5
+    }
+  }
+}

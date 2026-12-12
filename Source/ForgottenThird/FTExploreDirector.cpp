@@ -1851,20 +1851,20 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 	++OptionalTry;
 	bOptionalFighting = true;
 	OptionalClock = 0.f;
-	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s begins (try %d of %d), feet %.2f m on the floor at %.2f m, %s."),
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s begins (try %d of %d), feet %.2f m on the floor at %.2f m, boss %s, %s."),
 		UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries, Feet / 100.0, E.z / 100.0,
-		UTF8_TO_TCHAR(F.lineup.c_str()));
+		UTF8_TO_TCHAR(F.boss.c_str()), UTF8_TO_TCHAR(F.lineup.c_str()));
 	if (ArenaHost)
 	{
-		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.world), static_cast<float>(A.ring), E.z);
+		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.boss), FT::ToFString(F.world), static_cast<float>(A.ring), E.z);
 	}
 	else
 	{
-		OptionalFightEnded(false, true);
+		OptionalFightEnded(false, true, false);
 	}
 }
 
-void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused)
+void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused, bool bBossScripted)
 {
 	if (!bOptionalRun || !bOptionalFighting || OptionalNext >= static_cast<int32>(OptionalOrder.size()))
 	{
@@ -1872,14 +1872,17 @@ void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused)
 	}
 	bOptionalFighting = false;
 	const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
+	const ftcore::OptionalFight& F = OptionalFights.fights[static_cast<size_t>(A.fightIndex)];
 	OptionalWait = kOptionalBetween;
-	if (bWon)
+	const ftcore::OptionalEnd End = ftcore::optionalFightEnd(!bRefused, bBossScripted, bWon);
+	if (End == ftcore::OptionalEnd::Beaten)
 	{
 		++OptionalWon;
-		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s WON on try %d (%d of %d on this map)."),
-			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, OptionalNext + 1, static_cast<int32>(OptionalOrder.size()));
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: boss %s BEATEN on try %d (%d of %d on this map)."),
+			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), UTF8_TO_TCHAR(F.boss.c_str()), OptionalTry, OptionalNext + 1,
+			static_cast<int32>(OptionalOrder.size()));
 	}
-	else if (!bRefused && OptionalTry < kOptionalTries)
+	else if (End == ftcore::OptionalEnd::Lost && OptionalTry < kOptionalTries)
 	{
 		// Fought again from the arena floor's middle: the lead comes back where its figure fell, which may be the ring's edge.
 		UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s lost on try %d of %d; it is fought again."),
@@ -1890,8 +1893,9 @@ void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused)
 	else
 	{
 		++OptionalFailed;
-		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s is %s."), UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()),
-			bRefused ? TEXT("REFUSED (no fight could be built)") : TEXT("LOST on every try (GAVE UP)"));
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s: boss %s %s%s."), UTF8_TO_TCHAR(A.fight.c_str()),
+			UTF8_TO_TCHAR(A.arena.c_str()), UTF8_TO_TCHAR(F.boss.c_str()), UTF8_TO_TCHAR(ftcore::optionalEndName(End)),
+			End == ftcore::OptionalEnd::Lost ? TEXT(" on every try (GAVE UP)") : TEXT(""));
 	}
 	++OptionalNext;
 	OptionalTry = 0;
@@ -1903,18 +1907,18 @@ void AFTExploreDirector::EndOptionalRun()
 	bOptionalRun = false;
 	const int32 Count = static_cast<int32>(OptionalOrder.size());
 	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
-	const bool bAll = Count > 0 && OptionalWon == Count;
-	if (bAll)
+	const int32 Status = ftcore::optionalRunStatus(Count, OptionalWon);
+	if (Status == 0)
 	{
-		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %s: %d of %d optional fights won."), *Map, OptionalWon, Count);
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %s: %d of %d optional bosses beaten."), *Map, OptionalWon, Count);
 	}
 	else
 	{
-		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: %s: %d of %d optional fights won (%d not)."), *Map, OptionalWon, Count, Count - OptionalWon);
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: %s: %d of %d optional bosses beaten (%d not)."), *Map, OptionalWon, Count, Count - OptionalWon);
 	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("ArenaAutoPlay")))
 	{
-		FPlatformMisc::RequestExitWithStatus(false, static_cast<uint8>(bAll ? 0 : 1), TEXT("OptionalFight"));
+		FPlatformMisc::RequestExitWithStatus(false, static_cast<uint8>(Status), TEXT("OptionalFight"));
 	}
 }
 

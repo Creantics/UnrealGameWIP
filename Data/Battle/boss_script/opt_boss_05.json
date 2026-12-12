@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "id": "opt_boss_05",
+  "hp": 3000,
+  "critMultiplier": 2.5,
+  "restSeconds": 1.0,
+  "lock": {
+    "keys": [
+      "read_clause"
+    ],
+    "openSeconds": 3.0,
+    "clause": 1
+  },
+  "key": "read",
+  "moves": [
+    {
+      "id": "spring",
+      "counter": "strike",
+      "tell": 2.5,
+      "window": 0.79,
+      "recover": 1.5,
+      "exposeSeconds": 2.5
+    },
+    {
+      "id": "chop",
+      "counter": "strike",
+      "tell": 0.8,
+      "window": 0.79,
+      "recover": 1.5
+    },
+    {
+      "id": "ram",
+      "counter": "strike",
+      "tell": 1.6,
+      "window": 0.79,
+      "recover": 1.5
+    },
+    {
+      "id": "snap",
+      "counter": "guard",
+      "tell": 1.6,
+      "window": 0.79,
+      "recover": 1.5
+    },
+    {
+      "id": "swing",
+      "counter": "strike",
+      "tell": 1.6,
+      "window": 0.79,
+      "recover": 1.5
+    }
+  ],
+  "offer": {
+    "id": "offer",
+    "counter": "answer",
+    "tell": 2.0,
+    "window": 6.0,
+    "recover": 1.0,
+    "needsAnswer": true
+  },
+  "phases": [
+    {
+      "moves": [
+        "chop",
+        "ram",
+        "snap",
+        "spring"
+      ]
+    },
+    {
+      "enterAt": 0.5,
+      "moves": [
+        "chop",
+        "swing",
+        "spring"
+      ]
+    }
+  ],
+  "checkpointAtPhase": true,
+  "rules": {
+    "ringPath": {
+      "radius": 5.0,
+      "speed": 0.6
+    }
+  }
+}

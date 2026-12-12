@@ -186,8 +186,9 @@ public:
 	// and the way is open; lost, it goes back to its route. Refused (no fight could be built): the way opens, with an error.
 	void FieldFightEnded(bool bWon, bool bRefused);
 	// The arena host's word that the optional fight (AFTArenaHost::StartOptionalFight) is over: won, lost, or refused (no
-	// fight could be built). The run goes on to the map's next arena.
-	void OptionalFightEnded(bool bWon, bool bRefused);
+	// fight could be built), and whether its boss script played (ftcore::optionalFightEnd: a win without it is no boss
+	// beaten). The run goes on to the map's next arena, or fights a lost one again.
+	void OptionalFightEnded(bool bWon, bool bRefused, bool bBossScripted);
 	const TArray<TObjectPtr<AFTPartyFollower>>& GetFollowers() const { return Followers; }
 	// Each follower's place in the party (its PartyLooks index), beside GetFollowers.
 	const ftcore::leadwet::FollowerRoster& GetFollowerRoster() const { return Roster; }
@@ -377,7 +378,7 @@ private:
 	// -OptionalFights (an unattended check of row 3.3, with no story step; -Links=<folder> holds optional_arenas.csv,
 	// ftcore/OptionalFight.h): this map's optional fights in the table's order, one after another, each with the lead set
 	// on its arena's floor. A lost fight is fought again, up to kOptionalTries times. With -ArenaAutoPlay the run quits
-	// when the last one ends: status 0 when every fight on the map is won, else 1.
+	// when the last one ends: status 0 when every boss on the map is beaten (ftcore::optionalRunStatus), else 1.
 	bool LoadOptionalRun();
 	void TickOptionalRun(AFTExploreCharacter& Player, float DeltaSeconds);
 	// The fight under way's clock, against kOptionalFightCap; needs no explore character (the fighter holds the controller).

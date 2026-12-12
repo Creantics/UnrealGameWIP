@@ -481,6 +481,7 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 	ReadSpecialTable(); // the special moves' shots (once) and their test switches
 	bFightAgain = Setup.bFightAgain;
 	bFieldFight = Setup.bFieldFight;
+	SetupBossScript = Setup.BossScript;
 	bReplacePawn = Setup.bReplacePawn;
 	bNoLock = Setup.bNoLock;
 	if (bNoLock && bAutoPlay)
@@ -8316,10 +8317,22 @@ void UFTArenaRunner::BeginStoryBoss()
 {
 	StoryBossSlot = -1;
 	bStoryBossOverLogged = false;
+	bStoryBossStarted = false;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
-	const FString Id = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena ? GI->StoryCarry.BossScript : FString();
-	if (Id.IsEmpty() || Def.enemyCount < 1)
+	const bool bStoryHolds = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
+	// No story step carries a script: an optional fight's own, from its setup. Its failures are errors, not fallbacks.
+	const bool bOptionalBoss = !bStoryHolds && !SetupBossScript.IsEmpty();
+	const FString Id = bStoryHolds ? GI->StoryCarry.BossScript : SetupBossScript;
+	if (Id.IsEmpty())
 	{
+		return;
+	}
+	if (Def.enemyCount < 1)
+	{
+		if (bOptionalBoss)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Arena: boss script %s has no boss to ride (no foes); the boss is not fought."), *Id);
+		}
 		return;
 	}
 	if (Id != StoryBossId)
@@ -8331,13 +8344,27 @@ void UFTArenaRunner::BeginStoryBoss()
 		std::vector<std::string> Warnings;
 		if (!FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectDir() / Rel)))
 		{
-			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: couldn't read %s; the boss fights on its stand-in moves only."), *Rel);
+			if (bOptionalBoss)
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("Arena: couldn't read %s; the optional fight's boss is not fought."), *Rel);
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("Arena: couldn't read %s; the boss fights on its stand-in moves only."), *Rel);
+			}
 			return;
 		}
 		if (!ftcore::importBossScript(FT::BytesAsText(Bytes), StoryBossDef, &LoadError, &Warnings))
 		{
 			// The loader's errors name paths and keys only.
-			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: %s refused; the boss fights on its stand-in moves only:\n%s"), *Rel, *FT::ToFString(LoadError));
+			if (bOptionalBoss)
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("Arena: %s refused; the optional fight's boss is not fought:\n%s"), *Rel, *FT::ToFString(LoadError));
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Warning, TEXT("Arena: %s refused; the boss fights on its stand-in moves only:\n%s"), *Rel, *FT::ToFString(LoadError));
+			}
 			return;
 		}
 		for (const std::string& W : Warnings)
@@ -8348,10 +8375,19 @@ void UFTArenaRunner::BeginStoryBoss()
 	}
 	if (!StoryBoss.reset(StoryBossDef, static_cast<double>(Fight.time()), Fight.enemyHp(0)))
 	{
-		UE_LOG(LogForgottenThird, Warning, TEXT("Arena: boss script %s didn't start (hp %d); the boss fights on its stand-in moves only."), *Id, Fight.enemyHp(0));
+		if (bOptionalBoss)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("Arena: boss script %s didn't start (hp %d); the optional fight's boss is not fought."), *Id, Fight.enemyHp(0));
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: boss script %s didn't start (hp %d); the boss fights on its stand-in moves only."), *Id,
+				Fight.enemyHp(0));
+		}
 		return;
 	}
 	StoryBossSlot = 0;
+	bStoryBossStarted = true;
 	FString Rules;
 	for (uint8 R = 0; R < ftcore::kBossRuleKinds; ++R)
 	{

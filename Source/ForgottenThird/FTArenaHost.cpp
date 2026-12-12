@@ -292,7 +292,7 @@ const std::vector<std::string>* AFTArenaHost::ArenaKinds()
 	return LoadTables() ? &Table.enemyIds : nullptr;
 }
 
-void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& World, float RingM, double FloorCm)
+void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& Boss, const FString& World, float RingM, double FloorCm)
 {
 	if (bFighting)
 	{
@@ -300,12 +300,13 @@ void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lin
 		UE_LOG(LogForgottenThird, Error, TEXT("Arena: the optional fight %s began while a fight was on; it does not play."), *FightId);
 		if (AFTExploreDirector* Director = ExploreDirector.Get())
 		{
-			Director->OptionalFightEnded(false, true);
+			Director->OptionalFightEnded(false, true, false);
 		}
 		return;
 	}
 	bOptionalFight = true;
 	OptionalId = FightId;
+	OptionalBoss = Boss;
 	OptionalWorld = World;
 	OptionalRing = RingM;
 	OptionalFloorCm = FloorCm;
@@ -316,7 +317,7 @@ void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lin
 		bOptionalFight = false;
 		if (AFTExploreDirector* Director = ExploreDirector.Get())
 		{
-			Director->OptionalFightEnded(false, true);
+			Director->OptionalFightEnded(false, true, false);
 		}
 	}
 }
@@ -405,6 +406,7 @@ void AFTArenaHost::StartStepHere()
 	Setup.bFightAgain = false;
 	Setup.bReplacePawn = false;
 	Setup.bFieldFight = bFieldFight;
+	Setup.BossScript = bOptionalFight ? OptionalBoss : FString();
 	uint32 Seed = 1;
 	for (const ftcore::ArenaZoneSpec& Z : Zones.zones)
 	{
@@ -576,15 +578,17 @@ void AFTArenaHost::Finish()
 {
 	bFinished = true;
 	const bool bWon = Runner && Runner->GetFight().phase() == ftcore::ArenaPhase::Victory;
+	const bool bBossScripted = Runner && Runner->BossScriptStarted();
 	EndInPlace();
 	if (bOptionalFight)
 	{
 		// An optional fight: no story step is held; the director runs the next one, or ends the run.
 		bOptionalFight = false;
-		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the optional fight %s is %s."), *OptionalId, bWon ? TEXT("won") : TEXT("lost"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the optional fight %s is %s (boss script %s %s)."), *OptionalId, bWon ? TEXT("won") : TEXT("lost"),
+			*OptionalBoss, bBossScripted ? TEXT("played") : TEXT("NOT played"));
 		if (AFTExploreDirector* Director = ExploreDirector.Get())
 		{
-			Director->OptionalFightEnded(bWon, false);
+			Director->OptionalFightEnded(bWon, false, bBossScripted);
 		}
 		return;
 	}

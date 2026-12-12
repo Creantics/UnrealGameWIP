@@ -3,10 +3,14 @@
 //
 // Two tables:
 //   fights  Data/Battle/optional_fights.json, shared:
-//             { "version": 1, "fights": [ { "id": "opt_01", "world": "solhaven", "enemies": ["brute", "skirmisher"] } ] }
-//           id: lower-case letters, digits and _; world: a worlds.json id; enemies: 1..kMaxOptionalFoes arena kinds
-//           (arena.json `enemies` ids). Every fight here is optional: no story step names it, none waits on it, and
-//           it moves no story count (it is not a row of encounters.json).
+//             { "version": 1, "fights": [ { "id": "opt_01", "world": "solhaven", "boss": "opt_boss_01",
+//                                           "enemies": ["kite_boss", "skirmisher"] } ] }
+//           id: lower-case letters, digits and _; world: a worlds.json id; boss: the fight's one boss, its script
+//           Data/Battle/boss_script/<boss>.json (BossScript.h, ArenaBoss.h importBossScript; an id of a-z, 0-9 and _,
+//           up to 15 characters, no two fights the same); enemies: 1..kMaxOptionalFoes arena kinds (arena.json
+//           `enemies` ids), the first the boss's stand-in (the script plays on slot 0), then at most two grunts.
+//           Every fight here is optional: no story step names it, none waits on it, and it moves no story count (it
+//           is not a row of encounters.json).
 //   arenas  CSV beside the map links (-Links=<folder>/optional_arenas.csv); it names maps and places, so it stays out
 //           of the shared data, as they do:
 //             arena,fight,map,x,y,z,yaw,ring
@@ -39,7 +43,7 @@
 
 namespace ftcore {
 
-inline constexpr std::size_t kMaxOptionalFoes = 5;
+inline constexpr std::size_t kMaxOptionalFoes = 3; // the boss and at most two grunts
 inline constexpr double kOptionalRingMin = 6.0;
 inline constexpr double kOptionalRingMax = 80.0;
 
@@ -47,7 +51,8 @@ struct OptionalFight {
     std::string id;
     std::string world;
     int worldIndex = -1;                // into the WorldTable
-    std::vector<std::string> enemies;   // arena kinds, in line-up order
+    std::string boss;                   // its boss script's id
+    std::vector<std::string> enemies;   // arena kinds, in line-up order; the first is the boss's stand-in
     std::string lineup;                 // the same, comma-separated (what the arena host reads)
 };
 
@@ -78,6 +83,13 @@ inline bool arenaId(std::string_view s) {
     if (s.empty() || s.size() > 64) return false;
     for (const char c : s)
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+    return true;
+}
+
+inline bool bossId(std::string_view s) {
+    if (s.empty() || s.size() > 15) return false;
+    for (const char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
     return true;
 }
 
@@ -119,9 +131,14 @@ inline bool importOptionalFights(std::string_view json, const std::vector<std::s
         f.world = std::string(j["world"].string());
         f.worldIndex = worldById(worlds, f.world);
         if (!j["world"].isString() || f.worldIndex < 0) return fail(path + ".world: '" + f.world + "' is not a world of worlds.json");
+        f.boss = std::string(j["boss"].string());
+        if (!j["boss"].isString() || !optfight_detail::bossId(f.boss))
+            return fail(path + ".boss: expected the fight's boss script id (a-z, 0-9 and _, up to 15 characters)");
+        for (const OptionalFight& o : t.fights)
+            if (o.boss == f.boss) return fail(path + ".boss: boss " + f.boss + " is fight " + o.id + "'s too");
         const JsonValue foes = j["enemies"];
         if (!foes.isArray() || foes.size() == 0 || foes.size() > kMaxOptionalFoes)
-            return fail(path + ".enemies: expected 1.." + std::to_string(kMaxOptionalFoes) + " arena kinds");
+            return fail(path + ".enemies: expected 1.." + std::to_string(kMaxOptionalFoes) + " arena kinds (the boss's stand-in, then at most two grunts)");
         for (std::uint32_t k = 0; k < foes.size(); ++k) {
             const std::string kind(foes[k].string());
             if (!foes[k].isString() || !optfight_detail::listed(arenaKinds, kind))
@@ -190,6 +207,29 @@ inline bool importOptionalArenas(std::string_view csv, const OptionalFightTable&
     out = std::move(rows);
     return true;
 }
+
+// How one optional fight ended, as the run counts it. Beaten only when the fight was built, its boss script started,
+// and the fight was won: a win over a boss whose script was refused is no boss beaten. Lost may be fought again.
+enum class OptionalEnd : std::uint8_t { Beaten, Lost, Refused, ScriptRefused };
+
+inline OptionalEnd optionalFightEnd(bool built, bool scriptStarted, bool won) {
+    if (!built) return OptionalEnd::Refused;
+    if (!scriptStarted) return OptionalEnd::ScriptRefused;
+    return won ? OptionalEnd::Beaten : OptionalEnd::Lost;
+}
+
+inline const char* optionalEndName(OptionalEnd e) {
+    switch (e) {
+    case OptionalEnd::Beaten: return "BEATEN";
+    case OptionalEnd::Lost: return "LOST";
+    case OptionalEnd::Refused: return "REFUSED (no fight could be built)";
+    case OptionalEnd::ScriptRefused: return "SCRIPT REFUSED (its boss script did not load or start)";
+    }
+    return "LOST";
+}
+
+// The run's exit status: 0 only when the map has fights and every boss on it was beaten; else 1.
+inline int optionalRunStatus(int fights, int beaten) { return fights > 0 && beaten == fights ? 0 : 1; }
 
 // The arenas on `map`, as indices into `arenas` in table order (the order one start fights them in); `out` replaced.
 // Allocates only when `out` must grow.
