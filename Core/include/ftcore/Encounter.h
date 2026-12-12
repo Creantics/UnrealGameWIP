@@ -122,6 +122,10 @@ struct EncounterEntry {
     EncounterLineup lineup;
     CombatKind combat = CombatKind::Rhythm; // the system it plays; Turns unless tagged
     std::string stage;                      // an arena fight's stage (arenas.json zone id); empty: in-world
+    // A second stage after this one (`"then": "beat"`, arena rows only): the Beat stage on the Beat map, with the
+    // arena win as its checkpoint (FightRoute.h fightStageAfter). A world final or the game's final.
+    bool hasThen = false;
+    CombatKind thenCombat = CombatKind::Beat;
 };
 
 // A line-up no story step plays (a demo map's fight), by id.

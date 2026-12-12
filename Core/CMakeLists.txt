@@ -433,6 +433,7 @@ if(FTCORE_BUILD_TESTS)
         tests/test_emotion.cpp
         tests/test_encounter.cpp
         tests/test_fight_route.cpp
+        tests/test_fight_stages.cpp
         tests/test_arena_lineup.cpp
         tests/test_story_fights.cpp
         tests/test_explore.cpp

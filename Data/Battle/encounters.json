@@ -84,15 +84,15 @@
     { "scene": "311", "fight": "311_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
     { "scene": "312", "fight": "312_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
     { "scene": "313", "fight": "313_f1", "tier": 0, "combat": "arena", "enemies": ["maw_pup", "maw_pup", "maw_pup", "brute"] },
-    { "scene": "315", "fight": "315_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
+    { "scene": "315", "fight": "315_f1", "tier": 0, "combat": "arena", "then": "beat", "enemies": ["kite_boss"] },
     { "scene": "403", "fight": "403_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
     { "scene": "406", "fight": "406_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
     { "scene": "407", "fight": "407_f1", "tier": 0, "combat": "arena", "enemies": ["brute", "brute"] },
     { "scene": "408", "fight": "408_f1", "tier": 0, "combat": "arena", "enemies": ["brute", "brute"] },
-    { "scene": "409", "fight": "409_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
+    { "scene": "409", "fight": "409_f1", "tier": 0, "combat": "arena", "then": "beat", "enemies": ["kite_boss"] },
     { "scene": "f02", "fight": "f02_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
     { "scene": "f04", "fight": "f04_f1", "tier": 0, "combat": "arena", "enemies": ["kite_boss"] },
-    { "scene": "f07", "fight": "f07_f1", "tier": 0, "combat": "arena", "enemies": ["brute"] }
+    { "scene": "f07", "fight": "f07_f1", "tier": 0, "combat": "arena", "then": "beat", "enemies": ["brute"] }
   ],
   "demos": [
     { "id": "turns", "tier": 0, "enemies": ["demo_mauler", "demo_raider", "demo_hexer", "demo_skulker"] }

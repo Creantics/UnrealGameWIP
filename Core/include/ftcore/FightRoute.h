@@ -77,6 +77,33 @@ struct FightRoute {
 FTCORE_API FightRoute routeFight(const FightWant& wanted, bool hasStage, FightPlaced placed, bool arenaMapBuilt,
                                  bool beatMapBuilt, bool lineupOk);
 
+// A fight in stages: a row with `then` plays its own combat (the arena stage), then the `then` combat (the Beat
+// stage on the Beat map). The stage index lives outside the step's carry, so a lost later stage reopens itself and
+// never the stage already won: the win is a checkpoint. No allocation.
+//
+//   const FightWant at = fightWantAtStage(want, stage);          // route this one with routeFight
+//   if (fightStageAfter(fight, won, stage, fightStageCount(want)) == FightStageNext::NextStage) ++stage; // same step
+//
+// The stages of a fight: 2 when its row names a `then`, else 1.
+inline std::uint8_t fightStageCount(const FightWant& wanted) { return wanted.entry && wanted.entry->hasThen ? 2 : 1; }
+
+// The want for one stage: stage 0 is the row's own combat, stage 1 its `then`. A stage past the last plays the last.
+inline FightWant fightWantAtStage(FightWant wanted, std::uint8_t stage) {
+    if (stage > 0 && wanted.entry && wanted.entry->hasThen) wanted.combat = wanted.entry->thenCombat;
+    return wanted;
+}
+
+enum class FightStageNext : std::uint8_t {
+    Finish,    // the step ends as a one-stage fight does (judgeStep decides: advance, retry, branch)
+    NextStage, // the same step opens again on its next stage; the stage just won is kept
+};
+
+// After one stage of a fight step comes back done: a won stage with another after it opens that one; anything else
+// (a loss, the last stage, a step that is no fight) finishes as before, so a lost stage retries only itself.
+inline FightStageNext fightStageAfter(bool fight, bool won, std::uint8_t stage, std::uint8_t count) {
+    return fight && won && static_cast<unsigned>(stage) + 1u < count ? FightStageNext::NextStage : FightStageNext::Finish;
+}
+
 // "stage", "in world", "beat map", "battle demo", "refuse".
 FTCORE_API std::string_view fightWhereName(FightWhere where);
 // A short reason for a log line ("" for None).

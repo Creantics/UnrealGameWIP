@@ -458,7 +458,7 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
             errors.push_back(path + ": expected an object");
             continue;
         }
-        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage"}, warnings);
+        encUnknownKeys(j, path, {"scene", "fight", "beat", "step", "tier", "enemies", "combat", "stage", "then"}, warnings);
         EncounterEntry e;
         e.scene = encStr(j["scene"].string());
         if (e.scene.empty()) errors.push_back(path + ".scene: expected a scene id");
@@ -492,6 +492,18 @@ bool importEncounterTable(std::string_view json, const EnemyRoster& roster, Enco
                 errors.push_back(path + ".stage: expected an arena stage id (lower-case letters, digits and _)");
             else if (e.combat != CombatKind::Arena)
                 errors.push_back(path + ".stage: only an arena fight (\"combat\": \"arena\") plays on a stage");
+        }
+        const JsonValue then = j["then"];
+        if (!then.isAbsent()) {
+            CombatKind next = CombatKind::Rhythm;
+            if (!then.isString() || !parseCombatKind(then.string(), next) || next != CombatKind::Beat)
+                errors.push_back(path + ".then: expected beat (the Beat stage after the arena stage)");
+            else if (e.combat != CombatKind::Arena)
+                errors.push_back(path + ".then: only an arena fight (\"combat\": \"arena\") has a Beat stage after it");
+            else {
+                e.hasThen = true;
+                e.thenCombat = next;
+            }
         }
         if (beat >= 0 && !e.scene.empty() && table.findEntry(e.scene, e.beat, e.step))
             errors.push_back(path + ": duplicate entry for " + e.scene + " beat " + std::to_string(e.beat) + " step " +
