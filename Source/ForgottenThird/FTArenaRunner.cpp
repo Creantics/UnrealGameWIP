@@ -480,6 +480,7 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 	AllyWeapons.SetLogEachAim(bShots || FParse::Param(FCommandLine::Get(), TEXT("ArenaAimEach")));
 	ReadSpecialTable(); // the special moves' shots (once) and their test switches
 	bFightAgain = Setup.bFightAgain;
+	bFieldFight = Setup.bFieldFight;
 	bReplacePawn = Setup.bReplacePawn;
 	bNoLock = Setup.bNoLock;
 	if (bNoLock && bAutoPlay)
@@ -2386,7 +2387,7 @@ void UFTArenaRunner::BeginSession()
 		ftcore::FightHandOff HandOff;
 		if (Instance)
 		{
-			HandOff.fromStory = Instance->StoryCarry.bValid;
+			HandOff.fromStory = Instance->StoryCarry.bValid && !bFieldFight; // a patrol's fight is not the step's
 			HandOff.settled = Instance->StoryCarry.bDone;
 			HandOff.kind = Instance->StoryCarry.Combat;
 		}
@@ -6604,8 +6605,8 @@ void UFTArenaRunner::LogResult() const
 	// Ids and counts only, never text (Core's arenaResultLine). The scene, beat and step are the story step's
 	// when one carried the fight here, else "standalone".
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
-	const bool bCarried = GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
-	const std::string Scene = bCarried ? FT::ToUtf8(GI->StoryCarry.Scene) : std::string("standalone");
+	const bool bCarried = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
+	const std::string Scene = bCarried ? FT::ToUtf8(GI->StoryCarry.Scene) : std::string(bFieldFight ? "field_patrol" : "standalone");
 	const std::string Kit = FT::ToUtf8(KitId);
 	const std::string Pilot = FT::ToUtf8(ArenaPilotName(bAutoPlay, bIdle));
 	ftcore::ArenaLogIds Ids;
@@ -8285,7 +8286,7 @@ void UFTArenaRunner::BeginStoryBoss()
 	StoryBossSlot = -1;
 	bStoryBossOverLogged = false;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
-	const FString Id = GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena ? GI->StoryCarry.BossScript : FString();
+	const FString Id = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena ? GI->StoryCarry.BossScript : FString();
 	if (Id.IsEmpty() || Def.enemyCount < 1)
 	{
 		return;
@@ -8420,7 +8421,7 @@ void UFTArenaRunner::BeginFightRule()
 	bFightRuleSeenLogged = false;
 	bFightRuleKeptUp = false;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
-	if (!GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
+	if (bFieldFight || !GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
 	{
 		return;
 	}
@@ -8457,7 +8458,7 @@ void UFTArenaRunner::BeginWaves(bool bRestart)
 	WaveText.clear();
 	WaveFight.Reset();
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
-	if (!GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
+	if (bFieldFight || !GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
 	{
 		return;
 	}

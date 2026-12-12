@@ -1375,6 +1375,16 @@ void AFTExploreDirector::LayOutSetPiece(AFTExploreCharacter& Player)
 	const float YawDeg = FMath::RadiansToDegrees(Yaw);
 	if (PieceRow.hasWater && !ftcore::setPieceRides(PieceRow.kind))
 	{
+		if (bOnWater)
+		{
+			// Set down at the start's surface, the lead may have dropped toward a bed far below: it starts the swim 1 m
+			// under the surface, inside the water laid next.
+			Player.SetActorLocation(FVector(Loc.X, Loc.Y, SurfaceZ - 100.0 + HalfHeight), false, nullptr, ETeleportType::TeleportPhysics);
+			if (UCharacterMovementComponent* Move = Player.GetCharacterMovement())
+			{
+				Move->Velocity = FVector::ZeroVector;
+			}
+		}
 		LaySetPieceWater(); // a ride's water is laid once the lead is seated
 	}
 	if (ftcore::setPieceRides(PieceRow.kind))
@@ -1481,9 +1491,9 @@ void AFTExploreDirector::FindPatrol(const FFTStoryCarry& Carry)
 		PatrolActor->Destroy();
 		PatrolActor = nullptr;
 	}
-	if (bPiece || !ArenaHost)
+	if (bPiece)
 	{
-		return; // a set piece plays its own way; no host, no fight to open
+		return; // a set piece plays its own way
 	}
 	const FString File = FPaths::ProjectDir() / TEXT("Data/Field/patrols.json");
 	TArray<uint8> Bytes;
@@ -1511,6 +1521,12 @@ void AFTExploreDirector::FindPatrol(const FFTStoryCarry& Carry)
 	{
 		UE_LOG(LogForgottenThird, Warning, TEXT("Patrol: %s beat %d step %d has a %s patrol, but this map is %s; none walks here."), *Carry.Scene,
 			Carry.Beat, Carry.Step, *FT::ToFString(Row->world), MapWorld.IsEmpty() ? TEXT("no world") : *MapWorld);
+		return;
+	}
+	if (!ArenaHost)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Patrol: %s beat %d step %d has a patrol, but this map has no arena host to fight it; none walks here."),
+			*Carry.Scene, Carry.Beat, Carry.Step);
 		return;
 	}
 	PatrolRow = *Row;

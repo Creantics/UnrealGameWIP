@@ -361,6 +361,7 @@ void AFTArenaHost::StartStepHere()
 	Setup.bQuitOnFinish = !Story && FParse::Param(Cmd, TEXT("ArenaQuitOnFinish"));
 	Setup.bFightAgain = false;
 	Setup.bReplacePawn = false;
+	Setup.bFieldFight = bFieldFight;
 	uint32 Seed = 1;
 	for (const ftcore::ArenaZoneSpec& Z : Zones.zones)
 	{

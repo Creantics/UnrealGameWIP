@@ -155,6 +155,10 @@ struct FFTArenaRunSetup
 	bool bFightAgain = true;
 	// The player's figure replaces the controller's pawn, which is destroyed; else the old pawn is only unpossessed.
 	bool bReplacePawn = true;
+	// A field patrol's fight during a field step (AFTArenaHost::StartFieldFight). The carried story step is not this
+	// fight, so nothing of the fight is read from it: no row, rule, waves, boss script, story hand-off, defeat prompt or
+	// result ids.
+	bool bFieldFight = false;
 };
 
 UCLASS()
@@ -1415,6 +1419,7 @@ private:
 	bool bShots = false;
 	bool bFightAgain = true;
 	bool bReplacePawn = true;
+	bool bFieldFight = false;
 	bool bHoldLoad = false;
 	float ParryHold = 0.f;
 	bool bNoLock = false;
