@@ -17,6 +17,7 @@ Arrow opposite(Arrow a) {
 } // namespace
 
 std::optional<Arrow> StickFlick::update(float x, float y) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
     const float ax = std::fabs(x);
     const float ay = std::fabs(y);
     const float mag = ax > ay ? ax : ay;

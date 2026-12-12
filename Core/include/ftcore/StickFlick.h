@@ -9,6 +9,7 @@
 //  - The stick must be under `rearm` for a frame before the first flick, so a stick already held over
 //    when the combo begins fires nothing.
 //  - A flick straight to the opposite direction fires without a rest, so 125 ms alternations work.
+//  - A non-finite reading (NaN or infinity on either axis) is ignored, with no arrow and no state change.
 //
 // Limit: two opposite arrows at once (the jump pairs Left+Right and Up+Down) cannot be flicked
 // together; a diagonal serves no pair either, since each frame yields at most one arrow. Both presses

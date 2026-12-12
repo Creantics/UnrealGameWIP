@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <utility>
 
 using namespace ftcore;
@@ -10,6 +11,9 @@ using namespace ftcore;
 namespace {
 // Rests the stick for a frame so it is armed.
 void rest(StickFlick& f) { CHECK_FALSE(f.update(0.f, 0.f).has_value()); }
+
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+constexpr float kInf = std::numeric_limits<float>::infinity();
 } // namespace
 
 TEST_CASE("a flick fires on crossing 0.6 along the dominant axis") {
@@ -91,6 +95,34 @@ TEST_CASE("the stick must come to rest before the first flick") {
     CHECK_FALSE(f.update(0.f, 1.f).has_value());
     rest(f);
     CHECK(*f.update(0.f, 1.f) == Arrow::Up);
+}
+
+TEST_CASE("stick flick: an armed stick ignores non-finite readings and stays armed") {
+    StickFlick f;
+    rest(f);
+    CHECK_FALSE(f.update(0.f, kNaN).has_value());
+    CHECK_FALSE(f.update(kNaN, 0.f).has_value());
+    CHECK_FALSE(f.update(kInf, 0.f).has_value());
+    const auto a = f.update(0.7f, 0.f);
+    REQUIRE(a.has_value());
+    CHECK(*a == Arrow::Right);
+}
+
+TEST_CASE("stick flick: a held stick ignores a NaN reading and keeps its arrow") {
+    StickFlick f;
+    rest(f);
+    CHECK(*f.update(0.7f, 0.f) == Arrow::Right);
+    CHECK_FALSE(f.update(0.f, kNaN).has_value());
+    CHECK_FALSE(f.update(0.7f, 0.f).has_value()); // still held: no second fire
+    const auto a = f.update(-0.7f, 0.f);
+    REQUIRE(a.has_value());
+    CHECK(*a == Arrow::Left);
+}
+
+TEST_CASE("stick flick: a NaN reading on a fresh stick is not a rest") {
+    StickFlick f;
+    CHECK_FALSE(f.update(kNaN, 0.f).has_value());
+    CHECK_FALSE(f.update(0.7f, 0.f).has_value()); // still needs a rest
 }
 
 TEST_CASE("the update allocates nothing") {
