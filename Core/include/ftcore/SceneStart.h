@@ -56,6 +56,27 @@ inline StartFloor startFloorPick(double startZ, bool hit, double hitZ) {
     return f;
 }
 
+// The set-down's after-tick check: from the set-down it waits for one movement update of the lead (counted by
+// `moved`), or `wait` seconds for the fault, and is `due` at the host's first tick after either. While it waits no
+// movement input is given to the lead (`holdsMoveInput`), so the update it measures is the set-down's alone: the lead
+// stood where it was put, not a first step an autopilot pressed in the same frame. No allocation.
+struct StartFloorCheck {
+    double giveUpAt = -1.0; // time of the no-movement fault; below 0 when no check waits
+    int moves = 0;          // movement updates since the set-down
+
+    void begin(double now, double wait) noexcept {
+        giveUpAt = now + (wait > 0.0 ? wait : 0.0);
+        moves = 0;
+    }
+    void moved() noexcept {
+        if (waiting()) ++moves;
+    }
+    bool waiting() const noexcept { return giveUpAt >= 0.0; }
+    bool due(double now) const noexcept { return waiting() && (moves > 0 || now >= giveUpAt); }
+    bool holdsMoveInput() const noexcept { return waiting(); }
+    void end() noexcept { giveUpAt = -1.0; }
+};
+
 // "x,y,z,yaw" (four numbers, spaces allowed around each) as a plan start. False, `out` untouched, on anything else
 // (a missing or extra number, a non-finite one, |yaw| over 360). No allocation.
 FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);

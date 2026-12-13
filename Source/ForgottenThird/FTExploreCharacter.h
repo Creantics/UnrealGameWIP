@@ -484,6 +484,8 @@ private:
 	// swims on past the door; jump is still pressed, and the climb there is the way out.
 	ftcore::SwimGoal SwimGoal;
 	bool bSwimGoalAt = false;
+	bool bStartCheckHold = false;  // SetStartCheckHold
+	int32 StartCheckHeldInputs = 0; // movement inputs refused while it held
 	float PortraitMoveScale = 0.5f; // -ExplorePortraitMoveScale=<0..1> (1 runs)
 	bool bPortraitJump = false;   // -ExplorePortraitJump
 	double PortraitJumpAt = -10.0;
@@ -994,6 +996,19 @@ private:
 	float LeadGoTraceVerdictAt = -1.f;   // s after the press the try was judged
 
 public:
+	// The director's set-down check (ftcore::StartFloorCheck): while it waits the lead takes no movement input, the
+	// autopilot's or anyone's, so the movement update it measures is the set-down's alone. On, the input already asked
+	// this frame is dropped; off, the count of the inputs refused is returned.
+	void SetStartCheckHold(bool bHold)
+	{
+		if (bHold)
+		{
+			StartCheckHeldInputs = 0;
+			ConsumeMovementInputVector();
+		}
+		bStartCheckHold = bHold;
+	}
+	int32 GetStartCheckHeldInputs() const { return StartCheckHeldInputs; }
 	// The lead walks at a point (cm) from now on.
 	void BeginLeadGo(const FVector& To, bool bJumpWhenHeld);
 	void EndLeadGo()

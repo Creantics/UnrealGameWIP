@@ -199,6 +199,38 @@ TEST_CASE("world states: reading the story and testing boxes allocates nothing")
     CHECK(held == 300);
 }
 
+TEST_CASE("a scene start's after-tick check: it holds movement input from the set-down until it reads") {
+    const std::size_t before = ftcore_test::allocStats().count;
+    ftcore::StartFloorCheck c;
+    CHECK_FALSE(c.waiting());
+    CHECK_FALSE(c.holdsMoveInput()); // no set-down: the pilot moves freely
+    c.moved();                       // a movement update with no check waiting counts nothing
+    CHECK(c.moves == 0);
+    c.begin(34.9, 2.0);
+    CHECK(c.holdsMoveInput()); // from the set-down: no movement input, the pilot's included
+    CHECK_FALSE(c.due(34.9));  // the lead's movement has not ticked since
+    c.moved();                 // the one movement update after the set-down, made with no input
+    CHECK(c.moves == 1);
+    CHECK(c.holdsMoveInput()); // still held until the host's tick reads the line
+    CHECK(c.due(35.4));
+    c.end();
+    CHECK_FALSE(c.holdsMoveInput()); // read: the pilot moves on
+    CHECK_FALSE(c.due(35.4));
+    // No movement update in the wait: due at the fault's time, held until then.
+    c.begin(10.0, 2.0);
+    CHECK_FALSE(c.due(11.99));
+    CHECK(c.holdsMoveInput());
+    CHECK(c.due(12.0));
+    c.end();
+    // A new set-down starts its count again.
+    c.begin(20.0, 2.0);
+    c.moved();
+    c.begin(21.0, 2.0);
+    CHECK(c.moves == 0);
+    CHECK_FALSE(c.due(21.0));
+    CHECK(ftcore_test::allocStats().count == before);
+}
+
 TEST_CASE("a scene start's set-down: the floor under it within reach, none in reach, a start under its floor") {
     // Solhaven 110's shape: the start 0.70 m over its floor.
     const ftcore::StartFloor over = ftcore::startFloorPick(7.06, true, 6.36);

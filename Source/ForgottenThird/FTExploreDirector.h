@@ -59,6 +59,7 @@
 #include "ftcore/OptionalFight.h"
 #include "ftcore/Overworld.h"
 #include "ftcore/PartyTrail.h"
+#include "ftcore/SceneStart.h" // StartFloorCheck
 #include "ftcore/FieldPatrols.h"
 #include "ftcore/SetPieces.h"
 #include "ftcore/WorldChecks.h"
@@ -502,8 +503,9 @@ private:
 	// A scene start with no floor in reach found in the water: set down at its surface (cm), this set-down only.
 	bool bStartInWater = false;
 	double StartSurfaceCm = 0.0;
-	int32 StartFloorMoves = 0;          // movement updates since the set-down (the check runs at the first director tick after one)
-	double StartFloorGiveUpAt = -1.0;   // game time of the no-movement fault; -1 when no check is waiting
+	// The check's wait (movement updates since the set-down, the no-movement fault's time); while it waits the lead
+	// takes no movement input (AFTExploreCharacter::SetStartCheckHold).
+	ftcore::StartFloorCheck StartFloorWait;
 	double StartFloorCm = 0.0;
 	bool bDistrictsPinned = false;   // the layout's districts stand at DistrictCentres / DistrictSpawns
 	double FloorLogAt = -1.0;        // game time to log where the lead's feet stand against the floor; -1 when done

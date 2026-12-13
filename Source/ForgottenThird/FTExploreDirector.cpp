@@ -378,6 +378,7 @@ void AFTExploreDirector::EndPlay(const EEndPlayReason::Type Reason)
 	if (AFTExploreCharacter* Lead = StartFloorLead.Get())
 	{
 		Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+		Lead->SetStartCheckHold(false);
 	}
 	Super::EndPlay(Reason);
 }
@@ -385,7 +386,7 @@ void AFTExploreDirector::EndPlay(const EEndPlayReason::Type Reason)
 void AFTExploreDirector::OnStartSetDownMoved(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
 {
 	// Counted here, checked at the director's next tick (Tick), so the check sees the lead after one whole movement update.
-	++StartFloorMoves;
+	StartFloorWait.moved();
 }
 
 void AFTExploreDirector::FindSpots()
@@ -2406,14 +2407,15 @@ void AFTExploreDirector::OpenBattle()
 
 void AFTExploreDirector::EndStartCheckForFight()
 {
-	if (StartFloorGiveUpAt < 0.0)
+	if (!StartFloorWait.waiting())
 	{
 		return;
 	}
-	StartFloorGiveUpAt = -1.0;
+	StartFloorWait.end();
 	if (AFTExploreCharacter* Lead = StartFloorLead.Get())
 	{
 		Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+		Lead->SetStartCheckHold(false);
 	}
 	StartFloorLead.Reset();
 	UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: the set-down went straight into a fight; the feet are not measured."), *WorldId,
@@ -2490,12 +2492,14 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 				if (AFTExploreCharacter* Prev = StartFloorLead.Get())
 				{
 					Prev->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+					Prev->SetStartCheckHold(false);
 				}
 				StartFloorLead = Player;
-				StartFloorMoves = 0;
-				StartFloorGiveUpAt = GetWorld()->GetTimeSeconds() + 2.0;
+				StartFloorWait.begin(GetWorld()->GetTimeSeconds(), 2.0);
 				StartFloorCm = Pick.feet * 100.0;
 				Player->OnCharacterMovementUpdated.AddUniqueDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+				// No movement input until the check has read (the autopilot's first steps would be measured as the set-down's).
+				Player->SetStartCheckHold(true);
 				bStartSetDown = true;
 			}
 			else
@@ -2546,18 +2550,21 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			FloorLogAt = GetWorld()->GetTimeSeconds() + 1.0;
 		}
 	}
-	if (StartFloorGiveUpAt >= 0.0 && (StartFloorMoves > 0 || GetWorld()->GetTimeSeconds() >= StartFloorGiveUpAt))
+	if (StartFloorWait.due(GetWorld()->GetTimeSeconds()))
 	{
 		// The set-down held: at the director's first tick after the lead's movement ticked once since it, the movement's mode
 		// and the feet against the floor the trace found (on the floor and near 0 when it lands; falling when it drops).
-		StartFloorGiveUpAt = -1.0;
+		StartFloorWait.end();
 		AFTExploreCharacter* Lead = StartFloorLead.Get();
 		if (Lead)
 		{
 			Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+			Lead->SetStartCheckHold(false);
+			UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: the lead took no movement input until this check (%d refused)."),
+				*WorldId, *WorldSpawnScene, Lead->GetStartCheckHeldInputs());
 		}
 		StartFloorLead.Reset();
-		if (Lead && StartFloorMoves > 0)
+		if (Lead && StartFloorWait.moves > 0)
 		{
 			// The lead bound at the set-down (not whoever the player is now).
 			const UCharacterMovementComponent* Move = Lead->GetCharacterMovement();
@@ -2565,7 +2572,7 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 				: Move->IsSwimming() ? TEXT("swimming") : Move->IsFlying() ? TEXT("flying") : TEXT("in another movement mode");
 			const double FeetCm = Lead->GetActorLocation().Z - Lead->GetSimpleCollisionHalfHeight();
 			UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: after the lead's first movement tick (%d since the set-down), %s, the feet %.2f m over the floor found."),
-				*WorldId, *WorldSpawnScene, StartFloorMoves, Mode, (FeetCm - StartFloorCm) / 100.0);
+				*WorldId, *WorldSpawnScene, StartFloorWait.moves, Mode, (FeetCm - StartFloorCm) / 100.0);
 		}
 		else
 		{

@@ -7283,6 +7283,11 @@ bool AFTExploreCharacter::TryWaterClimb()
 
 void AFTExploreCharacter::AddMovementInput(FVector WorldDirection, float ScaleValue, bool bForce)
 {
+	if (bStartCheckHold)
+	{
+		++StartCheckHeldInputs;
+		return;
+	}
 	if (PulseEvery > 0.f && PulseTimer > PulseEvery)
 	{
 		return;
