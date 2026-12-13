@@ -2675,6 +2675,530 @@ FORCENOINLINE bool ApplyGroundCut(const ftcore::GreyRooms& RoomsBuilt, const std
 	}
 	return true;
 }
+
+// With -World: a district's plaza and spawn as the build places them (Main's own table of them, and RunLoadCheck's).
+struct FDistrictPlace
+{
+	double CentreX = 0.0, CentreY = 0.0, Floor = 0.0; // plan frame, m
+	double SpawnX = 0.0, SpawnY = 0.0, SpawnFloor = 0.0;
+	int32 OnBox = -1;  // the box the spawn stands on, or -1 for the ground
+	int32 Inside = -1; // a box (or with bInsideWall, a wall) the lead would stand inside at the spawn
+	bool bInsideWall = false;
+	ftcore::MassingFooting Footing; // how far the floor steps within the lead's reach of the spawn
+	double RuleX = 0.0, RuleY = 0.0; // the generator's spawn (spawnFor), plan frame
+	int32 SpawnBox = INDEX_NONE;     // the row's spawn_box: the spawn is a temporary placement outside it
+};
+
+// With -Load: the saved map in an editor world of its own, with the navmesh saved with it, which is the one the game
+// walks. The world is destroyed unsaved; the map's file isn't written. Only a map saved without navmesh tiles has
+// them built, in memory.
+// Kept out of Main, whose size is at the compiler's limit for optimizing (C4883); Main returns what it returns.
+FORCENOINLINE int32 RunLoadCheck(const FString& Params, const FString& MapPath, const FString& File, const FString& TourFile,
+	const FString& CoverageFile, const ftcore::NavDumpBox& NavDumpBox, const bool bNavDump, const uint32 ReachNodes, const double Side,
+	const bool bSea, const bool bStrict, const double (&Entry)[3], const TArray<FGoal>& Goals, const std::vector<ftcore::TourStop>& TourStops,
+	const std::vector<ftcore::CoveragePoint>& CoveragePoints, const std::vector<ftcore::MassingBox>& Solids, const int32 Counted,
+	const TArray<FDistrictPlace>& Places, const int32 FootingHeld, const FString& FootingLine, const FVector& EntryAt,
+	const TArray<FCoverageProbe>& CoverageProbes)
+{
+	if (!IFileManager::Get().FileExists(*File))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: there is no %s."), *File);
+		return 1;
+	}
+	UWorld::InitializationValues Init;
+	Init.RequiresHitProxies(false)
+		.ShouldSimulatePhysics(false)
+		.EnableTraceCollision(false)
+		.CreateNavigation(true)
+		.CreateAISystem(false)
+		.AllowAudioPlayback(false)
+		.CreatePhysicsScene(true);
+	FScopedEditorWorld Loaded(FStringView(MapPath), Init);
+	UWorld* World = Loaded.GetWorld();
+	if (!World)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: couldn't load %s."), *MapPath);
+		return 1;
+	}
+	// -BlockerNav: the blockers as saved, read before the navigation system gathers them; -BlockerFill first sets them to
+	// rasterize as filled columns (what the Blocker kind now sets), so one saved map gives both navmeshes side by side.
+	const bool bBlockerNav = FParse::Param(*Params, TEXT("BlockerNav"));
+	const bool bBlockerFill = FParse::Param(*Params, TEXT("BlockerFill"));
+	int32 BlockerComps = 0;
+	const std::vector<ftcore::MassingBox> SavedBoxes =
+		bBlockerNav ? SavedBlockers(*World, Side, bBlockerFill, BlockerComps) : std::vector<ftcore::MassingBox>();
+	FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	ARecastNavMesh* NavMesh = Nav ? Cast<ARecastNavMesh>(Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) : nullptr;
+	const bool bRegistered = NavMesh != nullptr;
+	for (TActorIterator<ARecastNavMesh> It(World); It && !NavMesh; ++It)
+	{
+		NavMesh = *It;
+	}
+	if (!Nav || !NavMesh)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: %s has no navigation system or no navmesh."), *MapPath);
+		return 1;
+	}
+	const int32 Tiles = NavMesh->GetNavMeshTilesCount();
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: loaded %s, not to be saved; its navmesh (%s) has %d tiles."), *MapPath,
+		bRegistered ? TEXT("the navigation system's own") : TEXT("found among the actors"), Tiles);
+	LogNavAgent(NavMesh, TEXT("-Load"));
+	if (bBlockerNav)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -BlockerNav: %d blockers in %d components, %s; the navmesh is rebuilt "
+			"in memory, not saved."), static_cast<int32>(SavedBoxes.size()), BlockerComps,
+			bBlockerFill ? TEXT("set to rasterize as filled columns") : TEXT("as saved"));
+		Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
+		const double BuildStart = FPlatformTime::Seconds();
+		Nav->Build();
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -BlockerNav: navmesh rebuilt in %.0f s, %d tiles."),
+			FPlatformTime::Seconds() - BuildStart, NavMesh->GetNavMeshTilesCount());
+		return CheckBlockerNav(*Nav, *NavMesh, Side, SavedBoxes);
+	}
+	if (Tiles == 0)
+	{
+		Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
+		Nav->Build();
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the saved map has no navmesh tiles; built %d in memory, not saved."),
+			NavMesh->GetNavMeshTilesCount());
+	}
+
+	// The spawns the tour walks to are the director's, saved with the map; the check walks the plan's, worked out
+	// above. They should be the same points.
+	const AFTExploreDirector* Director = nullptr;
+	for (TActorIterator<AFTExploreDirector> It(World); It && !Director; ++It)
+	{
+		Director = *It;
+	}
+	if (!Places.IsEmpty())
+	{
+		double Worst = 0.0;
+		const int32 Saved = Director ? Director->DistrictSpawns.Num() : 0;
+		for (int32 D = 0; D < FMath::Min(Saved, Places.Num()); ++D)
+		{
+			const FVector Plan = Cm(ftcore::massingEnginePoint(Side, Places[D].SpawnX, Places[D].SpawnY, Places[D].SpawnFloor));
+			Worst = FMath::Max(Worst, FVector::Dist(Plan, Director->DistrictSpawns[D]) / 100.0);
+		}
+		if (Saved == Places.Num() && Worst <= 1.0)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: the map's director has the plan's %d district spawns, the "
+				"furthest %.2f m from the plan's."), Saved, Worst);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the map's director has %d district spawns, the plan %d; the "
+				"furthest is %.2f m from the plan's, so the check doesn't walk to the spawns the tour walks to."), Saved, Places.Num(), Worst);
+		}
+	}
+	// The tour's stops are the director's too, saved with the map; -Load doesn't change them.
+	if (!TourFile.IsEmpty())
+	{
+		const int32 SavedStops = Director ? Director->TourStopIds.Num() : 0;
+		if (SavedStops == static_cast<int32>(TourStops.size()))
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: the map's director has the table's %d tour stops."), SavedStops);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the map's director has %d tour stops, the table %d; build the map "
+				"again with -Tour for the tour to walk the table's."), SavedStops, static_cast<int32>(TourStops.size()));
+		}
+	}
+
+	FReachTally GoalTally, SpawnTally;
+	FNavLocation From;
+	if (!Nav->ProjectPointToNavigation(EntryAt, From, kNavProjectExtent, NavMesh))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: the entry (%.1f, %.1f, %.1f) is not on the navmesh."), Entry[0], Entry[1],
+			Entry[2]);
+	}
+	else
+	{
+		const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh, ReachNodes);
+		// Any off-mesh link may run one way, and then no reverse answer is read.
+		const int32 MeshLinks = OffMeshLinkCount(*NavMesh);
+		const bool bOneWayLinks = MeshLinks != 0;
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach: the navmesh has %d off-mesh links%s."), MeshLinks,
+			bOneWayLinks ? TEXT(" (or is not Recast): a goal asked back from itself stays undecided") : TEXT("; every walk runs both ways"));
+		for (const FGoal& Goal : Goals)
+		{
+			// A held goal is listed apart (logged with the table), never walked or counted.
+			if (Goal.HeldAt == INDEX_NONE)
+			{
+				WalkFromEntry(*Nav, *NavMesh, Filter, From, Side, TEXT("goal ") + Goal.Id, Goal.X, Goal.Y, Goal.Z, GoalTally, bOneWayLinks);
+			}
+		}
+		for (int32 D = 0; D < Places.Num(); ++D)
+		{
+			const FDistrictPlace& Place = Places[D];
+			WalkFromEntry(*Nav, *NavMesh, Filter, From, Side, FString::Printf(TEXT("district %d's spawn"), D), Place.SpawnX, Place.SpawnY,
+				Place.SpawnFloor, SpawnTally, bOneWayLinks);
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
+		*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
+	// The reverse's summary, a line of its own after the reach line.
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach both ways: %s; %s."), *AskedLine(TEXT("goals"), GoalTally),
+		*AskedLine(TEXT("district spawns"), SpawnTally));
+	// -NavDump on -Load: the saved map's polys in its box, after the reach, as the build branch prints
+	// them (it judges nothing). From the entry, with the reach check's budget.
+	if (bNavDump)
+	{
+		FNavLocation DumpFrom;
+		const bool bDumpFrom = Nav->ProjectPointToNavigation(EntryAt, DumpFrom, kNavProjectExtent, NavMesh);
+		FSharedNavQueryFilter DumpFilter = NavMesh->GetDefaultQueryFilter()->GetCopy();
+		DumpFilter->SetMaxSearchNodes(ReachNodes);
+		LogNavDump(*Nav, *NavMesh, DumpFilter, bDumpFrom ? &DumpFrom : nullptr, Side, NavDumpBox);
+	}
+	// The sea for the coverage check: -Sea=<x> when given (the plane stands at the datum), else the saved director's.
+	const bool bSavedSea = !bSea && Director && Director->bHasSeaLevel;
+	const double LoadSeaLevel = bSea ? 0.0 : bSavedSea ? static_cast<double>(Director->SeaLevel) / 100.0 : ftcore::kNoSea;
+	const TCHAR* const LoadSeaFrom = bSea ? TEXT("-Sea") : TEXT("the saved director");
+	const int32 LoadCoverageFails = CoverageFile.IsEmpty()
+		? 0
+		: CheckCoverage(*Nav, *NavMesh, Side, EntryAt, CoveragePoints, CoverageProbes, Solids, bSea || bSavedSea, LoadSeaLevel, LoadSeaFrom);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: %s checked, not saved: goals reached %d of %d, district spawns reached %d of %d."),
+		*MapPath, GoalTally.Reached, Counted, SpawnTally.Reached, Places.Num());
+	const bool bLoadShort =
+		GoalTally.Reached < Counted || SpawnTally.Reached < Places.Num() || FootingHeld < Places.Num() || LoadCoverageFails > 0;
+	return bStrict && bLoadShort ? 1 : 0;
+}
+
+// The water rows on the director or the water holder: the canal and sea bodies, their ways out, the swim strips and cell
+// nulls with their probes, and the swim-out prints. Kept out of Main, whose size is at the compiler's limit for optimizing (C4883).
+FORCENOINLINE void WriteWaterRows(const FString& Params, const double Side, const double SeaWest, const bool bSea,
+	const std::vector<ftcore::RoadBuild>& RoadBuilds, const FHeightField& Field, const std::vector<ftcore::MassingBox>& Boxes,
+	AFTExploreDirector* Director, AFTWaterHolder* WaterHolder, TArray<FSwimCellProbe>& SwimCellProbes, TArray<FString>& SwimCellRows)
+{
+	AActor& WaterActor = Director ? static_cast<AActor&>(*Director) : static_cast<AActor&>(*WaterHolder);
+	TArray<FFTWaterBodyRow>& WaterBodies = Director ? Director->WaterBodies : WaterHolder->WaterBodies;
+	TArray<FFTWaterExitRow>& WaterExits = Director ? Director->WaterExits : WaterHolder->WaterExits;
+	// The water the lead wades and swims in and the view dips under (FTWaterSubsystem.h): each canal row's surface
+	// and the sea, taken to the engine's frame.
+	WaterBodies.Reset();
+	WaterExits.Reset();
+	int32 ExitsDropped = 0;
+	TArray<ftcore::WaterBody> PlanBodies; // the same bodies in the plan frame, for the swim-out print
+	for (const ftcore::RoadBuild& RoadBuilt : RoadBuilds)
+	{
+		for (const ftcore::RoadWater& Canal : RoadBuilt.waters)
+		{
+			const ftcore::WaterBody PlanBody = ftcore::waterBodyFromCanal(Canal);
+			WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(PlanBody, static_cast<float>(Side))));
+			PlanBodies.Add(PlanBody);
+			// No walk path under swim-depth water: keyed on this body's one level, the
+			// director's (as the game's water is today; no story-state water file is read by the build).
+			ftcore::WaterSwimStrip Strip;
+			if (ftcore::waterSwimStrip(PlanBody, ftcore::kWaterSwimDepth, Strip))
+			{
+				AddSwimNull(WaterActor, PlanBody, Strip, Side, ftcore::kWaterSwimDepth);
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %s: level %.2f (the director's, one per body); walk mesh nulled "
+					"where the bed lies over %.2f m under it: %.2f m in from each long wall, %.2f by %.2f m, bed %.2f."), *Utf8(Canal.id),
+					PlanBody.level, ftcore::kWaterSwimDepth, Strip.fromWall, 2.f * Strip.halfAcross, 2.f * Strip.halfAlong, PlanBody.bed);
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %s: level %.2f; no bed over %.2f m under it, nothing nulled."),
+					*Utf8(Canal.id), PlanBody.level, ftcore::kWaterSwimDepth);
+			}
+		}
+		for (const ftcore::RoadWaterExit& Exit : RoadBuilt.exits)
+		{
+			if (WaterExits.Num() < static_cast<int32>(ftcore::kWaterMaxExits))
+			{
+				WaterExits.Add(FFTWaterExitRow::From(ftcore::waterExitToEngine(ftcore::waterExitFromRoad(Exit), static_cast<float>(Side))));
+			}
+			else
+			{
+				++ExitsDropped;
+			}
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %d of %d ways out kept for the swim (canals)."), WaterExits.Num(),
+		static_cast<int32>(ftcore::kWaterMaxExits));
+	if (ExitsDropped > 0)
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: %d ways out of the canals past ftcore::kWaterMaxExits (%d) dropped."), ExitsDropped,
+			static_cast<int32>(ftcore::kWaterMaxExits));
+	}
+	if (bSea)
+	{
+		// -SeaSwimEdge=<x> (plan m; off by default): the sea's swimming water starts at x (the quay's face) instead
+		// of -Sea='s edge, which runs on under the quay and its buildings; its buoy line stays where it was.
+		double SwimEdge = SeaWest;
+		if (FParse::Value(*Params, TEXT("SeaSwimEdge="), SwimEdge) && SwimEdge > SeaWest)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: the sea is swum from x %.1f, %.1f m out from its edge (-SeaSwimEdge)."),
+				SwimEdge, SwimEdge - SeaWest);
+		}
+		ftcore::WaterBody Sea = ftcore::waterSeaSwimEdge(static_cast<float>(SeaWest), static_cast<float>(SwimEdge), 0.f, static_cast<float>(-kSeaBedDeepest));
+		// The free swim's dive area, in the plan frame (waterBodyToEngine turns it over with the rest).
+		FString DiveText;
+		const bool bDiveGiven = FParse::Value(*Params, TEXT("SeaDive="), DiveText);
+		if (!(bDiveGiven && DiveText.Equals(TEXT("none"), ESearchCase::IgnoreCase)))
+		{
+			double Box[4] = {SeaWest, kSeaDiveSouthY, SeaWest + ftcore::kWaterBuoyLine, kSeaDiveNorthY};
+			if (bDiveGiven)
+			{
+				TArray<FString> Parts;
+				DiveText.ParseIntoArray(Parts, TEXT(","));
+				if (Parts.Num() == 4)
+				{
+					for (int32 I = 0; I < 4; ++I)
+					{
+						Box[I] = FCString::Atod(*Parts[I]);
+					}
+				}
+				else
+				{
+					UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -SeaDive=%s is not X0,Y0,X1,Y1: the wall basin is used."), *DiveText);
+				}
+			}
+			Sea.swimDeep = true;
+			Sea.hasDiveArea = true;
+			Sea.diveMin = {static_cast<float>(FMath::Min(Box[0], Box[2])), static_cast<float>(FMath::Min(Box[1], Box[3]))};
+			Sea.diveMax = {static_cast<float>(FMath::Max(Box[0], Box[2])), static_cast<float>(FMath::Max(Box[1], Box[3]))};
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: the sea is dived in x %.0f..%.0f, y %.0f..%.0f (plan)."),
+				Sea.diveMin.x, Sea.diveMax.x, Sea.diveMin.y, Sea.diveMax.y);
+		}
+		WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(Sea, static_cast<float>(Side))));
+		PlanBodies.Add(Sea);
+	}
+	// Grey water rows as director bodies (cut cell by cell): each built row of kind "water" a box body
+	// (ftcore::waterBodyFromRow) with one level, the row's top; each cell under it holds water, its bed the ground in that
+	// cell (the game reads the column from the ground under the lead; the body's own flat bed, the lowest ground read, is
+	// only where no ground is given). The walk mesh goes cell by cell (ftcore::waterCellRuns, the height field's own
+	// spacing a cell) where the ground lies over kWaterSwimDepth under the level, never by the footprint's highest ground.
+	// Past kWaterMaxBodies the game refuses a body, so none is added past it.
+	int32 RowBodies = 0;
+	int32 RowBodiesDropped = 0;
+	int32 RowSwimCells = 0;
+	int32 RowRuns = 0;
+	const ftcore::MassingGround CellGround{Field.Grid.GetData(), static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY),
+		Field.Spacing, Field.OriginX, Field.OriginY};
+	const float CellSide = static_cast<float>(Field.Spacing);
+	TArray<ftcore::WaterCellRun> CellRuns;
+	for (const ftcore::MassingBox& Row : Boxes)
+	{
+		const ftcore::MassingRole Role = ftcore::massingRole(Row);
+		if (Row.kind != "water" || !ftcore::massingBuilt(Role) || Role == ftcore::MassingRole::Wall)
+		{
+			continue;
+		}
+		if (WaterBodies.Num() >= static_cast<int32>(ftcore::kWaterMaxBodies))
+		{
+			++RowBodiesDropped;
+			continue;
+		}
+		// Room for every cell's run (a run is at least one cell), so none is dropped.
+		const int64 RowCellCount = Field.Spacing > 0.0
+			? static_cast<int64>(FMath::CeilToDouble(Row.sx / Field.Spacing)) * static_cast<int64>(FMath::CeilToDouble(Row.sy / Field.Spacing))
+			: 1;
+		CellRuns.SetNumUninitialized(static_cast<int32>(FMath::Clamp<int64>(RowCellCount, 1, MAX_int32)), EAllowShrinking::No);
+		ftcore::WaterCellStats Cut;
+		const size_t Written = ftcore::waterCellRuns(Row, CellGround, ftcore::kWaterSwimDepth, CellSide, CellRuns.GetData(),
+			static_cast<size_t>(CellRuns.Num()), Cut);
+		const ftcore::WaterBody PlanBody = ftcore::waterBodyFromRow(Row, FMath::Min(Cut.groundMin, static_cast<float>(Row.z1)));
+		WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(PlanBody, static_cast<float>(Side))));
+		PlanBodies.Add(PlanBody);
+		++RowBodies;
+		const int32 ProbeRow = Written > 0 ? SwimCellRows.Add(Utf8(Row.id)) : INDEX_NONE;
+		for (size_t R = 0; R < Written; ++R)
+		{
+			AddCellNull(WaterActor, Row, CellRuns[static_cast<int32>(R)], Side, ftcore::kWaterSwimDepth);
+			AddCellProbes(Row, CellRuns[static_cast<int32>(R)], CellSide, CellGround, Side, ProbeRow, SwimCellProbes);
+		}
+		RowSwimCells += static_cast<int32>(Cut.swimCells);
+		RowRuns += static_cast<int32>(Written);
+		if (Cut.swimCells > 0)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: level %.2f (the director's, one per body); %d cells of %.2f m, "
+				"the ground %.2f to %.2f; walk mesh nulled over %d cells whose ground lies over %.2f m under the level, in %d runs."), *Utf8(Row.id),
+				PlanBody.level, static_cast<int32>(Cut.cells), CellSide, Cut.groundMin, Cut.groundMax, static_cast<int32>(Cut.swimCells),
+				ftcore::kWaterSwimDepth, static_cast<int32>(Written));
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: level %.2f; %d cells of %.2f m, the ground %.2f to %.2f; no cell "
+				"over %.2f m under it, nothing nulled."), *Utf8(Row.id), PlanBody.level, static_cast<int32>(Cut.cells), CellSide, Cut.groundMin,
+				Cut.groundMax, ftcore::kWaterSwimDepth);
+		}
+		if (Cut.runsDropped > 0)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: water: row %s: %d runs of swim cells past the buffer, not nulled."), *Utf8(Row.id),
+				static_cast<int32>(Cut.runsDropped));
+		}
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d grey water rows on the director as bodies."), RowBodies);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: grey water rows: %d swim cells nulled in %d runs."), RowSwimCells, RowRuns);
+	if (RowBodiesDropped > 0)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: water: %d grey water rows dropped: the director holds %d bodies at most."),
+			RowBodiesDropped, static_cast<int32>(ftcore::kWaterMaxBodies));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d bodies on the director (%s; buoy line %.0f m out)."), WaterBodies.Num(),
+		bSea ? TEXT("canal rows and the sea") : TEXT("canal rows"), ftcore::kWaterBuoyLine);
+	// The swim-out print, a world check that judges nothing: each table row, and each canal
+	// flight's step (the road net's canal_steps pieces), at a body's water (its footprint within the capsule's
+	// radius of the water) whose top lies between a swimmer's feet and the surface, by the rule: step-out from
+	// kWaterSwimDraft to kWaterSwimDraft - the lead's step under the surface, too high over that. The step is the lead's
+	// own 45 cm (the movement component's default; the game sets none).
+	constexpr float kLeadStepM = 0.45f;
+	constexpr float kRowReachM = 0.35f;
+	for (const ftcore::WaterBody& Body : PlanBodies)
+	{
+		int32 Counts[3] = {0, 0, 0};
+		int32 Printed = 0;
+		int32 ClimbOut = 0, OverHigh = 0, OverStep = 0, ClimbPrinted = 0; // tops over the surface
+		int32 Steps = 0;
+		// A canal's flights stand on its shelf (WaterBody::shelfBed, waterBodyFromCanal: the canal's z - depth),
+		// and a swimmer there stands on it: the feet are the higher of the draft's and the shelf. Other water: the draft.
+		const float FloorUnder = Body.kind == ftcore::WaterKind::Canal ? Body.shelfBed : -std::numeric_limits<float>::infinity();
+		const float Feet = ftcore::waterStepOutFeet(Body.level, FloorUnder);
+		auto Judge = [&](const ftcore::MassingBox& Row, const TCHAR* What)
+		{
+			// Every height test here is on whole centimetres (ftcore::waterCm), as the rules' own compare.
+			const float Top = static_cast<float>(Row.z1);
+			const long TopCm = ftcore::waterCm(Top);
+			const long LevelCm = ftcore::waterCm(Body.level);
+			if (TopCm > LevelCm)
+			{
+				// A top over the surface, by the game's own climb (ftcore::kWaterClimbReachCm, kWaterClimbTopMostCm:
+				// TryWaterClimb's figures): within the climb's reach of the water, with a face the climb's wall trace meets, 10 cm
+				// over the surface (FTExploreCharacter.cpp TryWaterClimb), so a deck that spans over the water higher up is no
+				// climb. A top over the climb's height is counted too high, not skipped. Counted and printed apart
+				// from the step-out rule's tops below; the old summary line keeps its own meaning, and a top over the surface
+				// that is still a step from a shelf counts on the new line only.
+				if (ftcore::waterCm(static_cast<float>(Row.z0)) > LevelCm + 10
+					|| !ftcore::waterRowTouches(Body, Row, static_cast<float>(ftcore::kWaterClimbReachCm * 0.01)))
+				{
+					return;
+				}
+				const ftcore::WaterExitClass Way = ftcore::waterExitClassOf(Body.level, Top, kLeadStepM, FloorUnder);
+				if (Way == ftcore::WaterExitClass::StepOut) { ++OverStep; }
+				else { ++(Way == ftcore::WaterExitClass::ClimbOut ? ClimbOut : OverHigh); }
+				if (ClimbPrinted < 200)
+				{
+					++ClimbPrinted;
+					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %s %s top %.2f, %.2f over the feet: %s."),
+						ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, What, *Utf8(Row.id), Top, Top - Feet,
+						ANSI_TO_TCHAR(ftcore::waterExitClassName(Way)));
+				}
+				return;
+			}
+			if (TopCm < ftcore::waterCm(Feet) || !ftcore::waterRowTouches(Body, Row, kRowReachM))
+			{
+				return;
+			}
+			const ftcore::WaterStepOut Class = ftcore::waterStepOutOf(Body.level, Top, kLeadStepM, FloorUnder);
+			++Counts[static_cast<int32>(Class)];
+			if (Printed < 200)
+			{
+				++Printed;
+				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %s %s top %.2f, %.2f over the feet: %s."),
+					ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, What, *Utf8(Row.id), Top, Top - Feet,
+					ANSI_TO_TCHAR(ftcore::waterStepOutName(Class)));
+			}
+		};
+		for (const ftcore::MassingBox& Row : Boxes)
+		{
+			// Only rows that are built and stood on: not the water, a route or a skiff row, not a zone or a hidden row.
+			const ftcore::MassingRole Role = ftcore::massingRole(Row);
+			if (!ftcore::massingBuilt(Role) || Role == ftcore::MassingRole::Wall || Row.kind == "water" || Row.kind == "route" || Row.kind == "skiff")
+			{
+				continue;
+			}
+			Judge(Row, TEXT("row"));
+		}
+		for (const ftcore::RoadBuild& RoadBuilt : RoadBuilds)
+		{
+			for (const ftcore::RoadSolid& Solid : RoadBuilt.solids)
+			{
+				if (Solid.box.kind == "canal_steps")
+				{
+					++Steps;
+					Judge(Solid.box, TEXT("canal step"));
+				}
+			}
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %d step-out, %d too high (feet %.2f, step %.2f; "
+			"%d printed; %d canal steps read)."), ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, Counts[1], Counts[2], Feet, kLeadStepM,
+			Printed, Steps);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: tops over the surface: %d climb-out, %d too high, "
+			"%d step-out from the shelf (the game's own climb: within %.2f m over the feet, %.2f m of the water, a face from %.2f m; %d printed)."),
+			ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, ClimbOut, OverHigh, OverStep, ftcore::kWaterClimbTopMostCm * 0.01,
+			ftcore::kWaterClimbReachCm * 0.01, Body.level + 0.10, ClimbPrinted);
+	}
+}
+
+// The navmesh's water prints, once it is built: each way out of the water on the walk mesh, then the swim cells off it.
+// Kept out of Main, whose size is at the compiler's limit for optimizing (C4883).
+FORCENOINLINE void LogWaterOnNav(UWorld* World, UNavigationSystemV1* Nav, const ANavigationData* NavData,
+	const TArray<FSwimCellProbe>& SwimCellProbes, const TArray<FString>& SwimCellRows)
+{
+// The swim strip's second print: each way out of the water still stands on the walk mesh once the swim strips are
+// nulled, a ladder's top and a flight's top alike, read within the walk check's own projected-outcome limits
+// (0.60 m across, 0.75 m vertical).
+if (NavData)
+{
+	// A director's ways out, and a water holder's.
+	TArray<const TArray<FFTWaterExitRow>*> ExitSets;
+	for (TActorIterator<AFTExploreDirector> It(World); It; ++It)
+	{
+		ExitSets.Add(&It->WaterExits);
+	}
+	for (TActorIterator<AFTWaterHolder> It(World); It; ++It)
+	{
+		ExitSets.Add(&It->WaterExits);
+	}
+	for (const TArray<FFTWaterExitRow>* Exits : ExitSets)
+	{
+		int32 OnMesh = 0;
+		for (const FFTWaterExitRow& Row : *Exits)
+		{
+			const ftcore::WaterExit Exit = Row.ToExit();
+			const FVector TopAt(Exit.top.x * 100.0, Exit.top.y * 100.0, Exit.topZ * 100.0);
+			FNavLocation OnNav;
+			const bool bOn = Nav->ProjectPointToNavigation(TopAt, OnNav, FVector(60.0, 60.0, 75.0), NavData);
+			OnMesh += bOn ? 1 : 0;
+			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: way out (%s) top (%.2f, %.2f, %.2f): %s."),
+				Exit.kind == ftcore::WaterExitKind::Ladder ? TEXT("ladder") : TEXT("steps"), Exit.top.x, Exit.top.y, Exit.topZ,
+				bOn ? TEXT("on the walk mesh") : TEXT("OFF the walk mesh"));
+		}
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d of %d ways out stand on the walk mesh."), OnMesh, Exits->Num());
+	}
+}
+// The cell nulls' proof: every print above counts nulls added, and would read the same if none removed
+// any walk mesh. Each swim cell's centre, projected to the walk mesh at its ground (0.25 m across, 0.75 m vertical,
+// so a wade cell's mesh beside it or a deck over it isn't read): the want is none on it, per row and in total.
+if (NavData && SwimCellProbes.Num() > 0)
+{
+	TArray<int32> OnByRow;
+	TArray<int32> AllByRow;
+	OnByRow.Init(0, SwimCellRows.Num());
+	AllByRow.Init(0, SwimCellRows.Num());
+	int32 OnTotal = 0;
+	for (const FSwimCellProbe& Probe : SwimCellProbes)
+	{
+		FNavLocation OnNav;
+		const bool bOn = Nav->ProjectPointToNavigation(Probe.At, OnNav, FVector(25.0, 25.0, 75.0), NavData);
+		OnTotal += bOn ? 1 : 0;
+		if (SwimCellRows.IsValidIndex(Probe.Row))
+		{
+			OnByRow[Probe.Row] += bOn ? 1 : 0;
+			++AllByRow[Probe.Row];
+		}
+	}
+	for (int32 R = 0; R < SwimCellRows.Num(); ++R)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: %d of %d swim cell centres on the walk mesh (want 0)."),
+			*SwimCellRows[R], OnByRow[R], AllByRow[R]);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d of %d swim cell centres on the walk mesh after the build (want 0)."),
+		OnTotal, SwimCellProbes.Num());
+}
+}
 } // namespace
 #endif // WITH_EDITOR
 
@@ -3538,17 +4062,6 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	// With -World: the world's districts where the plan puts them. The goals table's rows D0, D1, ... are their plazas'
 	// centres and floors; each spawn is the row's spawn_x, spawn_y or else the generator's rule (spawnFor), set down on
 	// the highest deck or landing within kSpawnStepUp, and the lot is pinned here as the director pins it at run time.
-	struct FDistrictPlace
-	{
-		double CentreX = 0.0, CentreY = 0.0, Floor = 0.0; // plan frame, m
-		double SpawnX = 0.0, SpawnY = 0.0, SpawnFloor = 0.0;
-		int32 OnBox = -1;  // the box the spawn stands on, or -1 for the ground
-		int32 Inside = -1; // a box (or with bInsideWall, a wall) the lead would stand inside at the spawn
-		bool bInsideWall = false;
-		ftcore::MassingFooting Footing; // how far the floor steps within the lead's reach of the spawn
-		double RuleX = 0.0, RuleY = 0.0; // the generator's spawn (spawnFor), plan frame
-		int32 SpawnBox = INDEX_NONE;     // the row's spawn_box: the spawn is a temporary placement outside it
-	};
 	TArray<FDistrictPlace> Places;
 	int32 FootingHeld = 0; // district spawns whose footing is within ftcore::kMassingFootingTolerance
 	FString FootingLine;   // the reach summary's count of them
@@ -3759,174 +4272,11 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		}
 	}
 
-	// With -Load: the saved map in an editor world of its own, with the navmesh saved with it, which is the one the game
-	// walks. The world is destroyed unsaved; the map's file isn't written. Only a map saved without navmesh tiles has
-	// them built, in memory.
+	// With -Load: the saved map checked in an editor world of its own, unsaved (RunLoadCheck); the run ends there.
 	if (bLoad)
 	{
-		if (!IFileManager::Get().FileExists(*File))
-		{
-			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: there is no %s."), *File);
-			return 1;
-		}
-		UWorld::InitializationValues Init;
-		Init.RequiresHitProxies(false)
-			.ShouldSimulatePhysics(false)
-			.EnableTraceCollision(false)
-			.CreateNavigation(true)
-			.CreateAISystem(false)
-			.AllowAudioPlayback(false)
-			.CreatePhysicsScene(true);
-		FScopedEditorWorld Loaded(FStringView(MapPath), Init);
-		UWorld* World = Loaded.GetWorld();
-		if (!World)
-		{
-			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: couldn't load %s."), *MapPath);
-			return 1;
-		}
-		// -BlockerNav: the blockers as saved, read before the navigation system gathers them; -BlockerFill first sets them to
-		// rasterize as filled columns (what the Blocker kind now sets), so one saved map gives both navmeshes side by side.
-		const bool bBlockerNav = FParse::Param(*Params, TEXT("BlockerNav"));
-		const bool bBlockerFill = FParse::Param(*Params, TEXT("BlockerFill"));
-		int32 BlockerComps = 0;
-		const std::vector<ftcore::MassingBox> SavedBoxes =
-			bBlockerNav ? SavedBlockers(*World, Side, bBlockerFill, BlockerComps) : std::vector<ftcore::MassingBox>();
-		FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
-		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
-		ARecastNavMesh* NavMesh = Nav ? Cast<ARecastNavMesh>(Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate)) : nullptr;
-		const bool bRegistered = NavMesh != nullptr;
-		for (TActorIterator<ARecastNavMesh> It(World); It && !NavMesh; ++It)
-		{
-			NavMesh = *It;
-		}
-		if (!Nav || !NavMesh)
-		{
-			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Load: %s has no navigation system or no navmesh."), *MapPath);
-			return 1;
-		}
-		const int32 Tiles = NavMesh->GetNavMeshTilesCount();
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: loaded %s, not to be saved; its navmesh (%s) has %d tiles."), *MapPath,
-			bRegistered ? TEXT("the navigation system's own") : TEXT("found among the actors"), Tiles);
-		LogNavAgent(NavMesh, TEXT("-Load"));
-		if (bBlockerNav)
-		{
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -BlockerNav: %d blockers in %d components, %s; the navmesh is rebuilt "
-				"in memory, not saved."), static_cast<int32>(SavedBoxes.size()), BlockerComps,
-				bBlockerFill ? TEXT("set to rasterize as filled columns") : TEXT("as saved"));
-			Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
-			const double BuildStart = FPlatformTime::Seconds();
-			Nav->Build();
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load -BlockerNav: navmesh rebuilt in %.0f s, %d tiles."),
-				FPlatformTime::Seconds() - BuildStart, NavMesh->GetNavMeshTilesCount());
-			return CheckBlockerNav(*Nav, *NavMesh, Side, SavedBoxes);
-		}
-		if (Tiles == 0)
-		{
-			Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
-			Nav->Build();
-			UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the saved map has no navmesh tiles; built %d in memory, not saved."),
-				NavMesh->GetNavMeshTilesCount());
-		}
-
-		// The spawns the tour walks to are the director's, saved with the map; the check walks the plan's, worked out
-		// above. They should be the same points.
-		const AFTExploreDirector* Director = nullptr;
-		for (TActorIterator<AFTExploreDirector> It(World); It && !Director; ++It)
-		{
-			Director = *It;
-		}
-		if (!Places.IsEmpty())
-		{
-			double Worst = 0.0;
-			const int32 Saved = Director ? Director->DistrictSpawns.Num() : 0;
-			for (int32 D = 0; D < FMath::Min(Saved, Places.Num()); ++D)
-			{
-				const FVector Plan = Cm(ftcore::massingEnginePoint(Side, Places[D].SpawnX, Places[D].SpawnY, Places[D].SpawnFloor));
-				Worst = FMath::Max(Worst, FVector::Dist(Plan, Director->DistrictSpawns[D]) / 100.0);
-			}
-			if (Saved == Places.Num() && Worst <= 1.0)
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: the map's director has the plan's %d district spawns, the "
-					"furthest %.2f m from the plan's."), Saved, Worst);
-			}
-			else
-			{
-				UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the map's director has %d district spawns, the plan %d; the "
-					"furthest is %.2f m from the plan's, so the check doesn't walk to the spawns the tour walks to."), Saved, Places.Num(), Worst);
-			}
-		}
-		// The tour's stops are the director's too, saved with the map; -Load doesn't change them.
-		if (!TourFile.IsEmpty())
-		{
-			const int32 SavedStops = Director ? Director->TourStopIds.Num() : 0;
-			if (SavedStops == static_cast<int32>(TourStops.size()))
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: the map's director has the table's %d tour stops."), SavedStops);
-			}
-			else
-			{
-				UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -Load: the map's director has %d tour stops, the table %d; build the map "
-					"again with -Tour for the tour to walk the table's."), SavedStops, static_cast<int32>(TourStops.size()));
-			}
-		}
-
-		FReachTally GoalTally, SpawnTally;
-		FNavLocation From;
-		if (!Nav->ProjectPointToNavigation(EntryAt, From, kNavProjectExtent, NavMesh))
-		{
-			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: the entry (%.1f, %.1f, %.1f) is not on the navmesh."), Entry[0], Entry[1],
-				Entry[2]);
-		}
-		else
-		{
-			const FSharedConstNavQueryFilter Filter = ReachFilter(*NavMesh, ReachNodes);
-			// Any off-mesh link may run one way, and then no reverse answer is read.
-			const int32 MeshLinks = OffMeshLinkCount(*NavMesh);
-			const bool bOneWayLinks = MeshLinks != 0;
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach: the navmesh has %d off-mesh links%s."), MeshLinks,
-				bOneWayLinks ? TEXT(" (or is not Recast): a goal asked back from itself stays undecided") : TEXT("; every walk runs both ways"));
-			for (const FGoal& Goal : Goals)
-			{
-				// A held goal is listed apart (logged with the table), never walked or counted.
-				if (Goal.HeldAt == INDEX_NONE)
-				{
-					WalkFromEntry(*Nav, *NavMesh, Filter, From, Side, TEXT("goal ") + Goal.Id, Goal.X, Goal.Y, Goal.Z, GoalTally, bOneWayLinks);
-				}
-			}
-			for (int32 D = 0; D < Places.Num(); ++D)
-			{
-				const FDistrictPlace& Place = Places[D];
-				WalkFromEntry(*Nav, *NavMesh, Filter, From, Side, FString::Printf(TEXT("district %d's spawn"), D), Place.SpawnX, Place.SpawnY,
-					Place.SpawnFloor, SpawnTally, bOneWayLinks);
-			}
-		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach (search budget %u nodes): %s; %s%s."), ReachNodes,
-			*ReachLine(TEXT("goals"), GoalTally, Counted), *ReachLine(TEXT("district spawns"), SpawnTally, Places.Num()), *FootingLine);
-		// The reverse's summary, a line of its own after the reach line.
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: reach both ways: %s; %s."), *AskedLine(TEXT("goals"), GoalTally),
-			*AskedLine(TEXT("district spawns"), SpawnTally));
-		// -NavDump on -Load: the saved map's polys in its box, after the reach, as the build branch prints
-		// them (it judges nothing). From the entry, with the reach check's budget.
-		if (bNavDump)
-		{
-			FNavLocation DumpFrom;
-			const bool bDumpFrom = Nav->ProjectPointToNavigation(EntryAt, DumpFrom, kNavProjectExtent, NavMesh);
-			FSharedNavQueryFilter DumpFilter = NavMesh->GetDefaultQueryFilter()->GetCopy();
-			DumpFilter->SetMaxSearchNodes(ReachNodes);
-			LogNavDump(*Nav, *NavMesh, DumpFilter, bDumpFrom ? &DumpFrom : nullptr, Side, NavDumpBox);
-		}
-		// The sea for the coverage check: -Sea=<x> when given (the plane stands at the datum), else the saved director's.
-		const bool bSavedSea = !bSea && Director && Director->bHasSeaLevel;
-		const double LoadSeaLevel = bSea ? 0.0 : bSavedSea ? static_cast<double>(Director->SeaLevel) / 100.0 : ftcore::kNoSea;
-		const TCHAR* const LoadSeaFrom = bSea ? TEXT("-Sea") : TEXT("the saved director");
-		const int32 LoadCoverageFails = CoverageFile.IsEmpty()
-			? 0
-			: CheckCoverage(*Nav, *NavMesh, Side, EntryAt, CoveragePoints, CoverageProbes, Solids, bSea || bSavedSea, LoadSeaLevel, LoadSeaFrom);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Load: %s checked, not saved: goals reached %d of %d, district spawns reached %d of %d."),
-			*MapPath, GoalTally.Reached, Counted, SpawnTally.Reached, Places.Num());
-		const bool bLoadShort =
-			GoalTally.Reached < Counted || SpawnTally.Reached < Places.Num() || FootingHeld < Places.Num() || LoadCoverageFails > 0;
-		return bStrict && bLoadShort ? 1 : 0;
+		return RunLoadCheck(Params, MapPath, File, TourFile, CoverageFile, NavDumpBox, bNavDump, ReachNodes, Side, bSea, bStrict, Entry, Goals,
+			TourStops, CoveragePoints, Solids, Counted, Places, FootingHeld, FootingLine, EntryAt, CoverageProbes);
 	}
 
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -6031,265 +6381,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	}
 	if (Director || WaterHolder)
 	{
-		AActor& WaterActor = Director ? static_cast<AActor&>(*Director) : static_cast<AActor&>(*WaterHolder);
-		TArray<FFTWaterBodyRow>& WaterBodies = Director ? Director->WaterBodies : WaterHolder->WaterBodies;
-		TArray<FFTWaterExitRow>& WaterExits = Director ? Director->WaterExits : WaterHolder->WaterExits;
-		// The water the lead wades and swims in and the view dips under (FTWaterSubsystem.h): each canal row's surface
-		// and the sea, taken to the engine's frame.
-		WaterBodies.Reset();
-		WaterExits.Reset();
-		int32 ExitsDropped = 0;
-		TArray<ftcore::WaterBody> PlanBodies; // the same bodies in the plan frame, for the swim-out print
-		for (const ftcore::RoadBuild& RoadBuilt : RoadBuilds)
-		{
-			for (const ftcore::RoadWater& Canal : RoadBuilt.waters)
-			{
-				const ftcore::WaterBody PlanBody = ftcore::waterBodyFromCanal(Canal);
-				WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(PlanBody, static_cast<float>(Side))));
-				PlanBodies.Add(PlanBody);
-				// No walk path under swim-depth water: keyed on this body's one level, the
-				// director's (as the game's water is today; no story-state water file is read by the build).
-				ftcore::WaterSwimStrip Strip;
-				if (ftcore::waterSwimStrip(PlanBody, ftcore::kWaterSwimDepth, Strip))
-				{
-					AddSwimNull(WaterActor, PlanBody, Strip, Side, ftcore::kWaterSwimDepth);
-					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %s: level %.2f (the director's, one per body); walk mesh nulled "
-						"where the bed lies over %.2f m under it: %.2f m in from each long wall, %.2f by %.2f m, bed %.2f."), *Utf8(Canal.id),
-						PlanBody.level, ftcore::kWaterSwimDepth, Strip.fromWall, 2.f * Strip.halfAcross, 2.f * Strip.halfAlong, PlanBody.bed);
-				}
-				else
-				{
-					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %s: level %.2f; no bed over %.2f m under it, nothing nulled."),
-						*Utf8(Canal.id), PlanBody.level, ftcore::kWaterSwimDepth);
-				}
-			}
-			for (const ftcore::RoadWaterExit& Exit : RoadBuilt.exits)
-			{
-				if (WaterExits.Num() < static_cast<int32>(ftcore::kWaterMaxExits))
-				{
-					WaterExits.Add(FFTWaterExitRow::From(ftcore::waterExitToEngine(ftcore::waterExitFromRoad(Exit), static_cast<float>(Side))));
-				}
-				else
-				{
-					++ExitsDropped;
-				}
-			}
-		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: %d of %d ways out kept for the swim (canals)."), WaterExits.Num(),
-			static_cast<int32>(ftcore::kWaterMaxExits));
-		if (ExitsDropped > 0)
-		{
-			UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: %d ways out of the canals past ftcore::kWaterMaxExits (%d) dropped."), ExitsDropped,
-				static_cast<int32>(ftcore::kWaterMaxExits));
-		}
-		if (bSea)
-		{
-			// -SeaSwimEdge=<x> (plan m; off by default): the sea's swimming water starts at x (the quay's face) instead
-			// of -Sea='s edge, which runs on under the quay and its buildings; its buoy line stays where it was.
-			double SwimEdge = SeaWest;
-			if (FParse::Value(*Params, TEXT("SeaSwimEdge="), SwimEdge) && SwimEdge > SeaWest)
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: the sea is swum from x %.1f, %.1f m out from its edge (-SeaSwimEdge)."),
-					SwimEdge, SwimEdge - SeaWest);
-			}
-			ftcore::WaterBody Sea = ftcore::waterSeaSwimEdge(static_cast<float>(SeaWest), static_cast<float>(SwimEdge), 0.f, static_cast<float>(-kSeaBedDeepest));
-			// The free swim's dive area, in the plan frame (waterBodyToEngine turns it over with the rest).
-			FString DiveText;
-			const bool bDiveGiven = FParse::Value(*Params, TEXT("SeaDive="), DiveText);
-			if (!(bDiveGiven && DiveText.Equals(TEXT("none"), ESearchCase::IgnoreCase)))
-			{
-				double Box[4] = {SeaWest, kSeaDiveSouthY, SeaWest + ftcore::kWaterBuoyLine, kSeaDiveNorthY};
-				if (bDiveGiven)
-				{
-					TArray<FString> Parts;
-					DiveText.ParseIntoArray(Parts, TEXT(","));
-					if (Parts.Num() == 4)
-					{
-						for (int32 I = 0; I < 4; ++I)
-						{
-							Box[I] = FCString::Atod(*Parts[I]);
-						}
-					}
-					else
-					{
-						UE_LOG(LogForgottenThird, Warning, TEXT("FTBuildMassingWorld: -SeaDive=%s is not X0,Y0,X1,Y1: the wall basin is used."), *DiveText);
-					}
-				}
-				Sea.swimDeep = true;
-				Sea.hasDiveArea = true;
-				Sea.diveMin = {static_cast<float>(FMath::Min(Box[0], Box[2])), static_cast<float>(FMath::Min(Box[1], Box[3]))};
-				Sea.diveMax = {static_cast<float>(FMath::Max(Box[0], Box[2])), static_cast<float>(FMath::Max(Box[1], Box[3]))};
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: the sea is dived in x %.0f..%.0f, y %.0f..%.0f (plan)."),
-					Sea.diveMin.x, Sea.diveMax.x, Sea.diveMin.y, Sea.diveMax.y);
-			}
-			WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(Sea, static_cast<float>(Side))));
-			PlanBodies.Add(Sea);
-		}
-		// Grey water rows as director bodies (cut cell by cell): each built row of kind "water" a box body
-		// (ftcore::waterBodyFromRow) with one level, the row's top; each cell under it holds water, its bed the ground in that
-		// cell (the game reads the column from the ground under the lead; the body's own flat bed, the lowest ground read, is
-		// only where no ground is given). The walk mesh goes cell by cell (ftcore::waterCellRuns, the height field's own
-		// spacing a cell) where the ground lies over kWaterSwimDepth under the level, never by the footprint's highest ground.
-		// Past kWaterMaxBodies the game refuses a body, so none is added past it.
-		int32 RowBodies = 0;
-		int32 RowBodiesDropped = 0;
-		int32 RowSwimCells = 0;
-		int32 RowRuns = 0;
-		const ftcore::MassingGround CellGround{Field.Grid.GetData(), static_cast<size_t>(Field.SamplesX), static_cast<size_t>(Field.SamplesY),
-			Field.Spacing, Field.OriginX, Field.OriginY};
-		const float CellSide = static_cast<float>(Field.Spacing);
-		TArray<ftcore::WaterCellRun> CellRuns;
-		for (const ftcore::MassingBox& Row : Boxes)
-		{
-			const ftcore::MassingRole Role = ftcore::massingRole(Row);
-			if (Row.kind != "water" || !ftcore::massingBuilt(Role) || Role == ftcore::MassingRole::Wall)
-			{
-				continue;
-			}
-			if (WaterBodies.Num() >= static_cast<int32>(ftcore::kWaterMaxBodies))
-			{
-				++RowBodiesDropped;
-				continue;
-			}
-			// Room for every cell's run (a run is at least one cell), so none is dropped.
-			const int64 RowCellCount = Field.Spacing > 0.0
-				? static_cast<int64>(FMath::CeilToDouble(Row.sx / Field.Spacing)) * static_cast<int64>(FMath::CeilToDouble(Row.sy / Field.Spacing))
-				: 1;
-			CellRuns.SetNumUninitialized(static_cast<int32>(FMath::Clamp<int64>(RowCellCount, 1, MAX_int32)), EAllowShrinking::No);
-			ftcore::WaterCellStats Cut;
-			const size_t Written = ftcore::waterCellRuns(Row, CellGround, ftcore::kWaterSwimDepth, CellSide, CellRuns.GetData(),
-				static_cast<size_t>(CellRuns.Num()), Cut);
-			const ftcore::WaterBody PlanBody = ftcore::waterBodyFromRow(Row, FMath::Min(Cut.groundMin, static_cast<float>(Row.z1)));
-			WaterBodies.Add(FFTWaterBodyRow::From(ftcore::waterBodyToEngine(PlanBody, static_cast<float>(Side))));
-			PlanBodies.Add(PlanBody);
-			++RowBodies;
-			const int32 ProbeRow = Written > 0 ? SwimCellRows.Add(Utf8(Row.id)) : INDEX_NONE;
-			for (size_t R = 0; R < Written; ++R)
-			{
-				AddCellNull(WaterActor, Row, CellRuns[static_cast<int32>(R)], Side, ftcore::kWaterSwimDepth);
-				AddCellProbes(Row, CellRuns[static_cast<int32>(R)], CellSide, CellGround, Side, ProbeRow, SwimCellProbes);
-			}
-			RowSwimCells += static_cast<int32>(Cut.swimCells);
-			RowRuns += static_cast<int32>(Written);
-			if (Cut.swimCells > 0)
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: level %.2f (the director's, one per body); %d cells of %.2f m, "
-					"the ground %.2f to %.2f; walk mesh nulled over %d cells whose ground lies over %.2f m under the level, in %d runs."), *Utf8(Row.id),
-					PlanBody.level, static_cast<int32>(Cut.cells), CellSide, Cut.groundMin, Cut.groundMax, static_cast<int32>(Cut.swimCells),
-					ftcore::kWaterSwimDepth, static_cast<int32>(Written));
-			}
-			else
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: level %.2f; %d cells of %.2f m, the ground %.2f to %.2f; no cell "
-					"over %.2f m under it, nothing nulled."), *Utf8(Row.id), PlanBody.level, static_cast<int32>(Cut.cells), CellSide, Cut.groundMin,
-					Cut.groundMax, ftcore::kWaterSwimDepth);
-			}
-			if (Cut.runsDropped > 0)
-			{
-				UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: water: row %s: %d runs of swim cells past the buffer, not nulled."), *Utf8(Row.id),
-					static_cast<int32>(Cut.runsDropped));
-			}
-		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d grey water rows on the director as bodies."), RowBodies);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: grey water rows: %d swim cells nulled in %d runs."), RowSwimCells, RowRuns);
-		if (RowBodiesDropped > 0)
-		{
-			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: water: %d grey water rows dropped: the director holds %d bodies at most."),
-				RowBodiesDropped, static_cast<int32>(ftcore::kWaterMaxBodies));
-		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d bodies on the director (%s; buoy line %.0f m out)."), WaterBodies.Num(),
-			bSea ? TEXT("canal rows and the sea") : TEXT("canal rows"), ftcore::kWaterBuoyLine);
-		// The swim-out print, a world check that judges nothing: each table row, and each canal
-		// flight's step (the road net's canal_steps pieces), at a body's water (its footprint within the capsule's
-		// radius of the water) whose top lies between a swimmer's feet and the surface, by the rule: step-out from
-		// kWaterSwimDraft to kWaterSwimDraft - the lead's step under the surface, too high over that. The step is the lead's
-		// own 45 cm (the movement component's default; the game sets none).
-		constexpr float kLeadStepM = 0.45f;
-		constexpr float kRowReachM = 0.35f;
-		for (const ftcore::WaterBody& Body : PlanBodies)
-		{
-			int32 Counts[3] = {0, 0, 0};
-			int32 Printed = 0;
-			int32 ClimbOut = 0, OverHigh = 0, OverStep = 0, ClimbPrinted = 0; // tops over the surface
-			int32 Steps = 0;
-			// A canal's flights stand on its shelf (WaterBody::shelfBed, waterBodyFromCanal: the canal's z - depth),
-			// and a swimmer there stands on it: the feet are the higher of the draft's and the shelf. Other water: the draft.
-			const float FloorUnder = Body.kind == ftcore::WaterKind::Canal ? Body.shelfBed : -std::numeric_limits<float>::infinity();
-			const float Feet = ftcore::waterStepOutFeet(Body.level, FloorUnder);
-			auto Judge = [&](const ftcore::MassingBox& Row, const TCHAR* What)
-			{
-				// Every height test here is on whole centimetres (ftcore::waterCm), as the rules' own compare.
-				const float Top = static_cast<float>(Row.z1);
-				const long TopCm = ftcore::waterCm(Top);
-				const long LevelCm = ftcore::waterCm(Body.level);
-				if (TopCm > LevelCm)
-				{
-					// A top over the surface, by the game's own climb (ftcore::kWaterClimbReachCm, kWaterClimbTopMostCm:
-					// TryWaterClimb's figures): within the climb's reach of the water, with a face the climb's wall trace meets, 10 cm
-					// over the surface (FTExploreCharacter.cpp TryWaterClimb), so a deck that spans over the water higher up is no
-					// climb. A top over the climb's height is counted too high, not skipped. Counted and printed apart
-					// from the step-out rule's tops below; the old summary line keeps its own meaning, and a top over the surface
-					// that is still a step from a shelf counts on the new line only.
-					if (ftcore::waterCm(static_cast<float>(Row.z0)) > LevelCm + 10
-						|| !ftcore::waterRowTouches(Body, Row, static_cast<float>(ftcore::kWaterClimbReachCm * 0.01)))
-					{
-						return;
-					}
-					const ftcore::WaterExitClass Way = ftcore::waterExitClassOf(Body.level, Top, kLeadStepM, FloorUnder);
-					if (Way == ftcore::WaterExitClass::StepOut) { ++OverStep; }
-					else { ++(Way == ftcore::WaterExitClass::ClimbOut ? ClimbOut : OverHigh); }
-					if (ClimbPrinted < 200)
-					{
-						++ClimbPrinted;
-						UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %s %s top %.2f, %.2f over the feet: %s."),
-							ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, What, *Utf8(Row.id), Top, Top - Feet,
-							ANSI_TO_TCHAR(ftcore::waterExitClassName(Way)));
-					}
-					return;
-				}
-				if (TopCm < ftcore::waterCm(Feet) || !ftcore::waterRowTouches(Body, Row, kRowReachM))
-				{
-					return;
-				}
-				const ftcore::WaterStepOut Class = ftcore::waterStepOutOf(Body.level, Top, kLeadStepM, FloorUnder);
-				++Counts[static_cast<int32>(Class)];
-				if (Printed < 200)
-				{
-					++Printed;
-					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %s %s top %.2f, %.2f over the feet: %s."),
-						ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, What, *Utf8(Row.id), Top, Top - Feet,
-						ANSI_TO_TCHAR(ftcore::waterStepOutName(Class)));
-				}
-			};
-			for (const ftcore::MassingBox& Row : Boxes)
-			{
-				// Only rows that are built and stood on: not the water, a route or a skiff row, not a zone or a hidden row.
-				const ftcore::MassingRole Role = ftcore::massingRole(Row);
-				if (!ftcore::massingBuilt(Role) || Role == ftcore::MassingRole::Wall || Row.kind == "water" || Row.kind == "route" || Row.kind == "skiff")
-				{
-					continue;
-				}
-				Judge(Row, TEXT("row"));
-			}
-			for (const ftcore::RoadBuild& RoadBuilt : RoadBuilds)
-			{
-				for (const ftcore::RoadSolid& Solid : RoadBuilt.solids)
-				{
-					if (Solid.box.kind == "canal_steps")
-					{
-						++Steps;
-						Judge(Solid.box, TEXT("canal step"));
-					}
-				}
-			}
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: %d step-out, %d too high (feet %.2f, step %.2f; "
-				"%d printed; %d canal steps read)."), ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, Counts[1], Counts[2], Feet, kLeadStepM,
-				Printed, Steps);
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-out: %s water at %.2f: tops over the surface: %d climb-out, %d too high, "
-				"%d step-out from the shelf (the game's own climb: within %.2f m over the feet, %.2f m of the water, a face from %.2f m; %d printed)."),
-				ANSI_TO_TCHAR(ftcore::waterKindName(Body.kind)), Body.level, ClimbOut, OverHigh, OverStep, ftcore::kWaterClimbTopMostCm * 0.01,
-				ftcore::kWaterClimbReachCm * 0.01, Body.level + 0.10, ClimbPrinted);
-		}
+		WriteWaterRows(Params, Side, SeaWest, bSea, RoadBuilds, Field, Boxes, Director, WaterHolder, SwimCellProbes, SwimCellRows);
 	}
 	if (Director)
 	{
@@ -6386,67 +6478,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: navmesh built in %.0f s."), FPlatformTime::Seconds() - BuildStart);
 		const ANavigationData* NavData = Nav->GetDefaultNavDataInstance(FNavigationSystem::DontCreate);
 		LogNavAgent(NavData, TEXT("build"));
-		// The swim strip's second print: each way out of the water still stands on the walk mesh once the swim strips are
-		// nulled, a ladder's top and a flight's top alike, read within the walk check's own projected-outcome limits
-		// (0.60 m across, 0.75 m vertical).
-		if (NavData)
-		{
-			// A director's ways out, and a water holder's.
-			TArray<const TArray<FFTWaterExitRow>*> ExitSets;
-			for (TActorIterator<AFTExploreDirector> It(World); It; ++It)
-			{
-				ExitSets.Add(&It->WaterExits);
-			}
-			for (TActorIterator<AFTWaterHolder> It(World); It; ++It)
-			{
-				ExitSets.Add(&It->WaterExits);
-			}
-			for (const TArray<FFTWaterExitRow>* Exits : ExitSets)
-			{
-				int32 OnMesh = 0;
-				for (const FFTWaterExitRow& Row : *Exits)
-				{
-					const ftcore::WaterExit Exit = Row.ToExit();
-					const FVector TopAt(Exit.top.x * 100.0, Exit.top.y * 100.0, Exit.topZ * 100.0);
-					FNavLocation OnNav;
-					const bool bOn = Nav->ProjectPointToNavigation(TopAt, OnNav, FVector(60.0, 60.0, 75.0), NavData);
-					OnMesh += bOn ? 1 : 0;
-					UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: way out (%s) top (%.2f, %.2f, %.2f): %s."),
-						Exit.kind == ftcore::WaterExitKind::Ladder ? TEXT("ladder") : TEXT("steps"), Exit.top.x, Exit.top.y, Exit.topZ,
-						bOn ? TEXT("on the walk mesh") : TEXT("OFF the walk mesh"));
-				}
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d of %d ways out stand on the walk mesh."), OnMesh, Exits->Num());
-			}
-		}
-		// The cell nulls' proof: every print above counts nulls added, and would read the same if none removed
-		// any walk mesh. Each swim cell's centre, projected to the walk mesh at its ground (0.25 m across, 0.75 m vertical,
-		// so a wade cell's mesh beside it or a deck over it isn't read): the want is none on it, per row and in total.
-		if (NavData && SwimCellProbes.Num() > 0)
-		{
-			TArray<int32> OnByRow;
-			TArray<int32> AllByRow;
-			OnByRow.Init(0, SwimCellRows.Num());
-			AllByRow.Init(0, SwimCellRows.Num());
-			int32 OnTotal = 0;
-			for (const FSwimCellProbe& Probe : SwimCellProbes)
-			{
-				FNavLocation OnNav;
-				const bool bOn = Nav->ProjectPointToNavigation(Probe.At, OnNav, FVector(25.0, 25.0, 75.0), NavData);
-				OnTotal += bOn ? 1 : 0;
-				if (SwimCellRows.IsValidIndex(Probe.Row))
-				{
-					OnByRow[Probe.Row] += bOn ? 1 : 0;
-					++AllByRow[Probe.Row];
-				}
-			}
-			for (int32 R = 0; R < SwimCellRows.Num(); ++R)
-			{
-				UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: row %s: %d of %d swim cell centres on the walk mesh (want 0)."),
-					*SwimCellRows[R], OnByRow[R], AllByRow[R]);
-			}
-			UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: water: %d of %d swim cell centres on the walk mesh after the build (want 0)."),
-				OnTotal, SwimCellProbes.Num());
-		}
+		LogWaterOnNav(World, Nav, NavData, SwimCellProbes, SwimCellRows);
 		// The frontage blockers cut the navmesh: none has walkable navmesh inside it.
 		if (NavData && !FrontRules.empty())
 		{
