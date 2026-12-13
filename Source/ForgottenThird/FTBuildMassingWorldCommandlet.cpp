@@ -2560,6 +2560,27 @@ bool LoadGreyEntries(const FString& File, std::vector<std::string>& Ids, std::ve
 	}
 	return true;
 }
+// -Grey: the class count lines, kept out of Main, whose size is at the compiler's limit for optimizing (C4883). Drawn is the
+// boxes drawn by GreyClass; NoCollide the water boxes drawn with no collision; Moored the skiff boxes drawn colliding, cutting
+// no navmesh.
+FORCENOINLINE void LogGreyClassCounts(const int32 (&Drawn)[ftcore::kGreyClassCount], const ftcore::GreyCounts& Counted,
+	const int32 NoCollide, const int32 Moored)
+{
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: the Core list counts %d ground, %d building, %d landmark and %d enterable."),
+		Counted.n[0], Counted.n[1], Counted.n[2], Counted.n[3]);
+	constexpr int32 RouteC = static_cast<int32>(ftcore::GreyClass::Route);
+	constexpr int32 SkiffC = static_cast<int32>(ftcore::GreyClass::Skiff);
+	constexpr int32 WaterC = static_cast<int32>(ftcore::GreyClass::Water);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d route, %d skiff and %d water boxes; the Core list counts %d route, "
+		"%d skiff and %d water."), Drawn[RouteC], Drawn[SkiffC], Drawn[WaterC], Counted.n[RouteC], Counted.n[SkiffC], Counted.n[WaterC]);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d water boxes drawn with no collision; %d skiff boxes drawn colliding, "
+		"cutting no navmesh."), NoCollide, Moored);
+	// The far skyline (ftcore::GreyClass::Skyline) wears MI_Grey_Skyline, the building grey under its own name, so its
+	// instances sit in their own components and a reader of the map (the minimap) can leave them out.
+	constexpr int32 SkylineC = static_cast<int32>(ftcore::GreyClass::Skyline);
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d skyline boxes; the Core list counts %d skyline."),
+		Drawn[SkylineC], Counted.n[SkylineC]);
+}
 } // namespace
 #endif // WITH_EDITOR
 
@@ -4446,21 +4467,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		{
 			BuiltCounts.n[C] = GreyCount[C];
 		}
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: the Core list counts %d ground, %d building, %d landmark and %d enterable."),
-			ListedCounts.n[0], ListedCounts.n[1], ListedCounts.n[2], ListedCounts.n[3]);
-		constexpr int32 RouteC = static_cast<int32>(ftcore::GreyClass::Route);
-		constexpr int32 SkiffC = static_cast<int32>(ftcore::GreyClass::Skiff);
-		constexpr int32 WaterC = static_cast<int32>(ftcore::GreyClass::Water);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d route, %d skiff and %d water boxes; the Core list counts %d route, "
-			"%d skiff and %d water."), GreyCount[RouteC], GreyCount[SkiffC], GreyCount[WaterC], ListedCounts.n[RouteC], ListedCounts.n[SkiffC],
-			ListedCounts.n[WaterC]);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d water boxes drawn with no collision; %d skiff boxes drawn colliding, "
-			"cutting no navmesh."), GreyNoCollide, GreyMoored);
-		// The far skyline (ftcore::GreyClass::Skyline) wears MI_Grey_Skyline, the building grey under its own name, so its
-		// instances sit in their own components and a reader of the map (the minimap) can leave them out.
-		constexpr int32 SkylineC = static_cast<int32>(ftcore::GreyClass::Skyline);
-		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d skyline boxes; the Core list counts %d skyline."),
-			GreyCount[SkylineC], ListedCounts.n[SkylineC]);
+		LogGreyClassCounts(GreyCount, ListedCounts, GreyNoCollide, GreyMoored);
 		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "
