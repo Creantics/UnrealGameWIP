@@ -1,6 +1,7 @@
 #include "FTExploreGameMode.h"
 
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "ForgottenThird.h"
 #include "FTExploreCharacter.h"
@@ -48,6 +49,7 @@ void AFTExploreGameMode::SpawnStoryDirector()
 	}
 	if (!ftcore::storyDirectorNeeded(Carry.bValid, Carry.bDone, FT::ToUtf8(Carry.World), Directors))
 	{
+		SpawnBareMapDirector(Carry.bValid && !Carry.bDone, Directors);
 		return;
 	}
 	FActorSpawnParameters Spawn;
@@ -63,4 +65,41 @@ void AFTExploreGameMode::SpawnStoryDirector()
 	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
 	UE_LOG(LogForgottenThird, Display, TEXT("World %s: this map has no explore director; one was spawned for the step at %s beat %d."), *Carry.World,
 		*Carry.Scene, Carry.Beat);
+}
+
+void AFTExploreGameMode::SpawnBareMapDirector(bool bStepLive, int32 Directors)
+{
+	// A world's grey map opened bare (no story step) for a world boot switch: its director reads the switch
+	// (-WorldStartAt, -WorldDistrict, -WorldAutoPlay in BeginWorld). Without one, nothing on the map reads them.
+	UWorld* World = GetWorld();
+	const UFTGameInstance* GI = World ? World->GetGameInstance<UFTGameInstance>() : nullptr;
+	if (!GI)
+	{
+		return;
+	}
+	FString Unused;
+	int32 District = 0;
+	const bool bWorldSwitch = FParse::Value(FTBootSwitches(), TEXT("WorldStartAt="), Unused, false)
+		|| FParse::Value(FTBootSwitches(), TEXT("WorldDistrict="), District) || FParse::Param(FCommandLine::Get(), TEXT("WorldAutoPlay"));
+	const FString MapName = UGameplayStatics::GetCurrentLevelName(World, true);
+	const ftcore::WorldTable& Worlds = GI->GetWorlds();
+	const int32 Index = Worlds.findWorld(FT::ToUtf8(MapName));
+	if (!ftcore::bareMapDirectorNeeded(bStepLive, Index, bWorldSwitch, Directors))
+	{
+		return;
+	}
+	const FString WorldId = FT::ToFString(Worlds.worlds[static_cast<size_t>(Index)].id);
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	Spawn.bDeferConstruction = true;
+	AFTExploreDirector* Director = World->SpawnActor<AFTExploreDirector>(FVector(0.0, 0.0, 200.0), FRotator::ZeroRotator, Spawn);
+	if (!Director)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("World %s: a bare grey map with a world boot switch, and no director could be spawned; the switch is not read."),
+			*WorldId);
+		return;
+	}
+	Director->WorldId = WorldId;
+	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: a bare grey map (%s); a director was spawned for its world boot switches."), *WorldId, *MapName);
 }

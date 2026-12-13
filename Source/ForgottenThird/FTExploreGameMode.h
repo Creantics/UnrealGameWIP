@@ -22,4 +22,6 @@ public:
 private:
 	// Spawns an AFTExploreDirector for the carried story step when the map holds none (ftcore::storyDirectorNeeded).
 	void SpawnStoryDirector();
+	// A world's grey map opened bare with a world boot switch gets a director for that world (ftcore::bareMapDirectorNeeded).
+	void SpawnBareMapDirector(bool bStepLive, int32 Directors);
 };

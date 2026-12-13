@@ -224,6 +224,9 @@ public:
 	const FString& GetWorldLine() const { return WorldLine; }
 	// On the overworld: its layout is in play, and GetWorldLine is "to lattice" or "lattice  E  Enter".
 	bool IsOverworld() const { return Overworld.IsValid(); }
+	// An in-place fight begins (AFTArenaHost) while a scene start's feet check is still owed: the check is closed with a
+	// Display line (the set-down went straight into a fight; the feet are not measured). Its set-down line came first.
+	void EndStartCheckForFight();
 
 protected:
 	virtual void BeginPlay() override;
@@ -496,6 +499,9 @@ private:
 	// The set-down's check: the lead bound to OnCharacterMovementUpdated until its movement has ticked once, then the director's
 	// next tick prints its movement mode and its feet against the floor found; a fault if no movement tick comes in 2 s.
 	TWeakObjectPtr<AFTExploreCharacter> StartFloorLead;
+	// A scene start with no floor in reach found in the water: set down at its surface (cm), this set-down only.
+	bool bStartInWater = false;
+	double StartSurfaceCm = 0.0;
 	int32 StartFloorMoves = 0;          // movement updates since the set-down (the check runs at the first director tick after one)
 	double StartFloorGiveUpAt = -1.0;   // game time of the no-movement fault; -1 when no check is waiting
 	double StartFloorCm = 0.0;

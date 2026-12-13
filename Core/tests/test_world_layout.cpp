@@ -714,6 +714,23 @@ TEST_CASE("worlds: a map gets a runtime explore director only for a carried worl
     CHECK_FALSE(storyDirectorNeeded(true, true, "town_a", 0)); // a step already done: back on the story map
     CHECK_FALSE(storyDirectorNeeded(false, false, "town_a", 0)); // no story step
 }
+TEST_CASE("worlds: a bare world map gets a director only for a world boot switch, and only when it has none") {
+    CHECK(bareMapDirectorNeeded(false, 2, true, 0));        // a grey map opened bare with a world start
+    CHECK_FALSE(bareMapDirectorNeeded(false, 2, false, 0)); // no world switch: a map screen, a still, an arena
+    CHECK_FALSE(bareMapDirectorNeeded(false, -1, true, 0)); // not a world's map
+    CHECK_FALSE(bareMapDirectorNeeded(false, 2, true, 1));  // the map's own director stays the only one
+    CHECK_FALSE(bareMapDirectorNeeded(true, 2, true, 0));   // a live story step has its own rule
+}
+TEST_CASE("worlds: a grey map's name finds its world, as a bare launch reads it") {
+    WorldTable t;
+    std::string err;
+    REQUIRE_MESSAGE(importWorldTable(kGreyWorlds, t, &err), err);
+    const int before = t.findWorld("Grey_Town_Test");
+    CHECK(before < 0);
+    REQUIRE(setGreyMap(t, std::string(t.worlds[0].id) + "=Grey_Town_Test", &err));
+    CHECK(t.findWorld("Grey_Town_Test") == 0);
+    CHECK(bareMapDirectorNeeded(false, t.findWorld("Grey_Town_Test"), true, 0));
+}
 TEST_CASE("worlds: a local setting names a world's grey map") {
     WorldTable t;
     std::string err;

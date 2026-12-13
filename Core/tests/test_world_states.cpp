@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -222,4 +223,40 @@ TEST_CASE("a scene start's set-down: the floor under it within reach, none in re
     CHECK(under.gap == doctest::Approx(-0.20));
     // On the floor: gap 0.
     CHECK(ftcore::startFloorPick(4.36, true, 4.36).gap == doctest::Approx(0.0));
+}
+TEST_CASE("world states: a hide row hides a piece whose centre is in it, keeps a larger one, and passes the rest") {
+    // A 4 x 4 x 6 m volume, as a ruin's hide row; pieces as cm centres and their largest half-extent.
+    const double size[3] = {4.0, 4.0, 6.0};
+    const double centre[3] = {1000.0, 2000.0, 300.0};
+    const auto call = [&](double x, double y, double z, double half) {
+        const double p[3] = {x, y, z};
+        return worldStatePieceCall(centre, 0.0, size, p, half);
+    };
+    // An instance of a 1 m crate at the middle: hidden.
+    CHECK(call(1000.0, 2000.0, 50.0, 50.0) == WorldStatePieceCall::Hide);
+    // A pillar 6 m tall, its half 300 cm: as large as the volume, hidden.
+    CHECK(call(1100.0, 1900.0, 300.0, 300.0) == WorldStatePieceCall::Hide);
+    // The ground slab under it: centre inside, but larger than the volume: kept.
+    CHECK(call(1000.0, 2000.0, 0.0, 5000.0) == WorldStatePieceCall::Kept);
+    // A piece 2.01 m out: outside.
+    CHECK(call(1201.0, 2000.0, 300.0, 50.0) == WorldStatePieceCall::Outside);
+    // Turned 45 degrees: a piece 1.9 m out along the turned facing is in; the box's corner along x is not.
+    const double d = 190.0 / std::sqrt(2.0);
+    const double turned[3] = {1000.0 + d, 2000.0 + d, 300.0};
+    CHECK(worldStatePieceCall(centre, 45.0, size, turned, 50.0) == WorldStatePieceCall::Hide);
+    const double corner[3] = {1195.0, 2195.0, 300.0};
+    CHECK(worldStatePieceCall(centre, 45.0, size, corner, 50.0) == WorldStatePieceCall::Outside);
+    // A bad extent is never hidden.
+    CHECK(call(1000.0, 2000.0, 50.0, std::numeric_limits<double>::quiet_NaN()) == WorldStatePieceCall::Kept);
+}
+
+TEST_CASE("world states: an instance at zero scale is hidden already; any other scale is shown") {
+    const double zero[3] = {0.0, 0.0, 0.0};
+    const double tiny[3] = {1e-5, -1e-5, 0.0};
+    const double flat[3] = {1.0, 1.0, 0.0}; // a flattened piece is still drawn
+    const double one[3] = {1.0, 1.0, 1.0};
+    CHECK(worldStateInstanceHidden(zero));
+    CHECK(worldStateInstanceHidden(tiny));
+    CHECK_FALSE(worldStateInstanceHidden(flat));
+    CHECK_FALSE(worldStateInstanceHidden(one));
 }

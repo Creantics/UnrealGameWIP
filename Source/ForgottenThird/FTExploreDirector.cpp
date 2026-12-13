@@ -88,6 +88,8 @@ constexpr float kFaceGrace = 0.15f;
 // tour's pilot targets get ids from here up, apart from the demo spots' and the field goal's.
 constexpr float kTourReach = 4.f;
 constexpr int32 kTourTargetBase = 300;
+// The unattended walk at a field patrol's guard (TickPatrol): its pilot target, apart from the field goal's and the tours'.
+constexpr int32 kPatrolPilotTarget = 250;
 // The tour's stop legs (TickTourStop): pilot targets from here up; the walk's path search budget (the engine's default
 // is 2048; the map builder's reach check keeps 32768); how far round an edge stop's target the navmesh's nearest point
 // is looked for (cm), and how close the walk comes to it (m) before the push.
@@ -1354,8 +1356,10 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	const ftcore::Vec2 Aim = ftcore::demo::fieldPilotTarget(Pos, FieldGoal, FieldVia, bFieldHasVia, bFieldViaDone);
 	// The waypoint and the marker count as separate targets for the stuck detection.
 	const bool bToVia = bFieldHasVia && !bFieldViaDone;
+	// With path progress (getting closer along the navmesh's full path counts), as the tour's walk: a path that winds
+	// away from the marker before it reaches it is not called stuck.
 	PilotWalk(Player, Pos, Aim, bToVia ? ftcore::demo::kFieldGoalSpotId + 1 : ftcore::demo::kFieldGoalSpotId, DeltaSeconds, true,
-		bGoalAtNextPlace && !bToVia ? FieldGoalFloor : TOptional<double>());
+		bGoalAtNextPlace && !bToVia ? FieldGoalFloor : TOptional<double>(), true);
 }
 
 void AFTExploreDirector::FindSetPiece(const FFTStoryCarry& Carry)
@@ -1635,8 +1639,39 @@ void AFTExploreDirector::LayOutPatrol(AFTExploreCharacter& Player)
 	bPatrolLaid = true;
 	const ftcore::Vec2 Start = ToGround(Player.GetActorLocation());
 	const FVector2D Facing = Player.GetFacing2D();
-	// Across the way the lead faces at the step's start, which looks at the marker.
-	const ftcore::GuardSpec Spec = ftcore::fieldPatrolGuard(PatrolRow, Start, ftcore::Vec2{static_cast<float>(Facing.X), static_cast<float>(Facing.Y)});
+	// On the navmesh's path from the lead's start toward the step's marker, `ahead` m along it, pacing along it
+	// (ftcore::fieldPatrolGuardOnPath): never across the way into whatever lines it. No path: across the way the lead
+	// faces at the start, which looks at the marker, with a warning.
+	TArray<ftcore::Vec2> Way;
+	Way.Add(Start);
+	UWorld* World = GetWorld();
+	if (UNavigationSystemV1* Nav = World ? FNavigationSystem::GetCurrent<UNavigationSystemV1>(World) : nullptr)
+	{
+		const FVector From = Player.GetActorLocation();
+		const FVector To(FieldGoal.x * 100.0, FieldGoal.y * 100.0,
+			FieldGoalFloor.IsSet() ? FieldGoalFloor.GetValue() + Player.GetSimpleCollisionHalfHeight() : From.Z);
+		const UNavigationPath* Path = Nav->FindPathToLocationSynchronously(World, From, To);
+		if (Path && Path->IsValid())
+		{
+			Way.Reset();
+			for (const FVector& Point : Path->PathPoints)
+			{
+				Way.Add(ToGround(Point));
+			}
+		}
+	}
+	bool bOnPath = false;
+	const ftcore::GuardSpec Spec = ftcore::fieldPatrolGuardOnPath(PatrolRow, Way.GetData(), static_cast<size_t>(Way.Num()),
+		ftcore::Vec2{static_cast<float>(Facing.X), static_cast<float>(Facing.Y)}, &bOnPath);
+	if (bOnPath)
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Patrol: the guard is laid on the navmesh's path to the marker (%d points), %.0f m along it."), Way.Num(),
+			PatrolRow.ahead);
+	}
+	else
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("Patrol: no navmesh path from the lead to the marker; the guard is laid across the way the lead faces."));
+	}
 	if (Patrol.add(Spec) != 0)
 	{
 		UE_LOG(LogForgottenThird, Error, TEXT("Patrol: the guard could not be added; the way is open."));
@@ -1727,8 +1762,12 @@ bool AFTExploreDirector::TickPatrol(AFTExploreCharacter& Player, float DeltaSeco
 	}
 	if (bAutoPlay && !bStoryReturning)
 	{
-		// The unattended run walks at the guard: the marker doesn't count until it is beaten.
-		const FVector2D Dir = FVector2D(At.x - Pos.x, At.y - Pos.y).GetSafeNormal();
+		// The unattended run walks at the guard by the navmesh's path (the marker doesn't count until it is beaten): a
+		// straight line at it runs into whatever stands between. The pilot's waypoint only: PilotWalk's stuck rule
+		// would end the run, and a patrol keeps its own give-up (kPatrolGiveUp) for a guard it cannot reach.
+		const ftcore::Vec2* Waypoint = PilotWaypoint(Player, Pos, At, kPatrolPilotTarget, TOptional<double>());
+		const ftcore::Vec2 Toward = Waypoint ? *Waypoint : At;
+		const FVector2D Dir = FVector2D(Toward.x - Pos.x, Toward.y - Pos.y).GetSafeNormal();
 		Player.AddMovementInput(FVector(Dir.X, Dir.Y, 0.0), 1.f);
 	}
 	return true;
@@ -2365,6 +2404,22 @@ void AFTExploreDirector::OpenBattle()
 	FTStep::OpenMap(this, BattleMap.ToString());
 }
 
+void AFTExploreDirector::EndStartCheckForFight()
+{
+	if (StartFloorGiveUpAt < 0.0)
+	{
+		return;
+	}
+	StartFloorGiveUpAt = -1.0;
+	if (AFTExploreCharacter* Lead = StartFloorLead.Get())
+	{
+		Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+	}
+	StartFloorLead.Reset();
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: the set-down went straight into a fight; the feet are not measured."), *WorldId,
+		*WorldSpawnScene);
+}
+
 void AFTExploreDirector::CheckComplete()
 {
 	if (bComplete || !Exploration.allDone())
@@ -2445,10 +2500,27 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			}
 			else
 			{
-				UE_LOG(LogForgottenThird, Error, TEXT("World %s: FAULT: scene %s's start at %.2f m has no floor from %.1f m over it to %.1f m under; set down at the start as given."),
-					*WorldId, *WorldSpawnScene, WorldSpawn.Z / 100.0, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+				// No floor in reach: a start in the water is set down at the water's surface (swimming takes it from there;
+				// no feet check). Anywhere else that is a fault.
+				const UFTWaterSubsystem* StartWater = GetWorld()->GetSubsystem<UFTWaterSubsystem>();
+				float Surface = 0.f;
+				if (StartWater && StartWater->HasBodies()
+					&& StartWater->Bodies().surfaceHeight(ToGround(WorldSpawn), StartWater->WaterTime(), Surface))
+				{
+					bStartInWater = true;
+					StartSurfaceCm = static_cast<double>(Surface) * 100.0;
+					UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start set down in the water: its surface at %.2f m, the start %.2f m over it (no floor from %.1f m over it to %.1f m under)."),
+						*WorldId, *WorldSpawnScene, Surface, WorldSpawn.Z / 100.0 - Surface, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+				}
+				else
+				{
+					UE_LOG(LogForgottenThird, Error, TEXT("World %s: FAULT: scene %s's start at %.2f m has no floor from %.1f m over it to %.1f m under; set down at the start as given."),
+						*WorldId, *WorldSpawnScene, WorldSpawn.Z / 100.0, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+				}
 			}
-			WorldSpawn.Z = Pick.feet * 100.0;
+			// In the water: the capsule's middle at the surface, so the swim takes it (the placing below adds the half height).
+			WorldSpawn.Z = bStartInWater ? StartSurfaceCm - Player->GetSimpleCollisionHalfHeight() - 2.0 : Pick.feet * 100.0;
+			bStartInWater = false;
 		}
 		// Set down on the district's floor on a big world's ground; on a flat map the lead keeps its height.
 		const double Z = bWorldSpawnOnFloor ? WorldSpawn.Z + Player->GetSimpleCollisionHalfHeight() + 2.0 : Player->GetActorLocation().Z;
@@ -4163,6 +4235,13 @@ void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
 	{
 		bStepSwitchPressed = true;
 		SwitchFirst = GI->ExploreLead;
+		if (SwitchFirst.IsEmpty())
+		{
+			// The first lead's name is set at the party's first look; empty, the switch back has nothing to find.
+			SwitchStage = 2;
+			UE_LOG(LogForgottenThird, Warning, TEXT("Party: -LeadSwitchTest: FAULT: the first lead has no name; no switch tried."));
+			return;
+		}
 		Player.SwitchLeadForTest();
 		if (GI->ExploreLead != SwitchFirst)
 		{

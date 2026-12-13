@@ -2,6 +2,7 @@
 // allocation while a fight runs. Made-up numbers only.
 
 #include "ftcore/ArenaBoss.h"
+#include "ftcore/ArenaPilotAids.h"
 #include "ftcore/BossRules.h"
 #include "ftcore/BossScript.h"
 #include "ftcore/Encounter.h"
@@ -392,7 +393,7 @@ TEST_CASE("story boss: in play a button counter needs the lead's input; the rest
     CHECK(guardedHits == 0);
 }
 
-TEST_CASE("story boss: an unhurt boss holds its whole hp until its clock runs out, then can fall") {
+TEST_CASE("story boss: an unhurt boss holds its whole hp until its clock runs out, then its script runs on to its offer") {
     const BossScriptDef def = storyDef(R"J(, "rules": {"unhurt": true, "survivalSeconds": 20})J");
     StoryBossRun run;
     REQUIRE(run.reset(def, 0.0, 400));
@@ -406,9 +407,91 @@ TEST_CASE("story boss: an unhurt boss holds its whole hp until its clock runs ou
         seen = static_cast<std::uint8_t>(seen | o.newlySeen);
         if (in.t < 19.9) CHECK(o.hpFloor == 400);
     }
+    CHECK(run.rules().survived());
+    CHECK((seen & bossRuleBit(BossRule::SurvivalClock)) != 0);
+    // The clock is out: the rule lifts, but the fight is not over. The script is still in its first phase.
+    CHECK_FALSE(run.over());
+    CHECK(run.script().phase() == 0);
+    CHECK(run.script().hp() == 1000);
+    CHECK(run.tick(in).hpFloor == 1);
+    // Blows now feed the script: its next phase enters on its health, and its offer ends it.
+    bool sawPhase = false;
+    int i = 1011;
+    for (; i < 20000 && !run.over(); ++i) {
+        in.t = i * 0.02;
+        if (i % 50 == 0 && in.bossHp > 1) in.bossHp -= 20;
+        const StoryBossOut& o = run.tick(in);
+        for (const BossEvent& e : o.events)
+            if (e.type == BossEventType::PhaseChanged && e.value == 1) sawPhase = true;
+        if (!run.over()) CHECK(o.hpFloor == 1);
+    }
+    CHECK(sawPhase);
+    CHECK(run.script().ended());
     CHECK(run.over());
     CHECK(run.tick(in).hpFloor == 0);
-    CHECK((seen & bossRuleBit(BossRule::SurvivalClock)) != 0);
+}
+
+TEST_CASE("story boss: a boss on a clock that is not unhurt is over when its clock runs out") {
+    const BossScriptDef def = storyDef(R"J(, "rules": {"survivalSeconds": 20})J");
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    StoryBossTick in;
+    in.autoplay = true;
+    in.bossHp = 400;
+    for (int i = 0; i <= 1010; ++i) {
+        in.t = i * 0.02;
+        run.tick(in);
+    }
+    CHECK(run.over());
+    CHECK(run.tick(in).hpFloor == 0);
+}
+
+TEST_CASE("story boss: 106_f1 under autoplay: its clock lifts unhurt, then phases 2 and 3 enter on its health, in order") {
+    std::string text, err;
+    REQUIRE(ftcore_test::readProjectData("Battle/boss_script/106_f1.json", text));
+    BossScriptDef def;
+    REQUIRE_MESSAGE(importBossScript(text, def, &err), err);
+    REQUIRE(def.phaseCount == 3);
+    REQUIRE(def.rules.has(BossRule::Unhurt));
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    StoryBossTick in;
+    in.autoplay = true;
+    in.bossHp = 400;
+    int floor = 400;
+    bool hold = false;
+    int phases[3] = {0, 0, 0};
+    int lastPhase = 0;
+    bool inOrder = true;
+    double clockOut = -1.0;
+    int i = 0;
+    for (; i < 900 * 50 && !run.over(); ++i) {
+        in.t = i * 0.02;
+        in.blows = 0;
+        if (i % 50 == 0 && !hold) { // the arena autopilot: a blow a second, never under the floor
+            in.bossHp = std::max(in.bossHp - 20, std::max(floor, 1));
+            in.blows = 1;
+        }
+        const StoryBossOut& o = run.tick(in);
+        floor = o.hpFloor;
+        hold = o.hold;
+        if (clockOut < 0.0 && run.rules().survived()) clockOut = in.t;
+        for (const BossEvent& e : o.events)
+            if (e.type == BossEventType::PhaseChanged) {
+                REQUIRE(e.value >= 0);
+                REQUIRE(e.value < 3);
+                ++phases[e.value];
+                inOrder = inOrder && e.value == lastPhase + 1;
+                lastPhase = e.value;
+            }
+    }
+    CHECK(run.over());
+    CHECK(run.script().ended());
+    CHECK(clockOut > 0.0);
+    CHECK(phases[1] == 1);
+    CHECK(phases[2] == 1);
+    CHECK(inOrder);
+    MESSAGE("106_f1 autoplay: clock out at ", clockOut, " s (crits take a tenth of it each), over at ", i * 0.02, " s");
 }
 
 TEST_CASE("story boss: the edge and the repeated move cost the lead a hit, each rule seen once") {
@@ -454,6 +537,13 @@ TEST_CASE("story boss: a frame that must be held keeps the boss up until it is h
     CHECK(run.tick(in).hpFloor == 1);
     for (int i = 1001; i <= 1600; ++i) {
         in.t = i * 0.02;
+        run.tick(in);
+    }
+    CHECK(run.rules().holdMet());
+    CHECK_FALSE(run.over()); // held long enough; an unhurt boss's script still runs on to its offer
+    for (int i = 1601; i < 20000 && !run.over(); ++i) {
+        in.t = i * 0.02;
+        if (i % 50 == 0 && in.bossHp > 1) in.bossHp -= 20;
         run.tick(in);
     }
     CHECK(run.over());
@@ -561,11 +651,11 @@ TEST_CASE("story boss: the autopilot is told to hold until the phase's weak poin
     bool opened = false;
     int crits = 0;
     double at = 0.0;
-    for (int i = 1; i < 10000 && !run.over(); ++i) {
+    for (int i = 1; i < 10000 && !run.rules().survived(); ++i) {
         in.t = i * 0.02;
         in.blows = (i % 50 == 0) ? 1 : 0;
         const StoryBossOut& o = run.tick(in);
-        if (!o.over) CHECK(o.hpFloor == 400); // nothing pierces unhurt: its whole hp holds until the clock is out
+        if (!run.rules().survived()) CHECK(o.hpFloor == 400); // nothing pierces unhurt: its whole hp holds until the clock is out
         for (const BossEvent& e : o.events) {
             if (e.type == BossEventType::Unlocked) opened = true;
             if (e.type == BossEventType::Crit) ++crits;
@@ -575,8 +665,201 @@ TEST_CASE("story boss: the autopilot is told to hold until the phase's weak poin
     }
     CHECK(opened);
     CHECK(crits > 0);
-    CHECK(run.over());
+    CHECK(run.rules().survived());
     CHECK(at < 99.0); // each crit took a tenth of the 100 s clock off
+}
+
+TEST_CASE("boss rules: the game's edge_out and repeat_punish bosses act on the lead's errors, with their own numbers") {
+    const char* const edgeBosses[] = {"212_f2", "308_f1"};
+    for (const char* id : edgeBosses) {
+        INFO(id);
+        std::string text, err;
+        REQUIRE(ftcore_test::readProjectData(std::string("Battle/boss_script/") + id + ".json", text));
+        BossScriptDef def;
+        REQUIRE_MESSAGE(importBossScript(text, def, &err), err);
+        REQUIRE(def.rules.has(BossRule::EdgeOut));
+        BossRulesRun r;
+        r.reset(def.rules);
+        const Vec2 c{3.0f, -2.0f};
+        const float e = def.rules.edgeRadius;
+        CHECK_FALSE(r.outside({c.x + e - 0.1f, c.y}, c));
+        CHECK_FALSE(r.seen(BossRule::EdgeOut));
+        CHECK(r.outside({c.x, c.y - e - 0.1f}, c));
+        CHECK(r.seen(BossRule::EdgeOut));
+    }
+    std::string text, err;
+    REQUIRE(ftcore_test::readProjectData("Battle/boss_script/310_f1.json", text));
+    BossScriptDef def;
+    REQUIRE_MESSAGE(importBossScript(text, def, &err), err);
+    REQUIRE(def.rules.has(BossRule::RepeatPunish));
+    BossRulesRun r;
+    r.reset(def.rules);
+    CHECK_FALSE(r.onLeadMove(0)); // a string's first light
+    CHECK_FALSE(r.onLeadMove(1)); // its second: a change
+    CHECK_FALSE(r.seen(BossRule::RepeatPunish));
+    CHECK_FALSE(r.onLeadMove(0)); // a fresh string: a change from the last
+    CHECK(r.onLeadMove(0));       // the same first move twice running: punished
+    CHECK(r.seen(BossRule::RepeatPunish));
+}
+
+namespace {
+
+// A lead that walks along the stick at 4 m/s and runs a light's move for 0.6 s; the arena's attack ids.
+struct ProbeLead {
+    Vec2 pos{};
+    double busyUntil = -1.0;
+    std::uint8_t nextMove = 0;
+    double lastEnd = -10.0;
+    std::uint8_t step(const BossRuleProbeOut& o, double t, double dt) {
+        if (o.steer) {
+            pos.x += o.stick.x * 4.0f * static_cast<float>(dt);
+            pos.y += o.stick.y * 4.0f * static_cast<float>(dt);
+        }
+        if (o.pressLight && t >= busyUntil) {
+            const std::uint8_t m = t - lastEnd <= 0.3 ? nextMove : 0; // within the chain gap a press goes on the string
+            busyUntil = t + 0.6;
+            lastEnd = busyUntil;
+            nextMove = static_cast<std::uint8_t>((m + 1) % 3);
+            return m;
+        }
+        return kBossNoLeadMove;
+    }
+    bool idle(double t) const { return t >= busyUntil; }
+};
+
+} // namespace
+
+TEST_CASE("boss rule probe: EdgeOut: the lead steps past the edge once, the rule acts, and the lead comes back in") {
+    const BossScriptDef def = storyDef(R"J(, "rules": {"edgeRadius": 6})J");
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    BossRuleProbe probe;
+    probe.reset(BossRuleProbeKind::EdgeOut, 6.0f, 2.0);
+    ProbeLead lead;
+    lead.pos = {1.0f, 0.0f};
+    StoryBossTick in;
+    in.autoplay = true;
+    in.bossHp = 400;
+    int hits = 0;
+    bool seenLine = false;
+    bool steeredBeforeStart = false;
+    for (int i = 0; i < 1000 && probe.stage() != BossRuleProbeStage::Done && probe.stage() != BossRuleProbeStage::GaveUp; ++i) {
+        in.t = i * 0.02;
+        BossRuleProbeIn pi;
+        pi.t = in.t;
+        pi.lead = lead.pos;
+        pi.leadIdle = lead.idle(in.t);
+        pi.ruleSeen = run.rules().seen(BossRule::EdgeOut);
+        const BossRuleProbeOut o = probe.step(pi);
+        if (in.t < 2.0 && o.active) steeredBeforeStart = true;
+        lead.step(o, in.t, 0.02);
+        in.lead = lead.pos;
+        const StoryBossOut& b = run.tick(in);
+        hits += b.leadHits;
+        if ((b.newlySeen & bossRuleBit(BossRule::EdgeOut)) != 0) seenLine = true;
+    }
+    CHECK_FALSE(steeredBeforeStart);
+    CHECK(probe.stage() == BossRuleProbeStage::Done);
+    CHECK(seenLine);
+    CHECK(hits >= 1);
+    CHECK(hits <= 2); // one step out: a hit, at most one more on the way back
+    CHECK(std::sqrt(lead.pos.x * lead.pos.x + lead.pos.y * lead.pos.y) <= 5.0f + 0.1f);
+    // Done: the stick is the autopilot's again.
+    BossRuleProbeIn pi;
+    pi.t = 100.0;
+    CHECK_FALSE(probe.step(pi).active);
+}
+
+TEST_CASE("boss rule probe: RepeatPunish: two string starts running punish the lead once, then the probe lets go") {
+    const BossScriptDef def = storyDef(R"J(, "rules": {"repeatPunish": true})J");
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    BossRuleProbe probe;
+    probe.reset(BossRuleProbeKind::RepeatPunish, 0.0f, 1.0, 0.4); // the lead's chain gap 0.3 s, and a margin
+    ProbeLead lead;
+    StoryBossTick in;
+    in.autoplay = true;
+    in.bossHp = 400;
+    int hits = 0;
+    bool seenLine = false;
+    for (int i = 0; i < 1000 && probe.stage() != BossRuleProbeStage::Done && probe.stage() != BossRuleProbeStage::GaveUp; ++i) {
+        in.t = i * 0.02;
+        BossRuleProbeIn pi;
+        pi.t = in.t;
+        pi.leadIdle = lead.idle(in.t);
+        pi.ruleSeen = run.rules().seen(BossRule::RepeatPunish);
+        const BossRuleProbeOut o = probe.step(pi);
+        in.leadMove = lead.step(o, in.t, 0.02);
+        const StoryBossOut& b = run.tick(in);
+        hits += b.leadHits;
+        if ((b.newlySeen & bossRuleBit(BossRule::RepeatPunish)) != 0) seenLine = true;
+    }
+    CHECK(probe.stage() == BossRuleProbeStage::Done);
+    CHECK(seenLine);
+    CHECK(hits == 1);
+    CHECK(probe.presses() == 2);
+    // Pressed inside the chain gap instead, the second press goes on the string: a change, never punished.
+    BossRuleProbe hasty;
+    hasty.reset(BossRuleProbeKind::RepeatPunish, 0.0f, 1.0, 0.0);
+    ProbeLead l2;
+    BossRulesRun r2;
+    r2.reset(def.rules);
+    bool punished = false;
+    for (int i = 0; i < 200 && hasty.presses() < 2; ++i) {
+        BossRuleProbeIn pi;
+        pi.t = i * 0.02;
+        pi.leadIdle = l2.idle(pi.t);
+        const std::uint8_t m = l2.step(hasty.step(pi), pi.t, 0.02);
+        if (m != kBossNoLeadMove) punished = r2.onLeadMove(m) || punished;
+    }
+    CHECK(hasty.presses() == 2);
+    CHECK_FALSE(punished);
+}
+
+TEST_CASE("boss rule probe: no rule to probe does nothing, and a rule never seen gives up") {
+    BossRuleProbe none;
+    none.reset(BossRuleProbeKind::None, 0.0f, 0.0);
+    BossRuleProbeIn pi;
+    pi.t = 5.0;
+    CHECK_FALSE(none.step(pi).active);
+    BossRuleProbe edge;
+    edge.reset(BossRuleProbeKind::EdgeOut, 6.0f, 1.0);
+    pi.t = 1.0;
+    CHECK(edge.step(pi).active);
+    pi.t = 1.0 + BossRuleProbe::kGiveUpAfter;
+    CHECK_FALSE(edge.step(pi).active);
+    CHECK(edge.stage() == BossRuleProbeStage::GaveUp);
+}
+
+TEST_CASE("autopilot heavy: the nearest living, non-boss, hurtable foe in reach, at most every 4 s") {
+    PilotHeavyFoe foes[4];
+    foes[0] = {true, true, false, true, 1.0f, 3.0f};  // the boss: never
+    foes[1] = {true, false, false, true, 2.5f, 3.0f}; // in reach
+    foes[2] = {true, false, false, true, 1.5f, 3.0f}; // nearer: wins
+    foes[3] = {false, false, false, true, 0.5f, 3.0f}; // down: never
+    CHECK(pilotHeavyPick(foes, 4, 10.0, -1.0) == 2);
+    CHECK(pilotHeavyPick(foes, 4, 10.0, 7.0) == -1); // pressed 3 s ago
+    CHECK(pilotHeavyPick(foes, 4, 11.0, 7.0) == 2);
+    foes[2].unhurt = true;
+    CHECK(pilotHeavyPick(foes, 4, 11.0, 7.0) == 1);
+    foes[1].between = false; // mid-swing: the press would not stand
+    CHECK(pilotHeavyPick(foes, 4, 11.0, 7.0) == -1);
+    foes[1].between = true;
+    foes[1].gap = 3.5f; // out of reach
+    CHECK(pilotHeavyPick(foes, 4, 11.0, 7.0) == -1);
+    CHECK(pilotHeavyPick(nullptr, 0, 11.0, -1.0) == -1);
+}
+
+TEST_CASE("arena hold: autoplay waits for the last knockout to settle, up to its cap; a player's hold is fixed") {
+    CHECK_FALSE(arenaHostHoldDone(0.5, true, false));
+    CHECK(arenaHostHoldDone(1.0, true, false));
+    CHECK_FALSE(arenaHostHoldDone(1.01, true, true)); // the knockout still settling
+    CHECK_FALSE(arenaHostHoldDone(2.4, true, true));
+    CHECK(arenaHostHoldDone(2.5, true, true)); // its cap
+    CHECK(arenaHostHoldDone(1.6, true, false)); // settled at 1.6 s
+    CHECK_FALSE(arenaHostHoldDone(2.9, false, false));
+    CHECK(arenaHostHoldDone(3.0, false, true));
+    CHECK_FALSE(arenaHostHoldDone(std::numeric_limits<double>::quiet_NaN(), true, false));
 }
 
 TEST_CASE("boss scripts: a weak point is opened by some move unless the boss says noWeakPoint, and then none may open one") {

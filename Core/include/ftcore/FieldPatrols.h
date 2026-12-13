@@ -20,6 +20,7 @@
 #include "ftcore/Api.h"
 #include "ftcore/Guard.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -52,6 +53,18 @@ FTCORE_API bool importFieldPatrols(std::string_view json, FieldPatrolTable& out,
 // The guard: a two-point route across the start's facing (a unit direction; m, engine frame), `ahead` m out, starting
 // on one side and facing the other. A facing of no length gives a sentry at the start. No allocation.
 FTCORE_API GuardSpec fieldPatrolGuard(const FieldPatrolRow& row, Vec2 start, Vec2 facing);
+
+// The guard on the way the lead will walk: `path` (n points, m, engine frame; path[0] the lead's start) is the navmesh's
+// path toward the step's marker. The guard's middle is `ahead` m along it, and it paces along the path, `width` m each
+// way (route[0] the far end, route[1] the near end, never nearer the start than half `ahead`), facing the lead's way
+// back: on the path, never across it into whatever lines the way. A path shorter than `ahead`: its middle at the
+// path's end. No path (fewer than two points, or no length): today's facing rule (fieldPatrolGuard), and *onPath false
+// so the host warns. No allocation.
+FTCORE_API GuardSpec fieldPatrolGuardOnPath(const FieldPatrolRow& row, const Vec2* path, std::size_t n, Vec2 facing, bool* onPath = nullptr);
+
+// The point `arc` m along a polyline (clamped to its ends) and the unit direction of the segment it falls on. False
+// for no path (fewer than two points, or no length). No allocation.
+FTCORE_API bool pathPointAt(const Vec2* path, std::size_t n, float arc, Vec2& at, Vec2& dir);
 
 // The row's line-up as the arena reads a step's ("brute,spitter"), into `out` (cleared first; it keeps its capacity,
 // so a reserved string doesn't allocate).

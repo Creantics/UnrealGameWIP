@@ -48,6 +48,7 @@
 #include "FTFightSession.h"
 #include "FTKiteHost.h"
 #include "ftcore/StoryBoss.h"
+#include "ftcore/ArenaPilotAids.h"
 #include "ftcore/FightRules.h"
 #include "ftcore/ArenaLineup.h"
 #include "FTKiteVfx.h"
@@ -241,6 +242,8 @@ public:
 	// Seconds since the fight ended (0 while it runs).
 	double GetResultAge() const { return bResultLogged ? Now - ResultTime : 0.0; }
 	bool IsAutoPlay() const { return bAutoPlay; }
+	// A knockout's ragdoll still settling (its settle line owed): the autoplay hold waits on it (ftcore::arenaHostHoldDone).
+	bool IsKoSettling() const;
 	// How long after the result the autopilot fights again: covers the longest defeat clip (s).
 	double GetAutoAgainWait() const { return AutoAgainWait; }
 	bool IsIdle() const { return bIdle; }
@@ -948,6 +951,8 @@ private:
 	double StoneSplitStaggerUntil = -1e9;
 	// The pilot's last heavy on the stone_bearer (kStonePilotHeavyEvery; -1e9: none yet).
 	double StonePilotHeavyAt = -1e9;
+	// The autopilot's last heavy on any other fight's foe (ftcore::pilotHeavyPick; -1: none yet).
+	double PilotHeavyAt = -1.0;
 	// The tell's point, frozen as the startup begins, for the impact's distance check (move kArenaNoMove... none: 255).
 	ftcore::Vec2 StoneTellAt;
 	uint8 StoneTellMove = 255;
@@ -1705,6 +1710,11 @@ private:
 	uint8 StoryBossPhaseLogged = 0;
 	// The autopilot keeps its blows off the boss (StoryBossOut::hold), and the seconds it has held this fight.
 	bool bStoryBossHold = false;
+	// -ArenaRuleProbe (test-only): the autopilot errs once the way the story boss's edge_out or repeat_punish rule
+	// punishes, so the rule is seen acting (ftcore::BossRuleProbe); off: kind None.
+	bool bRuleProbeSwitch = false;
+	ftcore::BossRuleProbe RuleProbe;
+	ftcore::BossRuleProbeStage RuleProbeLogged{};
 	double StoryBossHeldSeconds = 0.0;
 	double StoryBossLastT = 0.0; // the fight time of the last story boss tick
 	// Blows the leads landed on the boss's body since the last story boss tick (its floor's held ones too).

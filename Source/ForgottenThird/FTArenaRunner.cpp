@@ -411,6 +411,10 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 		Fit.camera.arm = CloseArmSwitch;
 		CloseBase.rig.arm = CameraLens.rig.arm = CloseArmSwitch;
 	}
+#if !UE_BUILD_SHIPPING
+	// -ArenaRuleProbe: the autopilot errs once for the story boss's edge_out or repeat_punish rule (BeginStoryBoss sets it up).
+	bRuleProbeSwitch = FParse::Param(FCommandLine::Get(), TEXT("ArenaRuleProbe"));
+#endif
 	{
 		// -ArenaStandOff=<m>: the autopilot circles its target at this range, guarding, no attacks or dodges (stand-off
 		// stills at a set range). 0 or missing: off.
@@ -1509,6 +1513,18 @@ void UFTArenaRunner::TickEnemyKo(float DeltaSeconds)
 	}
 }
 
+bool UFTArenaRunner::IsKoSettling() const
+{
+	for (int32 I = 0; I < MaxEnemies; ++I)
+	{
+		if (bEnemyKoOpen[I])
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 void UFTArenaRunner::EndEnemyKo(int32 I, const TCHAR* Why)
 {
 	if (bEnemyKoOpen[I])
@@ -2010,6 +2026,7 @@ void UFTArenaRunner::PutBodiesAtStart()
 	StoneWalkSince = -1e9;
 	StoneUpStart = -1e9;
 	StonePilotHeavyAt = -1e9;
+	PilotHeavyAt = -1.0;
 	bStoneStood = false;
 	StoneDeathClip = -1;
 	StoneSplitStaggerSince = -1e9;
@@ -3656,10 +3673,12 @@ void UFTArenaRunner::StepFight()
 			In.release = In.release || bStart;
 			StepTableKey(In);
 		}
-		// The pilot's heavy (stone_bearer only), pressed before Assist so its holds (the weak point's gate, the plinth)
-		// can still take it back; the cooldown runs only from a press that stood.
+		// The pilot's heavy, pressed before Assist so its holds (the weak point's gate, the plinth) can still take it back;
+		// the cooldown runs only from a press that stood. The stone_bearer's own rule first; in any other fight the
+		// nearest living, non-boss foe in reach (ftcore::pilotHeavyPick), so a heavy's knock-back is thrown.
 		bool bPilotHeavy = false;
 		float PilotGap = 0.f;
+		int32 PilotHeavySlot = -1;
 		if (StoneBearer.IsActive() && StoneBearerSlot >= 0 && StoneBearerSlot < MaxEnemies && !In.release && !In.dodge
 			&& Fight.time() >= StonePilotHeavyAt + kStonePilotHeavyEvery)
 		{
@@ -3676,8 +3695,71 @@ void UFTArenaRunner::StepFight()
 				In.heavy = true;
 				In.light = false;
 				bPilotHeavy = true;
+				PilotHeavySlot = I;
 			}
 		}
+		else if (!StoneBearer.IsActive() && !In.release && !In.dodge && !(StoryBossSlot >= 0 && bStoryBossHold))
+		{
+			ftcore::PilotHeavyFoe Foes[MaxEnemies];
+			const size_t N = FMath::Min(Fight.enemyCount(), static_cast<size_t>(MaxEnemies));
+			for (size_t S = 0; S < N; ++S)
+			{
+				const ftcore::ArenaEnemyOut& E = Fight.output().enemies[S];
+				const ftcore::Vec2 To{Bodies.enemies[S].x - Bodies.player.x, Bodies.enemies[S].y - Bodies.player.y};
+				ftcore::PilotHeavyFoe& F = Foes[S];
+				F.alive = Fight.enemyAlive(S);
+				F.boss = Fight.def().enemies[S].boss || static_cast<int32>(S) == StoryBossSlot;
+				F.unhurt = E.brain == ftcore::ArenaBrain::StepBack;
+				F.between = E.brain == ftcore::ArenaBrain::Approach || E.brain == ftcore::ArenaBrain::Strafe;
+				F.gap = ArenaLength(To);
+				F.reach = Fight.def().fighter.heavy.range + Fight.def().enemies[S].bodyRadius;
+			}
+			const int Pick = ftcore::pilotHeavyPick(Foes, N, static_cast<double>(Fight.time()), PilotHeavyAt);
+			if (Pick >= 0)
+			{
+				In.heavy = true;
+				In.light = false;
+				bPilotHeavy = true;
+				PilotHeavySlot = Pick;
+				PilotGap = Foes[Pick].gap;
+			}
+		}
+#if !UE_BUILD_SHIPPING
+		if (RuleProbe.kind() != ftcore::BossRuleProbeKind::None && StoryBossSlot >= 0 && StoryBoss.valid())
+		{
+			// -ArenaRuleProbe: the probe has the stick while it errs; the autopilot's own presses are off meanwhile.
+			ftcore::BossRuleProbeIn PI;
+			PI.t = static_cast<double>(Fight.time());
+			PI.lead = Bodies.player;
+			PI.centre = Fit.ring.centre;
+			PI.leadIdle = Fight.output().player.action == ftcore::ArenaAction::Idle || Fight.output().player.action == ftcore::ArenaAction::Move;
+			const ftcore::BossRule Rule = RuleProbe.kind() == ftcore::BossRuleProbeKind::EdgeOut ? ftcore::BossRule::EdgeOut : ftcore::BossRule::RepeatPunish;
+			PI.ruleSeen = StoryBoss.rules().seen(Rule);
+			const ftcore::BossRuleProbeOut PO = RuleProbe.step(PI);
+			if (PO.active)
+			{
+				In.light = In.heavy = In.release = In.dodge = In.guard = false;
+				bPilotHeavy = false;
+				if (PO.steer)
+				{
+					In.move = PO.stick;
+				}
+				In.light = PO.pressLight;
+			}
+			if (RuleProbe.stage() != RuleProbeLogged)
+			{
+				RuleProbeLogged = RuleProbe.stage();
+				const ftcore::BossRuleProbeStage St = RuleProbe.stage();
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: -ArenaRuleProbe: boss script %s: %s at %.1f s (%.2f m from the centre, %d presses)."),
+					*StoryBossId,
+					St == ftcore::BossRuleProbeStage::Err ? TEXT("the autopilot errs")
+					: St == ftcore::BossRuleProbeStage::Back ? TEXT("the rule acted; the autopilot comes back in")
+					: St == ftcore::BossRuleProbeStage::Done ? TEXT("the rule acted; the autopilot fights on")
+					: TEXT("GAVE UP: the rule never acted"),
+					PI.t, ArenaLength(ftcore::Vec2{PI.lead.x - PI.centre.x, PI.lead.y - PI.centre.y}), RuleProbe.presses());
+			}
+		}
+#endif
 		// The boss's own buttons, which the autopilot knows nothing of.
 		StoneBearer.Assist(In, bIntercept, Bodies);
 #if !UE_BUILD_SHIPPING
@@ -3739,9 +3821,16 @@ void UFTArenaRunner::StepFight()
 #endif
 		if (bPilotHeavy && In.heavy)
 		{
-			StonePilotHeavyAt = Fight.time();
+			if (StoneBearer.IsActive())
+			{
+				StonePilotHeavyAt = Fight.time();
+			}
+			else
+			{
+				PilotHeavyAt = static_cast<double>(Fight.time());
+			}
 			UE_LOG(LogForgottenThird, Log, TEXT("Arena: %.3f: the pilot presses heavy on enemy %d (%.2f m)."), Fight.time(),
-				StoneBearerSlot, PilotGap);
+				PilotHeavySlot, PilotGap);
 		}
 	}
 	else if (!bIdle)
@@ -8642,6 +8731,8 @@ void UFTArenaRunner::BeginStoryBoss()
 	bStoryBossHold = false;
 	StoryBossHeldSeconds = 0.0;
 	StoryBossBlows = 0;
+	RuleProbe.reset(ftcore::BossRuleProbeKind::None, 0.f, 0.0);
+	RuleProbeLogged = ftcore::BossRuleProbeStage::Done;
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
 	const bool bStoryHolds = !bFieldFight && GI && GI->StoryCarry.bValid && GI->StoryCarry.Combat == ftcore::CombatKind::Arena;
 	// An optional fight's own script, from its setup, wins over any story carry (the fight is not the story's). Its
@@ -8723,6 +8814,21 @@ void UFTArenaRunner::BeginStoryBoss()
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("Arena: boss script %s loaded for slot 0: %d moves, %d phases, rules: %s."), *Id,
 		static_cast<int32>(StoryBossDef.moveCount), static_cast<int32>(StoryBossDef.phaseCount), Rules.IsEmpty() ? TEXT("none") : *Rules);
+	if (bRuleProbeSwitch && bAutoPlay)
+	{
+		// The probe errs a few seconds in, once the fight has settled; for repeat_punish it waits out the string's chain gap.
+		constexpr double kRuleProbeStart = 5.0;
+		const ftcore::BossRuleProbeKind Kind = StoryBossDef.rules.has(ftcore::BossRule::EdgeOut) ? ftcore::BossRuleProbeKind::EdgeOut
+			: StoryBossDef.rules.has(ftcore::BossRule::RepeatPunish) ? ftcore::BossRuleProbeKind::RepeatPunish
+			: ftcore::BossRuleProbeKind::None;
+		RuleProbe.reset(Kind, StoryBossDef.rules.edgeRadius, static_cast<double>(Fight.time()) + kRuleProbeStart,
+			static_cast<double>(Fight.def().fighter.chainGap) + 0.2);
+		RuleProbeLogged = RuleProbe.stage();
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: -ArenaRuleProbe: boss script %s: %s."), *Id,
+			Kind == ftcore::BossRuleProbeKind::EdgeOut ? TEXT("the autopilot steps past the edge once")
+			: Kind == ftcore::BossRuleProbeKind::RepeatPunish ? TEXT("the autopilot starts the same move twice running once")
+			: TEXT("no edge_out or repeat_punish rule; nothing to probe"));
+	}
 }
 
 void UFTArenaRunner::StoryBossAfterTick(const ftcore::ArenaInput& In, const ftcore::ArenaOutput& Out)

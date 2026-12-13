@@ -32,6 +32,7 @@
 #include "ftcore/StateHash.h"
 #include "ftcore/WeakPointLock.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -372,7 +373,9 @@ public:
     }
 
     // A blow of `amount` (0 or more) on the boss; on the weak point it crits while the point is unlocked.
-    // Hp never falls below 1: the fight ends only on the answered offer.
+    // Hp never falls below 1: the fight ends only on the answered offer. On an Hp gauge one blow never takes the hp
+    // past the next phase's enterAt (phaseGateHp): a blow enters one phase at most, so no phase and its moves are
+    // skipped by a big hit; the next blow goes on from there.
     ScriptHit hit(int amount, bool onWeakPoint, double t) {
         ScriptHit r;
         if (!valid_) return r;
@@ -382,7 +385,10 @@ public:
         const double raw = r.crit ? std::round(static_cast<double>(amount) * def_->critMultiplier) : amount;
         const int want = raw > static_cast<double>(hp_) ? hp_ : static_cast<int>(raw);
         const int before = hp_;
-        hp_ = before - want < 1 ? 1 : before - want;
+        int least = 1;
+        if (def_->gauge == BossGauge::Hp && phase_ + 1u < def_->phaseCount)
+            least = std::min(before, std::max(1, phaseGateHp(phase_ + 1u)));
+        hp_ = before - want < least ? least : before - want;
         r.damage = before - hp_;
         if (r.crit) push(BossEventType::Crit, current_, r.damage, 0, now_);
         checkPhase();
@@ -480,6 +486,18 @@ private:
         resource_ = next;
         push(BossEventType::ResourceChanged, current_, resource_, change, now_);
         return change;
+    }
+
+    // The most hp at which phase p (p >= 1) has started on an Hp gauge: the largest h with h / hp <= enterAt, as
+    // checkPhase compares it (in float). 0 when none.
+    int phaseGateHp(std::size_t p) const {
+        const float at = def_->phases[p].enterAt;
+        const float whole = static_cast<float>(def_->hp);
+        int h = static_cast<int>(std::floor(static_cast<double>(at) * def_->hp));
+        h = std::clamp(h, 0, def_->hp);
+        while (h > 0 && static_cast<float>(h) / whole > at) --h;
+        while (h < def_->hp && static_cast<float>(h + 1) / whole <= at) ++h;
+        return h;
     }
 
     void checkPhase() {

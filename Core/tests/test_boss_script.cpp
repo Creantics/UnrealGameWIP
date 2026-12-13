@@ -345,6 +345,69 @@ TEST_CASE("boss script: hp never falls below 1; phases follow the gauge and neve
     CHECK(s.phase() == 1);
 }
 
+TEST_CASE("boss script: one blow enters one phase at most; the next blow goes on from that phase") {
+    const BossScriptDef d = bearerBossDef(); // 3600 hp; phases at 0.6 and 0.25
+    BossScript s;
+    REQUIRE(s.reset(d, 0.0));
+    // A blow of all its hp from full stops at phase 1's gate: phase 1 entered, phase 2 not.
+    ScriptHit h = s.hit(100000, false, 0.1);
+    CHECK(s.phase() == 1);
+    CHECK(s.hp() == 2160);
+    CHECK(h.damage == 1440);
+    const BossEvents& ev = s.update(0.2);
+    int changes = 0;
+    for (const BossEvent& e : ev)
+        if (e.type == BossEventType::PhaseChanged) {
+            ++changes;
+            CHECK(e.value == 1);
+        }
+    CHECK(changes == 1);
+    // Phase 1 plays its own moves before the next blow.
+    double t = 0.2;
+    bool phaseOneMove = false;
+    for (int i = 0; i < 20 && !phaseOneMove; ++i)
+        for (const BossEvent& e : s.update(t += 0.5))
+            if (e.type == BossEventType::Tell && (e.move == d.find("set_down") || e.move == d.find("two_knocks"))) phaseOneMove = true;
+    CHECK(phaseOneMove);
+    // The next big blow stops at phase 2's gate; the one after that takes it to 1.
+    s.hit(100000, false, t);
+    CHECK(s.phase() == 2);
+    CHECK(s.hp() == 900);
+    s.hit(100000, false, t);
+    CHECK(s.hp() == 1);
+    CHECK(s.phase() == 2);
+    // A blow just short of its whole hp is gated the same way.
+    BossScript c;
+    REQUIRE(c.reset(d, 0.0));
+    c.hit(3000, false, 0.1);
+    CHECK(c.phase() == 1);
+    // Small blows cross each gate in turn, never skipping one.
+    BossScript m;
+    REQUIRE(m.reset(d, 0.0));
+    std::size_t last = 0;
+    for (int i = 0; i < 100 && m.hp() > 1; ++i) {
+        m.hit(97, false, 0.1 + i * 0.01);
+        CHECK(m.phase() <= last + 1);
+        last = m.phase();
+    }
+    CHECK(m.phase() == 2);
+}
+TEST_CASE("boss script: the phase gate's hp is the most hp at which the phase has begun") {
+    BossScriptDef d = bearerBossDef();
+    d.hp = 2000;
+    d.phases[1].enterAt = 0.66f; // 106_f1's numbers
+    d.phases[2].enterAt = 0.33f;
+    BossScript s;
+    REQUIRE(s.reset(d, 0.0));
+    s.hit(1999, false, 0.1);
+    CHECK(s.phase() == 1);
+    CHECK(s.hpShare() <= 0.66f);
+    CHECK(static_cast<float>(s.hp() + 1) / 2000.0f > 0.66f);
+    s.hit(1999, false, 0.2);
+    CHECK(s.phase() == 2);
+    CHECK(s.hpShare() <= 0.33f);
+    CHECK(static_cast<float>(s.hp() + 1) / 2000.0f > 0.33f);
+}
 TEST_CASE("boss script: the end is the answered offer") {
     const BossScriptDef d = smallDef();
     BossScript s;
@@ -411,8 +474,8 @@ TEST_CASE("boss script: table 1: a guarded move exposes the point, a shared blow
     CHECK(s.sharedBlow(now) == sharedBlow(b));
     CHECK(s.unlocked());
     CHECK(s.hit(100, true, now).damage == 250);
-    // To the last phase: at a tenth of its health the offer plays; it needs answer().
-    s.hit(100000, false, now);
+    // To the last phase: at a tenth of its health the offer plays; it needs answer(). One blow enters one phase.
+    for (int k = 0; k < 3; ++k) s.hit(100000, false, now);
     CHECK(s.hp() == 1);
     CHECK(s.phase() == 2);
     t = untilWindow(s, kBossOffer, now);
@@ -433,7 +496,7 @@ TEST_CASE("boss script: table 2: phase 0 rotation; a carry-together counter unlo
         for (const BossEvent& e : ev)
             if (e.type == BossEventType::Tell) CHECK((e.move == d.find("turn") || e.move == d.find("shoulder_shift")));
     }
-    s.hit(3000, false, t); // to the last phase
+    for (int k = 0; k < 3 && s.phase() < 2; ++k) s.hit(3000, false, t); // to the last phase, a phase a blow
     REQUIRE(s.phase() == 2);
     t = untilWindow(s, d.find("free_end"), t);
     REQUIRE(s.current() == d.find("free_end"));

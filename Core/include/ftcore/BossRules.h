@@ -110,10 +110,12 @@ public:
     std::uint8_t seenMask() const { return seen_; }
     float clock() const { return clock_; }
 
-    // Unhurt: a blow takes nothing (and is seen). Otherwise the blow as given. Negative damage is never healing.
+    // Unhurt: a blow takes nothing (and is seen) until a SurvivalClock has run out; then the rule lifts and the blow
+    // is as given, so the script runs on to its later phases. Otherwise the blow as given. Negative damage is never
+    // healing.
     int damageAllowed(int damage) {
         if (damage <= 0) return 0;
-        if (!has(BossRule::Unhurt)) return damage;
+        if (!has(BossRule::Unhurt) || survived_) return damage;
         mark(BossRule::Unhurt);
         return 0;
     }

@@ -94,4 +94,8 @@ bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepW
     return stepCarried && !stepDone && !stepWorld.empty() && directorsOnMap == 0;
 }
 
+bool bareMapDirectorNeeded(bool stepLive, int mapWorld, bool worldSwitch, int directorsOnMap) {
+    return !stepLive && mapWorld >= 0 && worldSwitch && directorsOnMap == 0;
+}
+
 } // namespace ftcore

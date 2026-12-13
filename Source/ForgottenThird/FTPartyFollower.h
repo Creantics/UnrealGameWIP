@@ -171,6 +171,7 @@ private:
 	bool bFacing = false;     // asked to turn on the spot to FaceYaw
 	float FaceYaw = 0.f;
 	bool bThroughSolid = false; // its slot was inside something solid when last placed (for the log)
+	bool bOnLeadPath = false;   // its slot is inside something solid and it walks the lead's own path instead (Place)
 	// SetSea: the sea level (cm) it keeps out of; where it last stood with footing; and whether it is held short of the
 	// sea now (for the log).
 	bool bShore = false;

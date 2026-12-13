@@ -190,6 +190,35 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 			bHeldShort = true;
 		}
 	}
+	// Its slot (beside the lead's path) inside something solid, a wall or a rock, while the lead's own path at its place
+	// is clear: it takes the path, as the lead walked it, rather than standing held while the lead walks on; once its
+	// slot is clear again it eases back onto it (-LocoNoFollowerTraversal: not, as before).
+	if (!bCarried && !bNoTraversal && PathPoint && !bHeldShort && !Spot.Equals(*PathPoint, 1.0))
+	{
+		const UWorld* SolidWorld = GetWorld();
+		const double Top = FMath::Max(static_cast<double>(LeadFeetZ), Was.Z) + 150.0;
+		const double Bottom = FMath::Min(static_cast<double>(LeadFeetZ), Was.Z) - 300.0;
+		const auto StartsInSolid = [SolidWorld, Top, Bottom, this](const FVector2D& P)
+		{
+			FHitResult SolidHit;
+			return SolidWorld->LineTraceSingleByChannel(SolidHit, FVector(P.X, P.Y, Top), FVector(P.X, P.Y, Bottom), ECC_Visibility, TraceParams)
+				&& SolidHit.bStartPenetrating;
+		};
+		const bool bTakePath = SolidWorld && StartsInSolid(Spot) && !StartsInSolid(*PathPoint);
+		if (bTakePath)
+		{
+			StrayWay = (Spot - *PathPoint).GetSafeNormal();
+			Spot = *PathPoint;
+			Stray = Spot - Ground;
+			bHeldShort = true;
+		}
+		if (bTakePath != bOnLeadPath)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot %s at (%.0f, %.0f)."), *LogName,
+				bTakePath ? TEXT("runs into something solid; it takes the lead's path") : TEXT("is clear again; it eases back onto it"), Spot.X, Spot.Y);
+			bOnLeadPath = bTakePath;
+		}
+	}
 	// On a map with a sea it stands on the land: a spot with no footing (out over the water, on ground at or under the sea
 	// level, or over a drop the look down doesn't reach) is given up for a point short of the sea on the way out from
 	// where the lead walked, so it walks the shore beside the lead (in a jump or a fall too). Not while a traversal

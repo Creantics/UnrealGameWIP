@@ -185,4 +185,24 @@ inline bool worldStateBoxCovers(const double centreCm[3], double yawDeg, const d
     return std::abs(lx) <= sizeM[0] * 50.0 + eps && std::abs(ly) <= sizeM[1] * 50.0 + eps && std::abs(dz) <= sizeM[2] * 50.0 + eps;
 }
 
+// What a hide row does to one built piece: a placed mesh's bounds, or one instance of a cell's instanced meshes (the
+// grey maps draw most boxes and room pieces as instances). Outside: its centre is not in the box. Kept: it is larger
+// than the volume (its bounds' largest half-extent, cm, doubled past the volume's largest side): never the ground or a
+// whole wall run. Hide: otherwise. No allocation.
+enum class WorldStatePieceCall : std::uint8_t { Outside, Kept, Hide };
+inline WorldStatePieceCall worldStatePieceCall(const double centreCm[3], double yawDeg, const double sizeM[3], const double pieceCentreCm[3],
+                                               double pieceHalfMaxCm) {
+    if (!worldStateBoxCovers(centreCm, yawDeg, sizeM, pieceCentreCm)) return WorldStatePieceCall::Outside;
+    const double largestCm = std::fmax(sizeM[0], std::fmax(sizeM[1], sizeM[2])) * 100.0;
+    if (!(pieceHalfMaxCm * 2.0 <= largestCm)) return WorldStatePieceCall::Kept;
+    return WorldStatePieceCall::Hide;
+}
+
+// An instance is hidden by a zero scale (its draw goes, and the engine drops its collision body with it); one already
+// at (near) zero scale is hidden and is not counted again. No allocation.
+inline bool worldStateInstanceHidden(const double scale[3]) {
+    constexpr double kZero = 1e-4;
+    return std::abs(scale[0]) <= kZero && std::abs(scale[1]) <= kZero && std::abs(scale[2]) <= kZero;
+}
+
 } // namespace ftcore

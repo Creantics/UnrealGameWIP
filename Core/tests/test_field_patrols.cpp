@@ -203,3 +203,75 @@ TEST_CASE("field patrols: the guard and the line-up allocate nothing once a stri
     CHECK(g.routeCount == 2);
     CHECK(lineup == "brute,spitter");
 }
+TEST_CASE("field patrols: on the nav path the guard paces along the lead's way, ahead m in, round a bend") {
+    FieldPatrolRow row;
+    row.ahead = 8.f;
+    row.width = 5.f;
+    // A path that goes 6 m east, then turns north: the guard's middle is 2 m up the north leg.
+    const Vec2 bent[] = {{0.f, 0.f}, {6.f, 0.f}, {6.f, 20.f}};
+    bool on = false;
+    const GuardSpec g = fieldPatrolGuardOnPath(row, bent, 3, Vec2{1.f, 0.f}, &on);
+    CHECK(on);
+    REQUIRE(g.routeCount == 2);
+    // The far end 13 m along (7 m up the north leg), the near end 4 m along (on the east leg): both on the path.
+    CHECK(g.route[0].x == doctest::Approx(6.f));
+    CHECK(g.route[0].y == doctest::Approx(7.f));
+    CHECK(g.route[1].x == doctest::Approx(4.f));
+    CHECK(g.route[1].y == doctest::Approx(0.f));
+    // Facing back down the north leg, toward the lead's way in.
+    CHECK(g.facing.x == doctest::Approx(0.f));
+    CHECK(g.facing.y == doctest::Approx(-1.f));
+    // The facing rule would have put it 8 m east, out past the bend, 5 m either side: off this path.
+    const GuardSpec across = fieldPatrolGuard(row, bent[0], Vec2{1.f, 0.f});
+    CHECK(across.route[0].x == doctest::Approx(8.f));
+}
+
+TEST_CASE("field patrols: a nav path shorter than ahead puts the guard at its end; none falls back to the facing") {
+    FieldPatrolRow row;
+    row.ahead = 8.f;
+    row.width = 5.f;
+    const Vec2 shortPath[] = {{0.f, 0.f}, {0.f, 6.f}};
+    bool on = false;
+    const GuardSpec g = fieldPatrolGuardOnPath(row, shortPath, 2, Vec2{0.f, 1.f}, &on);
+    CHECK(on);
+    REQUIRE(g.routeCount == 2);
+    CHECK(g.route[0].y == doctest::Approx(6.f)); // the far end and the middle at the path's end
+    CHECK(g.route[1].y == doctest::Approx(4.f)); // the near end at half of ahead
+    // Shorter than half of ahead: a sentry at its end.
+    const Vec2 stub[] = {{0.f, 0.f}, {0.f, 3.f}};
+    const GuardSpec s = fieldPatrolGuardOnPath(row, stub, 2, Vec2{0.f, 1.f}, &on);
+    CHECK(on);
+    CHECK(s.routeCount == 1);
+    CHECK(s.route[0].y == doctest::Approx(3.f));
+    // No path: one point, a path of no length, or none at all: the facing rule, and onPath false.
+    const Vec2 one[] = {{2.f, 3.f}};
+    const GuardSpec f1 = fieldPatrolGuardOnPath(row, one, 1, Vec2{1.f, 0.f}, &on);
+    CHECK_FALSE(on);
+    const GuardSpec want = fieldPatrolGuard(row, Vec2{2.f, 3.f}, Vec2{1.f, 0.f});
+    CHECK(f1.routeCount == want.routeCount);
+    CHECK(f1.route[0].x == doctest::Approx(want.route[0].x));
+    CHECK(f1.route[0].y == doctest::Approx(want.route[0].y));
+    const Vec2 still[] = {{2.f, 3.f}, {2.f, 3.f}};
+    fieldPatrolGuardOnPath(row, still, 2, Vec2{1.f, 0.f}, &on);
+    CHECK_FALSE(on);
+    fieldPatrolGuardOnPath(row, nullptr, 0, Vec2{1.f, 0.f}, &on);
+    CHECK_FALSE(on);
+}
+
+TEST_CASE("field patrols: a point along a path: its ends clamp, a zero-length leg is stepped over") {
+    const Vec2 p[] = {{0.f, 0.f}, {3.f, 4.f}, {3.f, 4.f}, {3.f, 10.f}};
+    Vec2 at{}, dir{};
+    REQUIRE(pathPointAt(p, 4, 2.5f, at, dir));
+    CHECK(at.x == doctest::Approx(1.5f));
+    CHECK(at.y == doctest::Approx(2.f));
+    CHECK(dir.x == doctest::Approx(0.6f));
+    REQUIRE(pathPointAt(p, 4, 8.f, at, dir));
+    CHECK(at.x == doctest::Approx(3.f));
+    CHECK(at.y == doctest::Approx(7.f));
+    CHECK(dir.y == doctest::Approx(1.f));
+    REQUIRE(pathPointAt(p, 4, 100.f, at, dir));
+    CHECK(at.y == doctest::Approx(10.f));
+    REQUIRE(pathPointAt(p, 4, -3.f, at, dir));
+    CHECK(at.x == doctest::Approx(0.f));
+    CHECK_FALSE(pathPointAt(p, 1, 1.f, at, dir));
+}

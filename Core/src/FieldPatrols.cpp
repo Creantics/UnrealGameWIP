@@ -171,6 +171,55 @@ GuardSpec fieldPatrolGuard(const FieldPatrolRow& row, Vec2 start, Vec2 facing) {
     return g;
 }
 
+bool pathPointAt(const Vec2* path, std::size_t n, float arc, Vec2& at, Vec2& dir) {
+    if (!path || n < 2) return false;
+    float total = 0.f;
+    for (std::size_t i = 1; i < n; ++i) total += std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    if (!(total > 1e-3f) || !std::isfinite(total)) return false;
+    const float want = std::isfinite(arc) ? std::clamp(arc, 0.f, total) : 0.f;
+    float walked = 0.f;
+    // The last segment with length is where an arc at the very end falls.
+    std::size_t last = 0;
+    for (std::size_t i = 1; i < n; ++i)
+        if (std::hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y) > 1e-4f) last = i;
+    for (std::size_t i = 1; i < n; ++i) {
+        const float dx = path[i].x - path[i - 1].x, dy = path[i].y - path[i - 1].y;
+        const float len = std::hypot(dx, dy);
+        if (!(len > 1e-4f)) continue;
+        if (walked + len >= want || i == last) {
+            const float k = std::clamp((want - walked) / len, 0.f, 1.f);
+            at = {path[i - 1].x + dx * k, path[i - 1].y + dy * k};
+            dir = {dx / len, dy / len};
+            return true;
+        }
+        walked += len;
+    }
+    return false;
+}
+
+GuardSpec fieldPatrolGuardOnPath(const FieldPatrolRow& row, const Vec2* path, std::size_t n, Vec2 facing, bool* onPath) {
+    Vec2 mid{}, dir{};
+    if (!pathPointAt(path, n, row.ahead, mid, dir)) {
+        if (onPath) *onPath = false;
+        return fieldPatrolGuard(row, n > 0 && path ? path[0] : Vec2{}, facing);
+    }
+    if (onPath) *onPath = true;
+    Vec2 farEnd{}, nearEnd{}, farDir{}, nearDir{};
+    pathPointAt(path, n, row.ahead + row.width, farEnd, farDir);
+    pathPointAt(path, n, std::max(row.ahead - row.width, 0.5f * row.ahead), nearEnd, nearDir);
+    GuardSpec g;
+    g.route[0] = farEnd;
+    g.route[1] = nearEnd;
+    g.routeCount = 2;
+    // Facing back down the path, toward the lead's way in.
+    g.facing = {-dir.x, -dir.y};
+    if (std::hypot(farEnd.x - nearEnd.x, farEnd.y - nearEnd.y) < 1e-3f) {
+        g.route[0] = mid;
+        g.routeCount = 1; // a path that ends at the guard's middle: a sentry there
+    }
+    return g;
+}
+
 void fieldPatrolLineup(const FieldPatrolRow& row, std::string& out) {
     out.clear();
     for (const std::string& k : row.enemies) {

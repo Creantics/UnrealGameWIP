@@ -64,6 +64,11 @@ FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);
 // its field and in-world arena steps have a host): the step is carried and not done, it plays in a big world
 // (`stepWorld` set), and the map holds no director of its own. A map that holds one keeps it: never a second.
 FTCORE_API bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string_view stepWorld, int directorsOnMap);
+// Whether a map opened bare (no live story step) must get an explore director for its world's boot switches: no step
+// is live, the map is a world's (`mapWorld`, WorldTable::findWorld of the map's name, >= 0), a world boot switch was
+// given (-WorldStartAt, -WorldDistrict or -WorldAutoPlay: only these read the world), and the map holds no director of
+// its own. Any other bare launch (a map screen, a standalone arena, a still) stays as it is. No allocation.
+FTCORE_API bool bareMapDirectorNeeded(bool stepLive, int mapWorld, bool worldSwitch, int directorsOnMap);
 
 // The story's launch switches, over the game's config when given (so a launch file can point the game at a story folder
 // and its grey maps without editing a settings file):

@@ -32,9 +32,8 @@
 
 namespace
 {
-// How long the result stays on the screen before the explore character comes back (the autopilot's runs: shorter).
-constexpr double kArenaHostHold = 3.0;
-constexpr double kArenaHostAutoHold = 1.0;
+// How long the result stays on the screen before the explore character comes back: ftcore::arenaHostHoldDone (the
+// autopilot's runs: shorter, but long enough for the last knockout's ragdoll to settle, within a cap).
 // -ArenaStepShot: seconds of a story step's fight before its one still.
 constexpr float kArenaStepShotAfter = 4.f;
 // How far inside the zone's walls a follower stands (metres).
@@ -432,6 +431,12 @@ void AFTArenaHost::StartStepHere()
 	}
 
 	Lead = Body;
+	if (AFTExploreDirector* Director = ExploreDirector.Get())
+	{
+		// A scene start whose set-down goes straight into this fight: its feet check would read the floor the fight ends
+		// on, so it is closed here, with its line, before the body steps out.
+		Director->EndStartCheckForFight();
+	}
 	StepOut(*Body);
 	if (AFTExploreDirector* Director = ExploreDirector.Get())
 	{
@@ -511,8 +516,8 @@ void AFTArenaHost::Tick(float DeltaSeconds)
 			UE_LOG(LogForgottenThird, Display, TEXT("Arena: step shot requested, %s."), *StepShot);
 		}
 	}
-	const double Hold = Runner->IsAutoPlay() ? kArenaHostAutoHold : kArenaHostHold;
-	if (Runner->IsFinished() && Runner->GetResultAge() >= Hold && !bFinished && !Runner->IsDefeatAsking())
+	if (Runner->IsFinished() && ftcore::arenaHostHoldDone(Runner->GetResultAge(), Runner->IsAutoPlay(), Runner->IsKoSettling()) && !bFinished
+		&& !Runner->IsDefeatAsking())
 	{
 		if (Runner->GetDefeatChoice() == ftcore::DefeatChoice::QuitToTitle)
 		{

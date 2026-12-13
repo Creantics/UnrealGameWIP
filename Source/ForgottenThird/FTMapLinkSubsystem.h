@@ -37,6 +37,18 @@
 class AActor;
 class AFTExploreDirector;
 class UFTGameInstance;
+class UInstancedStaticMeshComponent;
+
+// One hidden instance per world state, for UFTMapLinkSubsystem::CheckHiddenInstances: its component and index, the trace's
+// ends (cm), the state's name.
+struct FFTWorldStateProbe
+{
+	TWeakObjectPtr<UInstancedStaticMeshComponent> Ism;
+	FVector TraceFrom = FVector::ZeroVector;
+	FVector TraceTo = FVector::ZeroVector;
+	int32 Item = -1;
+	FString State;
+};
 
 UCLASS()
 class FORGOTTENTHIRD_API UFTMapLinkSubsystem : public UGameInstanceSubsystem
@@ -84,6 +96,8 @@ private:
 	static ftcore::MapFlagState ReadSceneReached(const void* Ctx, std::string_view Scene);
 	// The story states of the current map, once per map opened (a second step on the same map leaves them be).
 	void LayWorldStates();
+	// Half a second after the hides: a trace through each state's first hidden instance shows its collision body gone.
+	void CheckHiddenInstances();
 	FString CurrentMap() const;
 	bool PlanPoint(const FString& Map, const FVector& At, double& X, double& Y, double& Z);
 	void Hop(int32 LinkIndex, const ftcore::MapPlace& To, const TCHAR* Kind);
@@ -107,6 +121,7 @@ private:
 	ftcore::MapLinkTable Links;
 	ftcore::WorldStateTable States;
 	TWeakObjectPtr<UWorld> StatesLaidIn;
+	TArray<FFTWorldStateProbe> HiddenProbes;
 	ftcore::MapTravelPicker Picker;
 	FString PickerMap;
 	// The link last used, until the target map's field step says where it arrived.

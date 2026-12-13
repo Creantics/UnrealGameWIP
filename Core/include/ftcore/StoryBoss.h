@@ -33,7 +33,8 @@
 // they like.
 // An unhurt boss on a SurvivalClock takes no hp: a blow on its unlocked weak point (StoryBossTick::blows, counted by the
 // host even when the floor held it) is a crit that takes kUnhurtCritShare of the clock off (BossRulesRun::creditClock),
-// the boss template's rule. Nothing pierces unhurt.
+// the boss template's rule. Nothing pierces unhurt while its clock runs. Once the clock is out the rule lifts: the
+// blows feed the script, its later phases enter on its health as written, and it ends on its answered offer.
 
 #include "ftcore/BossRules.h"
 #include "ftcore/BossScript.h"
@@ -119,7 +120,12 @@ public:
     bool valid() const { return valid_; }
     const BossScript& script() const { return script_; }
     const BossRulesRun& rules() const { return rules_; }
-    bool over() const { return valid_ && (script_.ended() || rules_.survived()) && rules_.holdMet(); }
+    // Over: the script ended (its offer answered), or the SurvivalClock of a boss that is not unhurt ran out. An
+    // unhurt boss's clock only lifts the rule: its script then runs on, its later phases entering on its health, to
+    // its offer. The frame held long enough either way.
+    bool over() const {
+        return valid_ && (script_.ended() || (rules_.survived() && !rules_.has(BossRule::Unhurt))) && rules_.holdMet();
+    }
 
     const StoryBossOut& tick(const StoryBossTick& in) {
         const BossEvents none{};

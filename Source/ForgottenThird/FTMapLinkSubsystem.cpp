@@ -4,6 +4,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
@@ -12,6 +13,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "TimerManager.h"
 
 #include "ForgottenThird.h"
 #include "FTExploreDirector.h"
@@ -173,6 +175,35 @@ ftcore::MapFlagState UFTMapLinkSubsystem::ReadSceneReached(const void* Ctx, std:
 	return Story->GetRunner().sceneIndex() >= At ? ftcore::MapFlagState::Set : ftcore::MapFlagState::Unset;
 }
 
+void UFTMapLinkSubsystem::CheckHiddenInstances()
+{
+	const UWorld* World = GetWorld();
+	for (const FFTWorldStateProbe& Probe : HiddenProbes)
+	{
+		const UInstancedStaticMeshComponent* Ism = Probe.Ism.Get();
+		if (!World || !Ism)
+		{
+			continue;
+		}
+		// Every object type, every hit on the way: the hidden instance's own body (its component and index) must not be one.
+		TArray<FHitResult> Hits;
+		World->LineTraceMultiByObjectType(Hits, Probe.TraceFrom, Probe.TraceTo, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),
+			FCollisionQueryParams(FName(TEXT("FTWorldStateProbe")), true));
+		const FHitResult* Own = Hits.FindByPredicate([Ism, &Probe](const FHitResult& H) { return H.GetComponent() == Ism && H.Item == Probe.Item; });
+		if (Own)
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s: a hidden instance still blocks a trace at (%.0f, %.0f, %.0f) cm: its collision was not dropped."),
+				*Probe.State, Own->ImpactPoint.X, Own->ImpactPoint.Y, Own->ImpactPoint.Z);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s: a hidden instance's collision is gone: a trace down through it at (%.0f, %.0f) cm meets %d bodies, none of it."),
+				*Probe.State, Probe.TraceFrom.X, Probe.TraceFrom.Y, Hits.Num());
+		}
+	}
+	HiddenProbes.Reset();
+}
+
 void UFTMapLinkSubsystem::LayWorldStates()
 {
 	Table(); // loads the tables (the states with them) on first use
@@ -182,6 +213,7 @@ void UFTMapLinkSubsystem::LayWorldStates()
 		return;
 	}
 	StatesLaidIn = World;
+	HiddenProbes.Reset();
 	const FString Map = CurrentMap();
 	const FTCHARToUTF8 MapUtf8(*Map);
 	const std::string_view MapName(MapUtf8.Get(), static_cast<size_t>(MapUtf8.Length()));
@@ -207,6 +239,13 @@ void UFTMapLinkSubsystem::LayWorldStates()
 	Read.sceneCtx = Story;
 	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static const FName kStateTag(TEXT("FTWorldState"));
+	// -WorldStateHoldTest=<state> (test-only): that state holds on its map whatever its flag or scene says, for a light start
+	// of a map whose story state the start cannot reach.
+	FString HoldTest;
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("WorldStateHoldTest="), HoldTest);
+#endif
+	TArray<UInstancedStaticMeshComponent*> Instanced; // per holder, at the map's start only
 	// One line per state on this map, in the table's order.
 	TArray<FString> Done;
 	for (const ftcore::WorldStateBox& First : States.boxes)
@@ -217,16 +256,21 @@ void UFTMapLinkSubsystem::LayWorldStates()
 			continue;
 		}
 		Done.Add(State);
-		int32 Added = 0, AddRows = 0, HideRows = 0, Hidden = 0, Kept = 0;
+		int32 Added = 0, AddRows = 0, HideRows = 0, Hidden = 0, Kept = 0, HiddenInstances = 0;
+		const bool bHoldTest = !HoldTest.IsEmpty() && HoldTest == State;
+		if (bHoldTest)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("WorldState: -WorldStateHoldTest: %s is made to hold on %s (a test start)."), *State, *Map);
+		}
 		// The state's condition as its first row writes it (its other rows test the same flag or scene, some negated).
-		const ftcore::MapFlagState Holds = ftcore::worldStateHolds(First.when, Read);
+		const ftcore::MapFlagState Holds = bHoldTest ? ftcore::MapFlagState::Set : ftcore::worldStateHolds(First.when, Read);
 		for (const ftcore::WorldStateBox& B : States.boxes)
 		{
 			if (B.state != First.state || B.map != MapName)
 			{
 				continue;
 			}
-			const ftcore::MapFlagState Now = ftcore::worldStateHolds(B.when, Read);
+			const ftcore::MapFlagState Now = bHoldTest ? ftcore::MapFlagState::Set : ftcore::worldStateHolds(B.when, Read);
 			const bool bAdd = B.kind == ftcore::WorldStateBoxKind::Add;
 			AddRows += bAdd ? 1 : 0;
 			HideRows += bAdd ? 0 : 1;
@@ -251,9 +295,10 @@ void UFTMapLinkSubsystem::LayWorldStates()
 				}
 				continue;
 			}
-			// Hide: each built piece whose centre lies inside, if it is no larger than the volume (never the ground).
+			// Hide: each built piece whose centre lies inside, if it is no larger than the volume (never the ground)
+			// (ftcore::worldStatePieceCall): placed meshes, and each instance of a cell's instanced meshes (the grey maps
+			// draw most boxes and room pieces as instances on a cell holder).
 			const double Centre[3] = {E.x, E.y, E.z};
-			const double Largest = FMath::Max3(B.size[0], B.size[1], B.size[2]) * 100.0;
 			const int32 HiddenBefore = Hidden;
 			const int32 KeptBefore = Kept;
 			for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
@@ -266,18 +311,77 @@ void UFTMapLinkSubsystem::LayWorldStates()
 				FVector Origin, Extent;
 				Piece->GetActorBounds(true, Origin, Extent);
 				const double Point[3] = {Origin.X, Origin.Y, Origin.Z};
-				if (!ftcore::worldStateBoxCovers(Centre, E.yaw, B.size, Point))
-				{
-					continue;
-				}
-				if (Extent.GetMax() * 2.0 > Largest)
+				const ftcore::WorldStatePieceCall Call = ftcore::worldStatePieceCall(Centre, E.yaw, B.size, Point, Extent.GetMax());
+				if (Call == ftcore::WorldStatePieceCall::Kept)
 				{
 					++Kept;
+				}
+				else if (Call == ftcore::WorldStatePieceCall::Hide)
+				{
+					Piece->SetActorHiddenInGame(true);
+					Piece->SetActorEnableCollision(false);
+					++Hidden;
+				}
+			}
+			// An instance is hidden by a zero scale, teleported: the draw goes, and the engine drops its collision body
+			// (FInstancedMeshComponentBodies::UpdateTransform terms a body whose scale is nearly zero). Indices stay.
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				AActor* Holder = *It;
+				if (Holder->ActorHasTag(kStateTag) || Holder->IsHidden())
+				{
 					continue;
 				}
-				Piece->SetActorHiddenInGame(true);
-				Piece->SetActorEnableCollision(false);
-				++Hidden;
+				Holder->GetComponents<UInstancedStaticMeshComponent>(Instanced);
+				for (UInstancedStaticMeshComponent* Ism : Instanced)
+				{
+					const UStaticMesh* PieceMesh = Ism ? Ism->GetStaticMesh() : nullptr;
+					if (!PieceMesh || !Ism->IsVisible())
+					{
+						continue;
+					}
+					const FBox Local = PieceMesh->GetBoundingBox();
+					for (int32 K = 0; K < Ism->GetInstanceCount(); ++K)
+					{
+						FTransform At;
+						if (!Ism->GetInstanceTransform(K, At, true))
+						{
+							continue;
+						}
+						const FVector S = At.GetScale3D();
+						const double Scale[3] = {S.X, S.Y, S.Z};
+						if (ftcore::worldStateInstanceHidden(Scale))
+						{
+							continue;
+						}
+						const FBox Box = Local.TransformBy(At);
+						const FVector Origin = Box.GetCenter();
+						const double Point[3] = {Origin.X, Origin.Y, Origin.Z};
+						const ftcore::WorldStatePieceCall Call = ftcore::worldStatePieceCall(Centre, E.yaw, B.size, Point, Box.GetExtent().GetMax());
+						if (Call == ftcore::WorldStatePieceCall::Kept)
+						{
+							++Kept;
+						}
+						else if (Call == ftcore::WorldStatePieceCall::Hide)
+						{
+							At.SetScale3D(FVector::ZeroVector);
+							Ism->UpdateInstanceTransform(K, At, true, true, true);
+							if (HiddenInstances == 0)
+							{
+								// Down through the hidden piece, from a little over its top to a little under its middle.
+								FFTWorldStateProbe Probe;
+								Probe.Ism = Ism;
+								Probe.TraceFrom = FVector(Origin.X, Origin.Y, Box.Max.Z + 10.0);
+								Probe.TraceTo = FVector(Origin.X, Origin.Y, Origin.Z - 1.0);
+								Probe.Item = K;
+								Probe.State = State;
+								HiddenProbes.Add(Probe);
+							}
+							++Hidden;
+							++HiddenInstances;
+						}
+					}
+				}
 			}
 			if (Hidden == HiddenBefore && Kept == KeptBefore)
 			{
@@ -289,9 +393,14 @@ void UFTMapLinkSubsystem::LayWorldStates()
 		const FString When = !First.when.flag.empty() ? FT::ToFString(First.when.flag) : TEXT("@") + FT::ToFString(First.when.scene);
 		const TCHAR* Said = Holds == ftcore::MapFlagState::Set ? TEXT("holds") : Holds == ftcore::MapFlagState::Unset ? TEXT("does not hold")
 			: TEXT("can't be told (the map as built)");
-		UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s on %s %s (%s%s): %d of %d boxes shown, %d map pieces hidden by %d volumes%s."), *State, *Map, Said,
-			First.when.negate ? TEXT("!") : TEXT(""), *When, Added, AddRows, Hidden, HideRows,
-			Kept > 0 ? *FString::Printf(TEXT(" (%d larger pieces kept)"), Kept) : TEXT(""));
+		UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s on %s %s (%s%s): %d of %d boxes shown, %d map pieces hidden by %d volumes (%d of them instances)%s."), *State,
+			*Map, bHoldTest ? TEXT("holds (-WorldStateHoldTest)") : Said, First.when.negate ? TEXT("!") : TEXT(""), *When, Added, AddRows, Hidden, HideRows,
+			HiddenInstances, Kept > 0 ? *FString::Printf(TEXT(" (%d larger pieces kept)"), Kept) : TEXT(""));
+	}
+	if (!HiddenProbes.IsEmpty())
+	{
+		FTimerHandle Check;
+		World->GetTimerManager().SetTimer(Check, FTimerDelegate::CreateUObject(this, &UFTMapLinkSubsystem::CheckHiddenInstances), 0.5f, false);
 	}
 }
 
