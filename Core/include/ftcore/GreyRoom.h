@@ -116,6 +116,15 @@ struct GreyGround {
     const void* ctx = nullptr;
 };
 
+// A wall door of a standing room that leads out (lead 'out'), as placed: the middle of its opening at the outer face (the
+// host's face for a carved room, the wall's outside for a shell), the face's outward normal in the plan, its width, its
+// sill (the opening's foot) and head (its top), and the passage's depth from the outer face in to the room's clear volume.
+struct GreyDoorOut {
+    GreyFace face = GreyFace::U0;
+    double x = 0.0, y = 0.0;   // plan m
+    double nx = 0.0, ny = 0.0; // unit, plan
+    double width = 0.0, sill = 0.0, head = 0.0, depth = 0.0;
+};
 // One room as placed. Sizes are along the room's own u (w), w (d) and up (h).
 struct GreyRoomPlan {
     GreyRoomFate fate = GreyRoomFate::Refused;
@@ -129,6 +138,7 @@ struct GreyRoomPlan {
     bool proposed = false;                // any dimension at its proposed size: the marked tint
     std::size_t pieces = 0, runs = 0, passages = 0, kept = 0;
     double longestPassage = 0.0;
+    std::vector<GreyDoorOut> doorsOut; // its wall doors that lead out, in the row's order (bearing doors are not listed)
 };
 
 enum class GreyPieceKind : std::uint8_t { Solid, Lining, Run };
@@ -861,6 +871,7 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
         const bool carved = p.host != none;
         cuts.clear();
         holes.clear();
+        p.doorsOut.clear();
         cuts.push_back({{-w * 0.5, w * 0.5, -d * 0.5, d * 0.5, p.floor, p.top}, false});
         // How far out of the room a cut through the host goes along a face: to the host's face (carved, out), to the
         // other room's face (room, same host), or the wall only.
@@ -982,6 +993,23 @@ inline void greyRoomsBuild(const std::vector<GreyRoomRow>& rows, const std::vect
             else if (f == GreyFace::W1) cut = {c0, c1, d * 0.5, d * 0.5 + depth, z0, z1};
             else cut = {c0, c1, -d * 0.5 - depth, -d * 0.5, z0, z1};
             cuts.push_back({cut, carved});
+            if (g.kind == GreyOpeningKind::Door && lead == GreyLead::Out) {
+                GreyDoorOut door;
+                door.face = f;
+                const double ou = f == GreyFace::U1 ? w * 0.5 + depth : f == GreyFace::U0 ? -w * 0.5 - depth : (c0 + c1) * 0.5;
+                const double ow = f == GreyFace::W1 ? d * 0.5 + depth : f == GreyFace::W0 ? -d * 0.5 - depth : (c0 + c1) * 0.5;
+                roomToPlan(p, ou, ow, door.x, door.y);
+                double nu = 0.0, nw = 0.0;
+                normalOf(f, nu, nw);
+                const double rc = std::cos(p.rot * kDeg), rs = std::sin(p.rot * kDeg);
+                door.nx = nu * rc - nw * rs;
+                door.ny = nu * rs + nw * rc;
+                door.width = g.b;
+                door.sill = z0;
+                door.head = z1;
+                door.depth = depth;
+                p.doorsOut.push_back(door);
+            }
             if (carved) {
                 ++p.passages;
                 p.longestPassage = std::max(p.longestPassage, depth);

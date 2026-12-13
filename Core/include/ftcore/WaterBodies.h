@@ -243,6 +243,12 @@ FTCORE_API const char* waterStepOutName(WaterStepOut s);
 inline constexpr double kWaterClimbReachCm = 90.0;
 inline constexpr double kWaterClimbTopMostCm = 330.0;
 inline constexpr double kWaterClimbTopLeastCm = 20.0;
+// TryWaterClimb's other figures: its wall trace runs this far over the surface (at the chest when that is higher); its
+// top traces stand at the capsule's radius plus each of these past the wall's face, nearest first; and the standing
+// capsule it tests stands this far over the top found. Read by the game's climb and by the swim-in judge (SwimIn.h).
+inline constexpr double kWaterClimbFaceOverSurfaceCm = 10.0;
+inline constexpr double kWaterClimbOntoPastCm[3] = {12.0, 55.0, 95.0};
+inline constexpr double kWaterClimbStandLiftCm = 2.0;
 // The swim-out print's way out of a body for a top: the step-out rule first (Under, StepOut); a top it calls High
 // that lies over the surface and from kWaterClimbTopLeastCm to kWaterClimbTopMostCm over the feet is a climb-out; the
 // rest stay High. The compare is on whole centimetres, as the step-out rule's.

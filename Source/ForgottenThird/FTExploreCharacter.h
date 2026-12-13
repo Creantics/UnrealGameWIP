@@ -465,6 +465,19 @@ private:
 	float LookRest = 0.f; // seconds since the last look input
 	float FaceBy = 0.f;   // -LocoFace=<deg>
 	bool bPortraitWalk = false;   // -ExplorePortraitWalk
+	// -ExploreSwimAhead=<s> (dev, not shipped): a test start's own input in the water, as a player's. From the first
+	// frame the lead is in the water it holds forward along the facing the start gave, and presses jump (HandleJump, then
+	// HandleJumpRelease the next frame) every kSwimAheadPressEvery s, which climbs out where TryWaterClimb finds a wall
+	// ahead it can go up. Once out and dry it walks on kSwimAheadWalkIn s, prints where the lead's feet stand, and quits
+	// 0; still in the water after s seconds (or never in it within s), it prints where and quits 1. No teleport.
+	void TickSwimAhead(float DeltaSeconds);
+	float SwimAheadSeconds = 0.f; // 0: off
+	float SwimAheadTime = 0.f;    // since the switch's first frame
+	float SwimAheadWetAt = -1.f;  // SwimAheadTime when the lead was first in the water
+	float SwimAheadPressAt = -10.f;
+	float SwimAheadDryAt = -1.f;  // SwimAheadTime when the lead stood dry after the water
+	bool bSwimAheadPressed = false;
+	bool bSwimAheadDone = false;
 	float PortraitMoveScale = 0.5f; // -ExplorePortraitMoveScale=<0..1> (1 runs)
 	bool bPortraitJump = false;   // -ExplorePortraitJump
 	double PortraitJumpAt = -10.0;

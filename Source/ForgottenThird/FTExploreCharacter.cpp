@@ -351,6 +351,8 @@ void AFTExploreCharacter::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("LocoJump="), JumpEvery);
 	// -ExploreWalk: the lead walks the portrait's slow circle outside a portrait too (moving attacks in captures).
 	bPortraitWalk = FParse::Param(FCommandLine::Get(), TEXT("ExploreWalk"));
+	// -ExploreSwimAhead=<s>: forward and the climb in the water, as a player's (TickSwimAhead; FTExploreCharacter.h).
+	FParse::Value(FCommandLine::Get(), TEXT("ExploreSwimAhead="), SwimAheadSeconds);
 	// -ExploreWedge drops the lead into a V trench too steep to stand in; -ExploreWedgeShot=<path prefix> films it
 	// in the trench and after the step back (<prefix>_in.png, <prefix>_out.png), then quits.
 	bWedgePending = FParse::Param(FCommandLine::Get(), TEXT("ExploreWedge"));
@@ -3541,6 +3543,7 @@ void AFTExploreCharacter::Tick(float DeltaSeconds)
 	}
 #if !UE_BUILD_SHIPPING
 	TickSwimProof(DeltaSeconds);
+	TickSwimAhead(DeltaSeconds);
 #endif
 	if (bPortraitWalk)
 	{
@@ -4945,6 +4948,79 @@ void AFTExploreCharacter::PoseSwim(float TargetPitch, float DeltaSeconds)
 	// facing turned together.
 	const FQuat Pitch = FRotator(SwimPitch, 0.0, 0.0).Quaternion();
 	Body->SetRelativeLocationAndRotation(Pitch.RotateVector(SwimMeshLoc), Pitch * SwimMeshRot.Quaternion());
+}
+
+void AFTExploreCharacter::TickSwimAhead(float DeltaSeconds)
+{
+#if UE_BUILD_SHIPPING
+	(void)DeltaSeconds;
+#else
+	constexpr float kSwimAheadPressEvery = 0.5f; // s between jump presses in the water
+	constexpr float kSwimAheadWalkIn = 1.5f;     // s walked on once out and dry
+	if (!(SwimAheadSeconds > 0.f) || bSwimAheadDone)
+	{
+		return;
+	}
+	SwimAheadTime += DeltaSeconds;
+	if (bSwimAheadPressed)
+	{
+		bSwimAheadPressed = false;
+		HandleJumpRelease();
+	}
+	const bool bWet = WaterNow.mode != ftcore::WaterMode::Dry;
+	const FVector At = GetActorLocation();
+	const double Feet = At.Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const auto Finish = [this, &At, Feet](int32 Code, const TCHAR* What)
+	{
+		bSwimAheadDone = true;
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreSwimAhead: %s after %.1f s: the lead's feet at (%.0f, %.0f, %.0f) cm, %s, %s."), What,
+			SwimAheadTime, At.X, At.Y, Feet, WaterNow.mode == ftcore::WaterMode::Dry ? TEXT("dry") : TEXT("in the water"),
+			GetCharacterMovement()->IsMovingOnGround() ? TEXT("on the floor") : TEXT("off the floor"));
+		FTRequestExit(Code, TEXT("ExploreSwimAhead"));
+	};
+	if (SwimAheadWetAt < 0.f)
+	{
+		if (!bWet)
+		{
+			if (SwimAheadTime > SwimAheadSeconds)
+			{
+				Finish(1, TEXT("never in the water"));
+			}
+			return;
+		}
+		SwimAheadWetAt = SwimAheadTime;
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreSwimAhead: in the water at (%.0f, %.0f) cm, the feet at %.0f cm, facing %.0f; forward held for "
+			"%.0f s at most, jump pressed every %.1f s."), At.X, At.Y, Feet, GetControlRotation().Yaw, SwimAheadSeconds, kSwimAheadPressEvery);
+	}
+	if (SwimAheadDryAt < 0.f && !bWet && !bWaterClimbing && GetCharacterMovement()->IsMovingOnGround())
+	{
+		SwimAheadDryAt = SwimAheadTime;
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreSwimAhead: out of the water and dry after %.1f s at (%.0f, %.0f, %.0f) cm (the feet); walking on %.1f s."),
+			SwimAheadTime - SwimAheadWetAt, At.X, At.Y, Feet, kSwimAheadWalkIn);
+	}
+	if (SwimAheadDryAt >= 0.f && SwimAheadTime - SwimAheadDryAt >= kSwimAheadWalkIn)
+	{
+		Finish(0, TEXT("done"));
+		return;
+	}
+	if (SwimAheadDryAt < 0.f && SwimAheadTime - SwimAheadWetAt > SwimAheadSeconds)
+	{
+		Finish(1, TEXT("failed: still not out of the water"));
+		return;
+	}
+	if (bWaterClimbing)
+	{
+		return;
+	}
+	const FRotator Facing(0.0, GetControlRotation().Yaw, 0.0);
+	AddMovementInput(FRotationMatrix(Facing).GetUnitAxis(EAxis::X), 1.f);
+	if (bWet && SwimAheadTime - SwimAheadPressAt >= kSwimAheadPressEvery)
+	{
+		SwimAheadPressAt = SwimAheadTime;
+		bSwimAheadPressed = true;
+		HandleJump();
+	}
+#endif
 }
 
 void AFTExploreCharacter::TickSwimProof(float DeltaSeconds)
@@ -7124,7 +7200,7 @@ bool AFTExploreCharacter::TryWaterClimb()
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(FTWaterClimb), false, this);
 	FHitResult Wall;
 	// The wall is looked for just over the surface and at the body's middle (a wall that ends under the surface is a step).
-	const FVector Chest(At.X, At.Y, FMath::Max(At.Z, WaterNow.surface * 100.0 + 10.0));
+	const FVector Chest(At.X, At.Y, FMath::Max(At.Z, WaterNow.surface * 100.0 + ftcore::kWaterClimbFaceOverSurfaceCm));
 	if (!World->LineTraceSingleByChannel(Wall, Chest, Chest + Ahead * kReach, ECC_Visibility, Query) || FMath::Abs(Wall.ImpactNormal.Z) > 0.5)
 	{
 		return false;
@@ -7133,15 +7209,15 @@ bool AFTExploreCharacter::TryWaterClimb()
 	FVector Onto = FVector::ZeroVector;
 	FHitResult Top;
 	bool bFound = false;
-	for (const double Past : {Radius + 12.0, Radius + 55.0, Radius + 95.0})
+	for (const double PastCm : ftcore::kWaterClimbOntoPastCm)
 	{
-		Onto = Wall.ImpactPoint + Ahead * Past;
+		Onto = Wall.ImpactPoint + Ahead * (Radius + PastCm);
 		if (!World->LineTraceSingleByChannel(Top, FVector(Onto.X, Onto.Y, Feet + kTopMost), FVector(Onto.X, Onto.Y, Feet + ftcore::kWaterClimbTopLeastCm), ECC_Visibility, Query)
 			|| Top.bStartPenetrating || Top.ImpactNormal.Z < 0.7 || Top.ImpactPoint.Z <= WaterNow.surface * 100.0)
 		{
 			continue;
 		}
-		const FVector Stand(Onto.X, Onto.Y, Top.ImpactPoint.Z + Half + 2.0);
+		const FVector Stand(Onto.X, Onto.Y, Top.ImpactPoint.Z + Half + ftcore::kWaterClimbStandLiftCm);
 		if (!World->OverlapBlockingTestByChannel(Stand, FQuat::Identity, ECC_Pawn, FCollisionShape::MakeCapsule(Radius, Half), Query))
 		{
 			bFound = true;
@@ -7160,7 +7236,7 @@ bool AFTExploreCharacter::TryWaterClimb()
 	WaterClimbTime = 0.f;
 	WaterClimbSeconds = 0.9f;
 	WaterClimbFrom = At;
-	WaterClimbTo = FVector(Onto.X, Onto.Y, Top.ImpactPoint.Z + Half + 2.0);
+	WaterClimbTo = FVector(Onto.X, Onto.Y, Top.ImpactPoint.Z + Half + ftcore::kWaterClimbStandLiftCm);
 	if (bSwimming)
 	{
 		bSwimming = false;

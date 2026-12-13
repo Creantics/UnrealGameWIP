@@ -391,6 +391,30 @@ TEST_CASE("grey room b: an opening leads out, to a room (cut between the two onl
     bool opens = false;
     for (const std::string& n : out.plans[0].notes) opens = opens || contains(n, "opens at (10.00, 0.00) sill 1.00");
     CHECK(opens);
+    // Its door record: the opening's middle at the host's face, the face's outward normal, its width, sill and head, and
+    // the passage's depth from the host's face in to the room (10 - 4 m). A door leading nowhere has none.
+    REQUIRE(out.plans[0].doorsOut.size() == 1);
+    const GreyDoorOut& door = out.plans[0].doorsOut[0];
+    CHECK(door.face == GreyFace::U1);
+    CHECK(door.x == doctest::Approx(10.0));
+    CHECK(door.y == doctest::Approx(0.0));
+    CHECK(door.nx == doctest::Approx(1.0));
+    CHECK(door.ny == doctest::Approx(0.0));
+    CHECK(door.width == doctest::Approx(1.6));
+    CHECK(door.sill == doctest::Approx(1.0));
+    CHECK(door.head == doctest::Approx(3.2));
+    CHECK(door.depth == doctest::Approx(6.0));
+    CHECK(nowhere.plans[0].doorsOut.empty());
+    // The host turned a quarter: the room turns with it, and so do the door's place and normal.
+    auto turnedBoxes = boxes;
+    turnedBoxes[0].rot = 90.0;
+    const GreyRooms turned = build(carvedRow("RM-01", "door:U1:5:1.6:2.2:0:out"), turnedBoxes);
+    REQUIRE(turned.plans[0].fate == GreyRoomFate::Carved);
+    REQUIRE(turned.plans[0].doorsOut.size() == 1);
+    CHECK(turned.plans[0].doorsOut[0].x == doctest::Approx(0.0).epsilon(1e-9));
+    CHECK(turned.plans[0].doorsOut[0].y == doctest::Approx(10.0));
+    CHECK(turned.plans[0].doorsOut[0].nx == doctest::Approx(0.0).epsilon(1e-9));
+    CHECK(turned.plans[0].doorsOut[0].ny == doctest::Approx(1.0));
 }
 
 TEST_CASE("grey room c: a built row inside a room refuses it unless the room keeps it; a row turned 90 degrees counts") {

@@ -108,6 +108,16 @@ inline MassingNavBounds massingNavBounds(double side, const std::vector<MassingB
     return b;
 }
 
+// Takes a goal the reach walks to into the bounds, with `margin` metres round it, so the navmesh is built under a goal that
+// stands past the square and the walls (a real place beyond the plan's edge) instead of ending short of it. A goal already
+// inside the bounds by its margin leaves them as they are. No allocation.
+inline void massingNavBoundsTakeIn(MassingNavBounds& b, double x, double y, double margin) {
+    b.x0 = std::fmin(b.x0, x - margin);
+    b.x1 = std::fmax(b.x1, x + margin);
+    b.y0 = std::fmin(b.y0, y - margin);
+    b.y1 = std::fmax(b.y1, y + margin);
+}
+
 // -ReachNodes=<n>: the reach check's path search budget, in search nodes. Not given: kReachSearchNodesDefault, the budget
 // every run before this switch used, so an old run reads the same. The engine's ceiling is kReachSearchNodesMax: Detour's
 // node pool indexes its nodes with an unsigned short whose all-ones value (65535) is its null, so the 65536th node of a
@@ -190,6 +200,36 @@ inline ReachVerdict reachJudge(ReachWant want, bool onMesh, ReachDecision both) 
     if (both == ReachDecision::Undecided) return ReachVerdict::Undecided;
     const bool reached = both == ReachDecision::Reached;
     return (reached == (want == ReachWant::Reached)) ? ReachVerdict::Pass : ReachVerdict::Fail;
+}
+
+// A goal's own start, the goals table's start_x, start_y and start_z: all three empty, none (the goal is walked from the
+// map's entry); all three numbers, the start (plan m); anything else is refused (Bad). Spaces round a field are ignored.
+// No allocation.
+enum class GoalStartRead : std::uint8_t { None, Start, Bad };
+inline GoalStartRead goalStartRead(std::string_view x, std::string_view y, std::string_view z, double& sx, double& sy, double& sz) {
+    const auto trim = [](std::string_view s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+        return s;
+    };
+    const std::string_view f[3] = {trim(x), trim(y), trim(z)};
+    if (f[0].empty() && f[1].empty() && f[2].empty()) return GoalStartRead::None;
+    double* const out[3] = {&sx, &sy, &sz};
+    for (int k = 0; k < 3; ++k) {
+        std::string_view s = f[k];
+        if (!s.empty() && s.front() == '+') s.remove_prefix(1);
+        if (s.empty()) return GoalStartRead::Bad;
+        const char* end = s.data() + s.size();
+        const auto r = std::from_chars(s.data(), end, *out[k]);
+        if (r.ec != std::errc() || r.ptr != end || !std::isfinite(*out[k])) return GoalStartRead::Bad;
+    }
+    return GoalStartRead::Start;
+}
+
+// Whether a goal's start stands on the navmesh: the point it projects to (m) lies within the goal slack of it, across
+// and up or down, as a goal's own place is judged.
+inline bool goalStartOnMesh(double x, double y, double z, double mx, double my, double mz, double slackAcross, double slackVertical) {
+    return std::hypot(mx - x, my - y) <= slackAcross && std::fabs(mz - z) <= slackVertical;
 }
 
 inline const char* reachVerdictName(ReachVerdict v) {

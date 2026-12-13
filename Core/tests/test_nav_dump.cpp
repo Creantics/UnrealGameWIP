@@ -2,7 +2,12 @@
 
 #include "ftcore/NavDump.h"
 
+#include "ftcore/MassingPlan.h"
+
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -98,6 +103,132 @@ TEST_CASE("nav bounds: the square alone with no walls; with walls, their faces a
     CHECK(1155.0 > faces.y1);
     CHECK(1155.0 <= grown.y1);
     CHECK(kMassingNavWallMargin == 20.0);
+}
+
+TEST_CASE("nav bounds: a goal takes the box in to the goal and the margin round it; a goal inside leaves it as it was") {
+    const std::vector<MassingBox> none;
+    MassingNavBounds b = massingNavBounds(1000.0, none, kMassingNavWallMargin);
+    massingNavBoundsTakeIn(b, 500.0, 980.0, kMassingNavWallMargin); // its margin reaches the edge exactly: no change
+    CHECK(b.x0 == 0.0);
+    CHECK(b.x1 == 1000.0);
+    CHECK(b.y0 == 0.0);
+    CHECK(b.y1 == doctest::Approx(1000.0));
+    massingNavBoundsTakeIn(b, 400.0, 600.0, kMassingNavWallMargin); // well inside: no change
+    CHECK(b.x0 == 0.0);
+    CHECK(b.x1 == 1000.0);
+    CHECK(b.y0 == 0.0);
+    CHECK(b.y1 == 1000.0);
+    massingNavBoundsTakeIn(b, 1012.0, 700.0, kMassingNavWallMargin); // 12 m past the east edge: east to 1032
+    CHECK(b.x1 == doctest::Approx(1032.0));
+    CHECK(b.y1 == 1000.0);
+    massingNavBoundsTakeIn(b, -12.0, -40.0, 5.0); // past the west and south edges, a margin of its own
+    CHECK(b.x0 == doctest::Approx(-17.0));
+    CHECK(b.y0 == doctest::Approx(-45.0));
+    CHECK(b.x1 == doctest::Approx(1032.0));
+    // A wall's margin and a goal's widen the same box; the wider of the two holds.
+    std::vector<MassingBox> w(1);
+    w[0].cx = 1100.0;
+    w[0].cy = 500.0;
+    w[0].sx = 2.0;
+    w[0].sy = 40.0;
+    MassingNavBounds c = massingNavBounds(1000.0, w, kMassingNavWallMargin);
+    CHECK(c.x1 == doctest::Approx(1121.0));
+    massingNavBoundsTakeIn(c, 1050.0, 500.0, kMassingNavWallMargin);
+    CHECK(c.x1 == doctest::Approx(1121.0));
+}
+
+namespace {
+
+std::string navEnv(const char* name) {
+    std::string value;
+#ifdef _MSC_VER
+    char* raw = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&raw, &length, name) == 0 && raw != nullptr) value = raw;
+    std::free(raw);
+#else
+    if (const char* raw = std::getenv(name)) value = raw;
+#endif
+    return value;
+}
+
+std::string navFile(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+// A goals table's points (its x and y columns, as the builder's own reader takes them; '#' and '"#' rows skipped).
+bool navGoalPoints(const std::string& text, std::vector<double>& xs, std::vector<double>& ys) {
+    std::istringstream in(text);
+    std::string line;
+    int cx = -1, cy = -1;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos || line[first] == '#' || line.compare(first, 2, "\"#") == 0) continue;
+        std::vector<std::string> cells;
+        std::size_t at = 0;
+        while (true) {
+            const std::size_t comma = line.find(',', at);
+            std::string cell = line.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+            const std::size_t a = cell.find_first_not_of(" \t"), b = cell.find_last_not_of(" \t");
+            cells.push_back(a == std::string::npos ? std::string() : cell.substr(a, b - a + 1));
+            if (comma == std::string::npos) break;
+            at = comma + 1;
+        }
+        if (cx < 0) {
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                if (cells[i] == "x") cx = static_cast<int>(i);
+                if (cells[i] == "y") cy = static_cast<int>(i);
+            }
+            if (cx < 0 || cy < 0) return false;
+            continue;
+        }
+        if (static_cast<std::size_t>(cx) >= cells.size() || static_cast<std::size_t>(cy) >= cells.size()) return false;
+        xs.push_back(std::strtod(cells[static_cast<std::size_t>(cx)].c_str(), nullptr));
+        ys.push_back(std::strtod(cells[static_cast<std::size_t>(cy)].c_str(), nullptr));
+    }
+    return cx >= 0 && !xs.empty();
+}
+
+} // namespace
+
+TEST_CASE("nav bounds: a real goals table (opt-in): the box with every goal taken in, against the box of the square and walls") {
+    // FT_NAVB_GOALS (a goals table), FT_NAVB_SIDE (the -Side, 1000 if unset), FT_NAVB_WALLS (a -Walls table, optional),
+    // FT_NAVB_WANT: "same" (every goal already inside, so the box is unchanged) or "wider" (it grows, and every goal then
+    // stands inside it by the margin). Skipped unless FT_NAVB_GOALS is set.
+    const std::string goalsPath = navEnv("FT_NAVB_GOALS");
+    if (goalsPath.empty()) return;
+    const std::string sideText = navEnv("FT_NAVB_SIDE");
+    const double side = sideText.empty() ? 1000.0 : std::strtod(sideText.c_str(), nullptr);
+    std::vector<MassingBox> walls;
+    const std::string wallsPath = navEnv("FT_NAVB_WALLS");
+    std::string err;
+    if (!wallsPath.empty()) REQUIRE_MESSAGE(importMassingBoxes(navFile(wallsPath), walls, &err), err);
+    std::vector<double> xs, ys;
+    REQUIRE(navGoalPoints(navFile(goalsPath), xs, ys));
+    const MassingNavBounds before = massingNavBounds(side, walls, kMassingNavWallMargin);
+    MassingNavBounds after = before;
+    for (std::size_t i = 0; i < xs.size(); ++i) massingNavBoundsTakeIn(after, xs[i], ys[i], kMassingNavWallMargin);
+    MESSAGE("goals " << xs.size() << ", walls " << walls.size() << ", side " << side << ": before x " << before.x0 << ".." << before.x1
+                     << ", y " << before.y0 << ".." << before.y1 << "; after x " << after.x0 << ".." << after.x1 << ", y " << after.y0
+                     << ".." << after.y1);
+    const std::string want = navEnv("FT_NAVB_WANT");
+    REQUIRE((want == "same" || want == "wider"));
+    const bool same = after.x0 == before.x0 && after.x1 == before.x1 && after.y0 == before.y0 && after.y1 == before.y1;
+    if (want == "same") {
+        CHECK(same);
+    } else {
+        CHECK_FALSE(same);
+        for (std::size_t i = 0; i < xs.size(); ++i) {
+            CHECK(xs[i] - kMassingNavWallMargin >= after.x0);
+            CHECK(xs[i] + kMassingNavWallMargin <= after.x1);
+            CHECK(ys[i] - kMassingNavWallMargin >= after.y0);
+            CHECK(ys[i] + kMassingNavWallMargin <= after.y1);
+        }
+    }
 }
 
 TEST_CASE("nav bounds: a turned wall widens the box by its footprint's bounding box") {
@@ -220,4 +351,23 @@ TEST_CASE("reachJudge: a want against the both-ways answer") {
     CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Pass)) == "pass");
     CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Fail)) == "fail");
     CHECK(std::string(ftcore::reachVerdictName(ReachVerdict::Undecided)) == "undecided");
+}
+
+TEST_CASE("goal start: all three empty walks from the entry, all three numbers from the start, anything else is refused") {
+    double x = -1.0, y = -1.0, z = -1.0;
+    CHECK(goalStartRead("", " ", "", x, y, z) == GoalStartRead::None);
+    CHECK(goalStartRead("12.5", " -40", "+3.25 ", x, y, z) == GoalStartRead::Start);
+    CHECK(x == doctest::Approx(12.5));
+    CHECK(y == doctest::Approx(-40.0));
+    CHECK(z == doctest::Approx(3.25));
+    CHECK(goalStartRead("12.5", "", "3", x, y, z) == GoalStartRead::Bad);  // one missing
+    CHECK(goalStartRead("12.5", "4", "high", x, y, z) == GoalStartRead::Bad); // not a number
+    CHECK(goalStartRead("12.5", "4", "3m", x, y, z) == GoalStartRead::Bad);
+    CHECK(goalStartRead("nan", "4", "3", x, y, z) == GoalStartRead::Bad);
+}
+
+TEST_CASE("goal start: on the navmesh when it projects within the goal slack, across and up or down") {
+    CHECK(goalStartOnMesh(100.0, 200.0, 5.0, 100.3, 200.4, 5.5, 0.6, 0.75));       // 0.5 across, 0.5 up
+    CHECK_FALSE(goalStartOnMesh(100.0, 200.0, 5.0, 100.6, 200.4, 5.0, 0.6, 0.75)); // 0.72 across
+    CHECK_FALSE(goalStartOnMesh(100.0, 200.0, 5.0, 100.0, 200.0, 4.0, 0.6, 0.75)); // 1 m down: a deck's start over the ground
 }
