@@ -183,10 +183,10 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 		const bool bOnPath = PathChoice.step(bSlotSolid, bPathClear, DeltaSeconds);
 		if (bOnPath != bWasOnPath)
 		{
-			// It goes the way of its new aim, toward the path point or back toward its slot, so the ease's wait for a
-			// place still to come on never holds it short of it.
+			// No way to wait along: the ease's wait for a place still to come on is for a traversal's exit, and held on
+			// a fixed way it would keep the body from following a path that bends back across it.
 			const FVector2D Stands = Ground + Stray;
-			StrayWay = ((bOnPath ? *PathPoint : Ground) - Stands).GetSafeNormal();
+			StrayWay = FVector2D::ZeroVector;
 			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot %s at (%.0f, %.0f)."), *LogName,
 				bOnPath ? TEXT("runs into something solid; it takes the lead's path") : TEXT("is clear again; it eases back onto it"),
 				bOnPath ? PathPoint->X : Stands.X, bOnPath ? PathPoint->Y : Stands.Y);

@@ -677,6 +677,31 @@ TEST_CASE("party path choice and ease driven together through solid and clear ru
     CHECK(worstRate <= k.maxRate + 1e-4f);
 }
 
+TEST_CASE("party stray: with no way to wait along, it follows a target that moves back across where it overshot") {
+    // 0.2 m past its target (a braking's overshoot), the target then moving at 0.5 m/s back the other way relative to the slot
+    // (the path bending across): with a way to wait along fixed toward the old target, the ease holds it and the gap opens; with
+    // none (as the follower sets it when it goes onto the lead's path or back), it keeps with the target.
+    const float dt = 1.f / 120.f;
+    PartyStrayTuning k;
+    for (const Vec2 way : {Vec2{1.f, 0.f}, Vec2{}}) {
+        Vec2 target, body{0.2f, 0.f}, rate;
+        float worst = 0.f;
+        for (int i = 0; i < 240; ++i) {
+            const Vec2 last = body;
+            target.x -= 0.5f * dt;
+            Vec2 off{body.x - target.x, body.y - target.y};
+            easeStray(off, rate, {last.x - target.x, last.y - target.y}, way, dt, k);
+            body = {off.x + target.x, off.y + target.y};
+            worst = std::max(worst, strayLen(off));
+        }
+        if (way.x != 0.f) {
+            CHECK(worst > 1.f);
+        } else {
+            CHECK(worst < 0.3f);
+        }
+    }
+}
+
 TEST_CASE("party trail allocates nothing") {
     PartyTrail t;
     const bool counting = ftcore_test::allocHookInstalled();
