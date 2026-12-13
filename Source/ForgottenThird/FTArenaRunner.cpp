@@ -3728,23 +3728,23 @@ void UFTArenaRunner::StepFight()
 		if (RuleProbe.kind() != ftcore::BossRuleProbeKind::None && StoryBossSlot >= 0 && StoryBoss.valid())
 		{
 			// -ArenaRuleProbe: the probe has the stick while it errs; the autopilot's own presses are off meanwhile.
-			ftcore::BossRuleProbeIn PI;
-			PI.t = static_cast<double>(Fight.time());
-			PI.lead = Bodies.player;
-			PI.centre = Fit.ring.centre;
-			PI.leadIdle = Fight.output().player.action == ftcore::ArenaAction::Idle || Fight.output().player.action == ftcore::ArenaAction::Move;
+			ftcore::BossRuleProbeIn ProbeIn;
+			ProbeIn.t = static_cast<double>(Fight.time());
+			ProbeIn.lead = Bodies.player;
+			ProbeIn.centre = Fit.ring.centre;
+			ProbeIn.leadIdle = Fight.output().player.action == ftcore::ArenaAction::Idle || Fight.output().player.action == ftcore::ArenaAction::Move;
 			const ftcore::BossRule Rule = RuleProbe.kind() == ftcore::BossRuleProbeKind::EdgeOut ? ftcore::BossRule::EdgeOut : ftcore::BossRule::RepeatPunish;
-			PI.ruleSeen = StoryBoss.rules().seen(Rule);
-			const ftcore::BossRuleProbeOut PO = RuleProbe.step(PI);
-			if (PO.active)
+			ProbeIn.ruleSeen = StoryBoss.rules().seen(Rule);
+			const ftcore::BossRuleProbeOut ProbeOut = RuleProbe.step(ProbeIn);
+			if (ProbeOut.active)
 			{
 				In.light = In.heavy = In.release = In.dodge = In.guard = false;
 				bPilotHeavy = false;
-				if (PO.steer)
+				if (ProbeOut.steer)
 				{
-					In.move = PO.stick;
+					In.move = ProbeOut.stick;
 				}
-				In.light = PO.pressLight;
+				In.light = ProbeOut.pressLight;
 			}
 			if (RuleProbe.stage() != RuleProbeLogged)
 			{
@@ -3756,7 +3756,7 @@ void UFTArenaRunner::StepFight()
 					: St == ftcore::BossRuleProbeStage::Back ? TEXT("the rule acted; the autopilot comes back in")
 					: St == ftcore::BossRuleProbeStage::Done ? TEXT("the rule acted; the autopilot fights on")
 					: TEXT("GAVE UP: the rule never acted"),
-					PI.t, ArenaLength(ftcore::Vec2{PI.lead.x - PI.centre.x, PI.lead.y - PI.centre.y}), RuleProbe.presses());
+					ProbeIn.t, ArenaLength(ftcore::Vec2{ProbeIn.lead.x - ProbeIn.centre.x, ProbeIn.lead.y - ProbeIn.centre.y}), RuleProbe.presses());
 			}
 		}
 #endif
