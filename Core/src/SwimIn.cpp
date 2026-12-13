@@ -216,9 +216,34 @@ const char* swimInStartKindName(SwimInStartKind k) {
     switch (k) {
     case SwimInStartKind::None: return "none";
     case SwimInStartKind::Straight: return "straight";
-    case SwimInStartKind::Route: return "on the swim's route";
+    case SwimInStartKind::Normal: return "on the door's normal";
+    case SwimInStartKind::Clear: return "the clearest within 20 m inside the climb's angle";
     }
     return "?";
+}
+
+const char* swimInStartMissName(SwimInStartMiss m) {
+    switch (m) {
+    case SwimInStartMiss::None: return "none";
+    case SwimInStartMiss::NoClear: return "no clear straight swim to the door within 20 m";
+    case SwimInStartMiss::Short: return "the longest clear straight swim within 20 m is under the least";
+    case SwimInStartMiss::Slant: return "the longest clear straight swim within 20 m is off the door's normal past the climb's angle";
+    }
+    return "?";
+}
+
+double swimInClimbAngleMost(double halfWidth, double endOut, double onto, double radius, double reach) {
+    if (!(radius < halfWidth) || !(radius < reach)) return 0.0;
+    const double reachMost = std::acos(radius / reach); // past it the capsule meets the face before the trace does
+    const auto side = [&](double a) { return endOut * std::tan(a) + onto * std::sin(a) + radius - halfWidth; };
+    if (side(reachMost) <= 0.0) return reachMost * 180.0 / kPi;
+    double lo = 0.0, hi = reachMost; // side rises with a: side(lo) <= 0 < side(hi)
+    for (int k = 0; k < 60; ++k) {
+        const double mid = 0.5 * (lo + hi);
+        if (side(mid) <= 0.0) lo = mid;
+        else hi = mid;
+    }
+    return lo * 180.0 / kPi;
 }
 
 namespace {
@@ -253,12 +278,132 @@ const char* swimInFailName(SwimInFail f) {
     return "?";
 }
 
-SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double roomFloor, double roomTop, const SwimCapsule& capsule) {
-    SwimInVerdict v;
-    const double nx = door.nx, ny = door.ny, tx = -ny, ty = nx;
+namespace {
+
+// The start (see SwimIn.h): the straight point kSwimInStartOut out; else the farthest open point on the door's normal;
+// else the cell with the longest clear straight swim inside the climb's angle; each at least kSwimInStartLeast of swim.
+// `onto` is the climb's landing past the face (m: the capsule's radius plus the trace's past), for the angle.
+void judgeStart(const SwimGrid& g, const GreyDoorOut& door, double onto, const SwimCapsule& capsule, SwimInVerdict& v) {
+    const double nx = door.nx, ny = door.ny;
+    const double endOut = std::max(1.0, g.step);
+    const double ex = door.x + nx * endOut, ey = door.y + ny * endOut; // the face's end point
     v.startX = door.x + nx * kSwimInStartOut;
     v.startY = door.y + ny * kSwimInStartOut;
     v.startYaw = std::atan2(-ny, -nx) * 180.0 / kPi;
+    v.startAngleMost = swimInClimbAngleMost(door.width * 0.5, endOut, onto, capsule.radius, kWaterClimbReachCm * 0.01);
+
+    // The straight point: open water the swim reaches, and a straight swim from it to the end point.
+    std::size_t sc = 0;
+    if (!g.cellAt(v.startX, v.startY, sc)) {
+        v.startWhy = "off the ground's grid";
+    } else if ((g.flags[sc] & kSwimCellWater) == 0) {
+        v.startWhy = "not water";
+    } else if (!g.open(sc)) {
+        v.startWhy = "a solid stands there";
+    } else if (!std::isfinite(g.dist[sc])) {
+        v.startWhy = "no swim reaches it";
+    } else if (!swimStraightOpen(g, door, v.startX, v.startY, endOut)) {
+        v.startWhy = "the straight swim to the door crosses a solid or dry ground";
+    } else {
+        v.startOpen = true;
+        v.startKind = SwimInStartKind::Straight;
+        v.startSwim = kSwimInStartOut - endOut;
+        v.startFeet = static_cast<double>(g.level[sc]) - static_cast<double>(kWaterSwimDraft);
+        return;
+    }
+
+    // Every other candidate: open, reached, out past the end point, within kSwimInStartOut of the door, a clear line.
+    bool anyClear = false;
+    double longest = 0.0, longestAngle = 0.0; // the longest clear swim at any angle (the Short and Slant reasons)
+    double inSwim = -1.0, inX = 0.0, inY = 0.0, inAngle = 0.0;
+    std::size_t inCell = 0;
+    const auto take = [&](SwimInStartKind kind, double px, double py, std::size_t c, double swim, double angle) {
+        v.startOpen = true;
+        v.startKind = kind;
+        v.startSwim = swim;
+        v.startAngle = angle;
+        v.startX = px;
+        v.startY = py;
+        v.startFeet = static_cast<double>(g.level[c]) - static_cast<double>(kWaterSwimDraft);
+        v.startYaw = std::atan2(ey - py, ex - px) * 180.0 / kPi;
+    };
+    const auto candidate = [&](double px, double py, std::size_t c, double& swim, double& angle) {
+        if (!g.open(c) || !std::isfinite(g.dist[c])) return false;
+        if ((px - door.x) * nx + (py - door.y) * ny <= endOut + kEps) return false;
+        if (std::hypot(px - door.x, py - door.y) > kSwimInStartOut + kEps) return false;
+        swim = std::hypot(ex - px, ey - py);
+        const double cosA = std::clamp(((ex - px) * -nx + (ey - py) * -ny) / swim, -1.0, 1.0);
+        angle = std::acos(cosA) * 180.0 / kPi;
+        return true;
+    };
+    const auto note = [&](double swim, double angle) {
+        anyClear = true;
+        if (swim > longest) {
+            longest = swim;
+            longestAngle = angle;
+        }
+    };
+
+    // The door's normal, farthest first, a cell's spacing in each time from kSwimInStartOut: at no angle.
+    const int steps = static_cast<int>(std::floor((kSwimInStartOut - endOut) / g.step + kEps));
+    for (int k = 1; k < steps; ++k) {
+        const double out = kSwimInStartOut - k * g.step;
+        const double px = door.x + nx * out, py = door.y + ny * out;
+        std::size_t c = 0;
+        double swim = 0.0, angle = 0.0;
+        if (!g.cellAt(px, py, c) || !candidate(px, py, c, swim, angle) || !swimStraightOpen(g, door, px, py, endOut)) continue;
+        note(swim, angle);
+        if (swim >= kSwimInStartLeast - kEps) {
+            take(SwimInStartKind::Normal, px, py, c, swim, angle);
+            return;
+        }
+    }
+
+    // Else every cell within kSwimInStartOut: inside the angle, the longest clear swim (the first found keeps a tie).
+    std::size_t ci0 = 0, ci1 = 0, cj0 = 0, cj1 = 0;
+    if (cellRange(door.x - kSwimInStartOut, door.x + kSwimInStartOut, g.x0, g.step, g.nx, ci0, ci1) &&
+        cellRange(door.y - kSwimInStartOut, door.y + kSwimInStartOut, g.y0, g.step, g.ny, cj0, cj1)) {
+        for (std::size_t j = cj0; j <= cj1; ++j) {
+            for (std::size_t i = ci0; i <= ci1; ++i) {
+                const std::size_t c = j * g.nx + i;
+                const double px = g.x0 + static_cast<double>(i) * g.step, py = g.y0 + static_cast<double>(j) * g.step;
+                double swim = 0.0, angle = 0.0;
+                if (!candidate(px, py, c, swim, angle)) continue;
+                const bool inside = angle <= v.startAngleMost + kEps;
+                if (swim <= longest && !(inside && swim > inSwim)) continue; // can change nothing
+                if (!swimStraightOpen(g, door, px, py, endOut)) continue;
+                note(swim, angle);
+                if (inside && swim > inSwim) {
+                    inSwim = swim;
+                    inX = px;
+                    inY = py;
+                    inCell = c;
+                    inAngle = angle;
+                }
+            }
+        }
+    }
+    if (inSwim >= kSwimInStartLeast - kEps) {
+        take(SwimInStartKind::Clear, inX, inY, inCell, inSwim, inAngle);
+        return;
+    }
+    if (!anyClear) {
+        v.startMiss = SwimInStartMiss::NoClear;
+    } else if (longest >= kSwimInStartLeast - kEps) {
+        v.startMiss = SwimInStartMiss::Slant; // long enough only outside the angle
+        v.startBest = longest;
+        v.startBestAngle = longestAngle;
+    } else {
+        v.startMiss = SwimInStartMiss::Short;
+        v.startBest = longest;
+        v.startBestAngle = longestAngle;
+    }
+}
+
+// The door's swim and climb (see SwimIn.h); the start is judgeStart's.
+SwimInVerdict judgeDoorClimb(const SwimGrid& g, const GreyDoorOut& door, double roomFloor, double roomTop, const SwimCapsule& capsule) {
+    SwimInVerdict v;
+    const double nx = door.nx, ny = door.ny, tx = -ny, ty = nx;
 
     // The front: open water within reach of the face and half the door's width (at least half a cell) of its middle.
     const double halfW = std::max(door.width, g.step) * 0.5;
@@ -296,91 +441,6 @@ SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double
         v.fail = SwimInFail::NotReached;
     }
 
-    // The start: open water the swim reaches, and a straight swim from it to the face.
-    std::size_t sc = 0;
-    if (!g.cellAt(v.startX, v.startY, sc)) {
-        v.startWhy = "off the ground's grid";
-    } else if ((g.flags[sc] & kSwimCellWater) == 0) {
-        v.startWhy = "not water";
-    } else if (!g.open(sc)) {
-        v.startWhy = "a solid stands there";
-    } else if (!std::isfinite(g.dist[sc])) {
-        v.startWhy = "no swim reaches it";
-    } else {
-        v.startFeet = static_cast<double>(g.level[sc]) - static_cast<double>(kWaterSwimDraft);
-        const double endOut = std::max(1.0, g.step);
-        const double run = kSwimInStartOut - endOut;
-        const int steps = std::max(1, static_cast<int>(std::ceil(run / (g.step * 0.5))));
-        v.startOpen = true;
-        for (int k = 0; k <= steps && v.startOpen; ++k) {
-            const double out = kSwimInStartOut - run * static_cast<double>(k) / static_cast<double>(steps);
-            std::size_t c = 0;
-            if (!g.cellAt(door.x + nx * out, door.y + ny * out, c) || !g.open(c)) {
-                v.startOpen = false;
-                v.startWhy = "the straight swim to the door crosses a solid or dry ground";
-            }
-        }
-    }
-    if (v.startOpen) v.startKind = SwimInStartKind::Straight;
-
-    // Else the swim's own route: back from its end by the steepest fall of dist, to kSwimInStartOut back (or the shore),
-    // then forward to the first route point with a straight swim to the face.
-    if (!v.startOpen && best < kInf) {
-        const double endOut = std::max(1.0, g.step);
-        const double diag = g.step * std::sqrt(2.0);
-        std::vector<std::size_t> route{bestCell};
-        std::vector<double> back{0.0};
-        std::size_t c = bestCell;
-        while (back.back() < kSwimInStartOut && g.dist[c] > 0.0f) {
-            const long i = static_cast<long>(c % g.nx), j = static_cast<long>(c / g.nx);
-            const auto openAt = [&g](long ii, long jj) {
-                return ii >= 0 && jj >= 0 && ii < static_cast<long>(g.nx) && jj < static_cast<long>(g.ny) &&
-                       g.open(static_cast<std::size_t>(jj) * g.nx + static_cast<std::size_t>(ii));
-            };
-            // The cell the walk came from: a neighbour whose dist plus the step equals this one's (a shortest swim runs
-            // through it), a straight step before a diagonal, so the route keeps the swim's own line.
-            std::size_t next = c;
-            double stepLen = 0.0;
-            const double here = static_cast<double>(g.dist[c]);
-            const double tol = 1e-3 + 1e-6 * here;
-            for (int pass = 0; pass < 2 && next == c; ++pass) {
-                for (int dj = -1; dj <= 1 && next == c; ++dj) {
-                    for (int di = -1; di <= 1 && next == c; ++di) {
-                        if (di == 0 && dj == 0) continue;
-                        const bool diagonal = di != 0 && dj != 0;
-                        if (diagonal != (pass == 1)) continue;
-                        if (!openAt(i + di, j + dj)) continue;
-                        if (diagonal && (!openAt(i + di, j) || !openAt(i, j + dj))) continue;
-                        const std::size_t n = static_cast<std::size_t>(j + dj) * g.nx + static_cast<std::size_t>(i + di);
-                        const double run = diagonal ? diag : g.step;
-                        if (std::isfinite(g.dist[n]) && std::fabs(static_cast<double>(g.dist[n]) + run - here) <= tol) {
-                            next = n;
-                            stepLen = run;
-                        }
-                    }
-                }
-            }
-            if (next == c) break;
-            c = next;
-            route.push_back(c);
-            back.push_back(back.back() + stepLen);
-        }
-        for (std::size_t k = route.size(); k-- > 0;) {
-            const double px = g.x0 + static_cast<double>(route[k] % g.nx) * g.step;
-            const double py = g.y0 + static_cast<double>(route[k] / g.nx) * g.step;
-            const double out = (px - door.x) * nx + (py - door.y) * ny;
-            if (out <= endOut) continue;
-            if (!swimStraightOpen(g, door, px, py, endOut)) continue;
-            v.startOpen = true;
-            v.startKind = SwimInStartKind::Route;
-            v.startBack = back[k];
-            v.startX = px;
-            v.startY = py;
-            v.startFeet = static_cast<double>(g.level[route[k]]) - static_cast<double>(kWaterSwimDraft);
-            v.startYaw = std::atan2(door.y + ny * endOut - py, door.x + nx * endOut - px) * 180.0 / kPi;
-            break;
-        }
-    }
     if (v.fail != SwimInFail::None) return v;
 
     v.reached = true;
@@ -428,6 +488,16 @@ SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double
         return v;
     }
     v.fail = SwimInFail::NoStand;
+    return v;
+}
+
+} // namespace
+
+SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double roomFloor, double roomTop, const SwimCapsule& capsule) {
+    SwimInVerdict v = judgeDoorClimb(g, door, roomFloor, roomTop, capsule);
+    // The landing the angle is worked for: the climb's own trace where it passes, else the nearest of the game's.
+    const double onto = v.pass ? v.climbPast : capsule.radius + kWaterClimbOntoPastCm[0] * 0.01;
+    judgeStart(g, door, onto, capsule, v);
     return v;
 }
 

@@ -30,14 +30,22 @@
 //   (kWaterClimbStandLiftCm over the top) fits under the head, and in the passage the door is at least the capsule's
 //   width. The first taken is the climb.
 // The played proof's start stands kSwimInStartOut out from the face along its normal, the feet at the swim's draft:
-// open when its cell is open water the swim reaches and the straight line from it to the face (to a cell's spacing,
-// at least a metre, out) crosses only open water cells (SwimInStartKind::Straight). Where that point is not open (in a
-// row of rooms along a front it can stand on the next pier), the start is taken on the swim's own route to the door,
-// which is open water by construction: from the swim's end, back along the walk (each step to a neighbour a shortest
-// swim runs through, its dist plus the step's run equal to the cell's, a straight step before a diagonal) to
-// kSwimInStartOut back, or the shore if the route is shorter; then, from
-// there toward the door, the first route point whose straight swim to the face crosses only open water
-// (SwimInStartKind::Route), facing the door. None: the start is not open.
+// open when its cell is open water the swim reaches and the straight line from it to the face's end point (a cell's
+// spacing, at least a metre, out from the door's middle) crosses only open water cells (SwimInStartKind::Straight).
+// Where that point is not open (in a row of rooms along a front it can stand on the next pier, or the swim comes up a
+// channel along the face), the farthest such point on the door's normal, a cell's spacing in each time (Normal); else, of every
+// cell of open water the swim reaches, out past the end point and within kSwimInStartOut of the door, whose straight
+// line to the end point is clear and whose bearing to it lies within swimInClimbAngleMost of the door's inward normal,
+// the one with the longest straight swim (Clear). Each facing the end point, with a straight swim of at least
+// kSwimInStartLeast (the proof swims before it climbs). Else None, with startMiss saying why.
+//
+// The climb's angle (swimInClimbAngleMost): the game's climb (FTExploreCharacter::TryWaterClimb) takes no wall facing.
+// It traces once along the lead's own forward, kWaterClimbReachCm from the chest, and stands the capsule at the hit
+// plus the forward times (the radius plus a kWaterClimbOntoPastCm). A lead swimming at an angle a off the door's
+// inward normal, on the line through the end point endOut out from the door's middle, meets the face endOut tan a to
+// the side, and its standing capsule lands onto sin a farther: inside the door while endOut tan a + onto sin a +
+// radius <= the door's half width. And its trace meets the face before its capsule touches it only while radius <
+// reach cos a. The angle is the most a that meets both.
 //
 // Plan frame, metres. Allocates: build time only (the grid and the walk), never on a tick.
 
@@ -58,6 +66,7 @@ struct GreyDoorOut;   // ftcore/GreyRoom.h
 
 inline constexpr double kSwimInFrontReach = 2.0; // m out from a door's face: the water its climb is made from
 inline constexpr double kSwimInStartOut = 20.0;  // m out from the face along its normal: the played proof's start
+inline constexpr double kSwimInStartLeast = 3.0; // m: the least straight swim from a start to the face's end point
 inline constexpr float kSwimInStep = 0.45f;      // m: the lead's step (the movement's default; the swim-out print's)
 
 inline constexpr std::uint8_t kSwimCellWater = 1;
@@ -99,9 +108,21 @@ enum class SwimInFail : std::uint8_t { None, OffGrid, FrontDry, NotReached, Sill
 // dry top to climb onto".
 FTCORE_API const char* swimInFailName(SwimInFail f);
 
-enum class SwimInStartKind : std::uint8_t { None, Straight, Route };
-// "none", "straight", "on the swim's route".
+enum class SwimInStartKind : std::uint8_t { None, Straight, Normal, Clear };
+// "none", "straight", "on the door's normal", "the clearest within 20 m inside the climb's angle".
 FTCORE_API const char* swimInStartKindName(SwimInStartKind k);
+
+// Why no start was taken. "none", "no clear straight swim to the door within 20 m", "the longest clear straight swim
+// within 20 m is under the least", "the longest clear straight swim within 20 m is off the door's normal past the
+// climb's angle".
+enum class SwimInStartMiss : std::uint8_t { None, NoClear, Short, Slant };
+FTCORE_API const char* swimInStartMissName(SwimInStartMiss m);
+
+// The most angle (degrees) off a door's inward normal a swim may come in at, aimed at the point endOut out from the
+// door's middle, for the game's climb to stand the lead inside the door (see above). halfWidth, endOut, onto (the
+// capsule's radius plus the climb trace's past), radius and reach in metres. 0 when the capsule is not narrower than the
+// door or the reach.
+FTCORE_API double swimInClimbAngleMost(double halfWidth, double endOut, double onto, double radius, double reach);
 
 struct SwimInVerdict {
     bool pass = false;   // reached and climbed
@@ -117,9 +138,13 @@ struct SwimInVerdict {
     bool startOpen = false;
     double startX = 0.0, startY = 0.0, startFeet = 0.0;
     double startYaw = 0.0; // degrees counter-clockwise from +x (plan): facing the door
-    const char* startWhy = ""; // why the straight start is not open (kept when the route gives the start)
+    const char* startWhy = ""; // why the straight start is not open (kept when another start is taken)
     SwimInStartKind startKind = SwimInStartKind::None;
-    double startBack = 0.0; // Route: m back along the swim's route from its end to the start
+    double startSwim = 0.0;      // m: the straight swim from the start to the face's end point
+    double startAngle = 0.0;     // degrees: its bearing to the end point off the door's inward normal
+    double startAngleMost = 0.0; // degrees: swimInClimbAngleMost for this door and climb
+    SwimInStartMiss startMiss = SwimInStartMiss::None;
+    double startBest = 0.0, startBestAngle = 0.0; // Short, Slant: the longest clear straight swim found and its angle
 };
 
 // One door of a room whose floor and ceiling are given (m).

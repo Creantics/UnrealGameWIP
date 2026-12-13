@@ -3388,8 +3388,10 @@ FORCENOINLINE void LogSwimInDoors(const UNavigationSystemV1* Nav, const ANavigat
 		for (size_t D = 0; D < Plan->doorsOut.size(); ++D)
 		{
 			const ftcore::SwimInVerdict Try = ftcore::swimInJudgeDoor(Grid, Plan->doorsOut[D], Plan->floor, Plan->top, Capsule);
-			const bool bBetter = D == 0 || (Try.pass && !Verdict.pass) ||
-				(Try.pass == Verdict.pass && Try.reached && (!Verdict.reached || Try.length < Verdict.length));
+			// A door that passes beats one that fails; of two that pass, one with a proof start; then the shorter swim.
+			const bool bBetter = D == 0 || (Try.pass && !Verdict.pass) || (Try.pass && Verdict.pass && Try.startOpen && !Verdict.startOpen) ||
+				(Try.pass == Verdict.pass && (!Try.pass || Try.startOpen == Verdict.startOpen) && Try.reached &&
+					(!Verdict.reached || Try.length < Verdict.length));
 			if (bBetter)
 			{
 				Verdict = Try;
@@ -3400,16 +3402,24 @@ FORCENOINLINE void LogSwimInDoors(const UNavigationSystemV1* Nav, const ANavigat
 		const FString DoorText = FString::Printf(TEXT("door %d of %d at (%.2f, %.2f) facing (%.2f, %.2f), %.2f m wide, sill %.2f, head %.2f, passage %.2f m"),
 			static_cast<int32>(Best + 1), static_cast<int32>(Plan->doorsOut.size()), Door.x, Door.y, Door.nx, Door.ny, Door.width, Door.sill, Door.head,
 			Door.depth);
-		const FString StartText = Verdict.startKind == ftcore::SwimInStartKind::Route
-			? FString::Printf(TEXT("the proof's start %s, %.1f m back from the swim's end: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches, straight to the door from there; the straight point %.0f m out is not open: %s)"),
-				ANSI_TO_TCHAR(ftcore::swimInStartKindName(Verdict.startKind)), Verdict.startBack, Verdict.startX, Verdict.startY, Verdict.startFeet,
-				ftcore::massingEngineYaw(Verdict.startYaw), ftcore::kSwimInStartOut, ANSI_TO_TCHAR(Verdict.startWhy))
+		// Why no start was taken: no clear line at all, the longest too short, or long enough only past the climb's angle.
+		const FString MissText = Verdict.startMiss == ftcore::SwimInStartMiss::Short
+			? FString::Printf(TEXT("%s: the best only %.1f m (at least %.0f), %.1f deg off the door's normal"),
+				ANSI_TO_TCHAR(ftcore::swimInStartMissName(Verdict.startMiss)), Verdict.startBest, ftcore::kSwimInStartLeast, Verdict.startBestAngle)
+			: Verdict.startMiss == ftcore::SwimInStartMiss::Slant
+			? FString::Printf(TEXT("%s: the best %.1f m is %.1f deg off the door's normal (at most %.1f)"),
+				ANSI_TO_TCHAR(ftcore::swimInStartMissName(Verdict.startMiss)), Verdict.startBest, Verdict.startBestAngle, Verdict.startAngleMost)
+			: FString(ANSI_TO_TCHAR(ftcore::swimInStartMissName(Verdict.startMiss)));
+		const FString StartText = Verdict.startOpen && Verdict.startKind != ftcore::SwimInStartKind::Straight
+			? FString::Printf(TEXT("the proof's start %s, a straight swim of %.1f m: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches; %.1f deg off the door's normal, the climb's angle %.1f; the straight point %.0f m out is not open: %s)"),
+				ANSI_TO_TCHAR(ftcore::swimInStartKindName(Verdict.startKind)), Verdict.startSwim, Verdict.startX, Verdict.startY, Verdict.startFeet,
+				ftcore::massingEngineYaw(Verdict.startYaw), Verdict.startAngle, Verdict.startAngleMost, ftcore::kSwimInStartOut, ANSI_TO_TCHAR(Verdict.startWhy))
 			: Verdict.startOpen
-			? FString::Printf(TEXT("the proof's start %.0f m out: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches, straight to the door)"),
-				ftcore::kSwimInStartOut, Verdict.startX, Verdict.startY, Verdict.startFeet, ftcore::massingEngineYaw(Verdict.startYaw))
-			: FString::Printf(TEXT("the proof's start %.0f m out at (%.2f, %.2f) is not open: %s"), ftcore::kSwimInStartOut, Verdict.startX,
-				Verdict.startY, ANSI_TO_TCHAR(Verdict.startWhy));
-		if (Verdict.pass && bGoal)
+			? FString::Printf(TEXT("the proof's start %.0f m out: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches, straight to the door; 0.0 deg off the door's normal, the climb's angle %.1f)"),
+				ftcore::kSwimInStartOut, Verdict.startX, Verdict.startY, Verdict.startFeet, ftcore::massingEngineYaw(Verdict.startYaw), Verdict.startAngleMost)
+			: FString::Printf(TEXT("the proof's start %.0f m out at (%.2f, %.2f) is not open: %s; no other start: %s"), ftcore::kSwimInStartOut,
+				Verdict.startX, Verdict.startY, ANSI_TO_TCHAR(Verdict.startWhy), *MissText);
+		if (Verdict.pass && bGoal && Verdict.startOpen)
 		{
 			++Passed;
 			UE_LOG(LogForgottenThird, Display, TEXT("%s: reached by swim, %.1f m from the shore (the water at %.2f, the front at (%.2f, %.2f)); climbed out "
@@ -3423,7 +3433,8 @@ FORCENOINLINE void LogSwimInDoors(const UNavigationSystemV1* Nav, const ANavigat
 				Verdict.frontX, Verdict.frontY, Verdict.level, Verdict.sillOverFeet, ANSI_TO_TCHAR(ftcore::waterExitClassName(Verdict.way)))
 			: FString();
 		UE_LOG(LogForgottenThird, Warning, TEXT("%s: FAILS: %s%s; %s; %s."), *Head,
-			Verdict.pass ? TEXT("no goal row names it") : ANSI_TO_TCHAR(ftcore::swimInFailName(Verdict.fail)), *Reached, *DoorText, *StartText);
+			!Verdict.pass ? ANSI_TO_TCHAR(ftcore::swimInFailName(Verdict.fail)) : !bGoal ? TEXT("no goal row names it") : TEXT("no proof start"), *Reached,
+			*DoorText, *StartText);
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-in: %d rooms marked swim-in, %d of them with their goal row, one line each: %d "
 		"reached by swim and climbed, %d fail; the marked set and the goal rows %s."), Marked.Num(), WithGoal, Passed, Marked.Num() - Passed,
