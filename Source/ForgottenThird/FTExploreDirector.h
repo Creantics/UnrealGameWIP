@@ -230,6 +230,10 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+	// A scene start's set-down: the lead's movement has ticked once since (ACharacter::OnCharacterMovementUpdated).
+	UFUNCTION()
+	void OnStartSetDownMoved(float DeltaSeconds, FVector OldLocation, FVector OldVelocity);
+
 	void CacheText();
 	void UpdateObjectiveText(int32 Objective);
 	void FindSpots();
@@ -489,7 +493,11 @@ private:
 	bool bWorldSpawnOnFloor = false; // WorldSpawn.Z is the district's floor, so the lead is set down on it
 	bool bWorldSpawnFromStart = false; // WorldSpawn is a scene's start: set down on the floor a trace finds under it
 	FString WorldSpawnScene;           // that scene, for the set-down's lines
-	double StartFloorCheckAt = -1.0;   // game time to log the feet against the floor found; -1 when done
+	// The set-down's check: the lead bound to OnCharacterMovementUpdated until its movement has ticked once, then the director's
+	// next tick prints its movement mode and its feet against the floor found; a fault if no movement tick comes in 2 s.
+	TWeakObjectPtr<AFTExploreCharacter> StartFloorLead;
+	int32 StartFloorMoves = 0;          // movement updates since the set-down (the check runs at the first director tick after one)
+	double StartFloorGiveUpAt = -1.0;   // game time of the no-movement fault; -1 when no check is waiting
 	double StartFloorCm = 0.0;
 	bool bDistrictsPinned = false;   // the layout's districts stand at DistrictCentres / DistrictSpawns
 	double FloorLogAt = -1.0;        // game time to log where the lead's feet stand against the floor; -1 when done

@@ -373,7 +373,17 @@ void AFTExploreDirector::EndPlay(const EEndPlayReason::Type Reason)
 		ArenaHost->Destroy();
 		ArenaHost = nullptr;
 	}
+	if (AFTExploreCharacter* Lead = StartFloorLead.Get())
+	{
+		Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+	}
 	Super::EndPlay(Reason);
+}
+
+void AFTExploreDirector::OnStartSetDownMoved(float DeltaSeconds, FVector OldLocation, FVector OldVelocity)
+{
+	// Counted here, checked at the director's next tick (Tick), so the check sees the lead after one whole movement update.
+	++StartFloorMoves;
 }
 
 void AFTExploreDirector::FindSpots()
@@ -2398,6 +2408,7 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 	if (bWorldSpawnPending)
 	{
 		bWorldSpawnPending = false;
+		bool bStartSetDown = false;
 		if (bWorldSpawnFromStart)
 		{
 			// A scene's start: the floor under it, by a trace down from kStartFloorAbove over it to kStartFloorBelow under it
@@ -2418,8 +2429,19 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			{
 				UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start set down: its floor at %.2f m, the start %.2f m over it (trace %.1f m over to %.1f m under)."),
 					*WorldId, *WorldSpawnScene, Pick.feet, Pick.gap, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
-				StartFloorCheckAt = GetWorld()->GetTimeSeconds() + 1.0;
+				// The check waits for the lead's movement to tick once after this set-down (it ticks in its own tick function,
+				// CharacterMovementComponent.cpp:3109 broadcasts OnCharacterMovementUpdated at the end of PerformMovement), then
+				// runs at the director's next tick, below.
+				if (AFTExploreCharacter* Prev = StartFloorLead.Get())
+				{
+					Prev->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+				}
+				StartFloorLead = Player;
+				StartFloorMoves = 0;
+				StartFloorGiveUpAt = GetWorld()->GetTimeSeconds() + 2.0;
 				StartFloorCm = Pick.feet * 100.0;
+				Player->OnCharacterMovementUpdated.AddUniqueDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+				bStartSetDown = true;
 			}
 			else
 			{
@@ -2433,6 +2455,16 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 		const FVector At(WorldSpawn.X, WorldSpawn.Y, Z);
 		Player->SetActorLocationAndRotation(At, WorldSpawnRotation, false, nullptr, ETeleportType::TeleportPhysics);
 		SnapExploreBoomLag(*Player);
+		if (UCharacterMovementComponent* Move = bStartSetDown ? Player->GetCharacterMovement() : nullptr)
+		{
+			// Set down 2 cm over the floor found, inside the walking floor reach (MAX_FLOOR_DIST, 2.4 cm): a lead left
+			// falling from before the set-down walks from it, so its first movement tick finds that floor (or falls, if
+			// the capsule has none there) rather than taking several ticks to fall the 2 cm.
+			if (Move->IsFalling())
+			{
+				Move->SetMovementMode(MOVE_Walking);
+			}
+		}
 		if (AController* Controller = Player->GetController())
 		{
 			Controller->SetControlRotation(WorldSpawnRotation);
@@ -2442,13 +2474,32 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			FloorLogAt = GetWorld()->GetTimeSeconds() + 1.0;
 		}
 	}
-	if (StartFloorCheckAt >= 0.0 && GetWorld()->GetTimeSeconds() >= StartFloorCheckAt)
+	if (StartFloorGiveUpAt >= 0.0 && (StartFloorMoves > 0 || GetWorld()->GetTimeSeconds() >= StartFloorGiveUpAt))
 	{
-		// The set-down held: the feet a second later against the floor the trace found (near 0 when it lands, not drops).
-		StartFloorCheckAt = -1.0;
-		const double FeetCm = Player->GetActorLocation().Z - Player->GetSimpleCollisionHalfHeight();
-		UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: a second on, the lead's feet %.2f m over the floor found."), *WorldId,
-			*WorldSpawnScene, (FeetCm - StartFloorCm) / 100.0);
+		// The set-down held: at the director's first tick after the lead's movement ticked once since it, the movement's mode
+		// and the feet against the floor the trace found (on the floor and near 0 when it lands; falling when it drops).
+		StartFloorGiveUpAt = -1.0;
+		AFTExploreCharacter* Lead = StartFloorLead.Get();
+		if (Lead)
+		{
+			Lead->OnCharacterMovementUpdated.RemoveDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
+		}
+		StartFloorLead.Reset();
+		if (Lead && StartFloorMoves > 0)
+		{
+			// The lead bound at the set-down (not whoever the player is now).
+			const UCharacterMovementComponent* Move = Lead->GetCharacterMovement();
+			const TCHAR* Mode = !Move ? TEXT("with no movement") : Move->IsMovingOnGround() ? TEXT("on the floor") : Move->IsFalling() ? TEXT("falling")
+				: Move->IsSwimming() ? TEXT("swimming") : Move->IsFlying() ? TEXT("flying") : TEXT("in another movement mode");
+			const double FeetCm = Lead->GetActorLocation().Z - Lead->GetSimpleCollisionHalfHeight();
+			UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: after the lead's first movement tick (%d since the set-down), %s, the feet %.2f m over the floor found."),
+				*WorldId, *WorldSpawnScene, StartFloorMoves, Mode, (FeetCm - StartFloorCm) / 100.0);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Error, TEXT("World %s: scene %s's start: FAULT: %s."), *WorldId, *WorldSpawnScene,
+				Lead ? TEXT("the lead's movement did not tick within 2 s of the set-down") : TEXT("the lead set down is gone before its movement ticked"));
+		}
 	}
 	if (Layout && FloorLogAt >= 0.0 && GetWorld()->GetTimeSeconds() >= FloorLogAt)
 	{
