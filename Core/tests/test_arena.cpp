@@ -9195,7 +9195,7 @@ TEST_CASE("arena autopilot: holding out, it blocks what it does not parry and ou
     CHECK_FALSE(none.autopilotHolds()); // off by default
     // Each kept-up fight run rolling (off) and holding out (on), one or two or three attacking at a time, with the heavy
     // aid: holding out never loses one that rolling held, never breaks its guard, blocks more, and holds clearly more.
-    const auto compare = [&](const ArenaDef& base, float seconds, int& offWins, int& onWins) {
+    const auto compare = [&](const ArenaDef& base, float seconds, int& offWins, int& onWins, bool blocks) {
         for (int at = 1; at <= 3; ++at) {
             ArenaDef def = base;
             def.attackers = static_cast<std::uint8_t>(at);
@@ -9208,7 +9208,7 @@ TEST_CASE("arena autopilot: holding out, it blocks what it does not parry and ou
                 offWins += offWon ? 1 : 0;
                 onWins += onWon ? 1 : 0;
                 CHECK((onWon || !offWon));
-                CHECK(on.stats.blocks > off.stats.blocks);
+                if (blocks) CHECK(on.stats.blocks > off.stats.blocks);
                 CHECK(on.stats.guardBreaks == 0);
                 if (onWon) CHECK(on.seconds >= seconds);
                 if (at == 1) CHECK(onWon); // one attacking at a time, as a story fight's fitted ring plays it
@@ -9217,14 +9217,20 @@ TEST_CASE("arena autopilot: holding out, it blocks what it does not parry and ou
     };
     // A 90 s siege of three brutes (their charge is unparryable).
     int offSiege = 0, onSiege = 0;
-    compare(shippedFight(table, {"brute", "brute", "brute"}, 1, "devin"), 90.f, offSiege, onSiege);
+    compare(shippedFight(table, {"brute", "brute", "brute"}, 1, "devin"), 90.f, offSiege, onSiege, true);
     MESSAGE("siege of three brutes, 90 s: held " << offSiege << " of 24 rolling, " << onSiege << " of 24 holding out");
     CHECK(onSiege >= offSiege + 8);
     // A 60 s hold of pups and brutes.
     int offHold = 0, onHold = 0;
-    compare(shippedFight(table, {"maw_pup", "brute", "maw_pup", "brute", "maw_pup"}, 1, "devin"), 60.f, offHold, onHold);
+    compare(shippedFight(table, {"maw_pup", "brute", "maw_pup", "brute", "maw_pup"}, 1, "devin"), 60.f, offHold, onHold, true);
     MESSAGE("hold of pups and brutes, 60 s: held " << offHold << " of 24 rolling, " << onHold << " of 24 holding out");
     CHECK(onHold >= offHold + 8);
+    // The same hold with duy, whose guard lets 15% through (303's lead): it rolls as before (no block in place of a
+    // roll) and heals when low; never losing one that rolling held, and holding every one-attacker seed.
+    int offDuy = 0, onDuy = 0;
+    compare(shippedFight(table, {"maw_pup", "brute", "maw_pup", "brute", "maw_pup"}, 1, "duy"), 60.f, offDuy, onDuy, false);
+    MESSAGE("hold of pups and brutes with duy, 60 s: held " << offDuy << " of 24 rolling, " << onDuy << " of 24 holding out");
+    CHECK(onDuy >= offDuy);
 }
 
 // ---- the host's blows (hostBlow) ----

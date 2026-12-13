@@ -449,4 +449,15 @@ TEST_CASE("swim-in: the swim pilot's goal reads as two numbers, and is passed on
     CHECK(swimGoalPast(13.5, 44.0, 12.0, 40.0, 2.0, 0.0) == doctest::Approx(1.5)); // to one side: the line counts
     CHECK(swimGoalPast(0.0, 0.0, 0.0, 10.0, 0.0, -1.0) == doctest::Approx(10.0));  // heading south, past by 10
     CHECK(swimGoalPast(5.0, 5.0, 0.0, 0.0, 0.0, 0.0) < -1e300);                    // no heading: never past
+    // A goal at a wall's face: the 34 cm body touching it stands with its middle 34 cm short, and is at its goal;
+    // 10 cm of slack over the radius, no more; a never-past heading never reaches it.
+    CHECK(swimGoalReached(-34.0, 34.0));
+    CHECK(swimGoalReached(-44.0, 34.0));
+    CHECK_FALSE(swimGoalReached(-44.5, 34.0));
+    CHECK(swimGoalReached(5.0, 34.0));
+    CHECK_FALSE(swimGoalReached(swimGoalPast(5.0, 5.0, 0.0, 0.0, 0.0, 0.0), 34.0));
+    CHECK_FALSE(swimGoalReached(-11.0, 0.0)); // no body: the slack alone
+    CHECK(swimGoalReached(-10.0, -3.0));      // a bad radius counts as none
+    // Where it lets go, the climb still reaches the wall: the middle's farthest from the face is inside the reach.
+    CHECK(34.0 + kSwimGoalSlackCm < kWaterClimbReachCm);
 }

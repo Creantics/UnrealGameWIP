@@ -163,5 +163,11 @@ FTCORE_API SwimGoal parseSwimGoal(std::string_view text);
 // How far `at` stands past the goal's line (through the goal, square to the heading `ahead`, any length but 0), along
 // the heading and in at's units: 0 or more is at or past it. A zero or non-finite heading is never past. No allocation.
 FTCORE_API double swimGoalPast(double atX, double atY, double goalX, double goalY, double aheadX, double aheadY);
+// Whether the swimmer is at its goal: its middle within its body's radius plus kSwimGoalSlackCm short of the goal's line,
+// or past it (`past` from swimGoalPast, cm; `bodyRadiusCm` the capsule's). A goal at a wall's face (a door's sill) is
+// met as the body touches it, where the middle stops a radius short; the climb's reach (kWaterClimbReachCm) still
+// takes that wall from there. No allocation.
+inline constexpr double kSwimGoalSlackCm = 10.0;
+FTCORE_API bool swimGoalReached(double pastCm, double bodyRadiusCm);
 
 } // namespace ftcore

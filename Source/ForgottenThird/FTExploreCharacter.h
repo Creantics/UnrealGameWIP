@@ -480,7 +480,7 @@ private:
 	bool bSwimAheadPressed = false;
 	bool bSwimAheadDone = false;
 	// -ExploreSwimGoal=<x>,<y> (with -ExploreSwimAhead; -WorldStartAt's units, through the director's plan frame): the
-	// start's door. Once the lead's middle reaches the goal's line (ftcore::swimGoalPast) forward is let go, so it never
+	// start's door. Once the lead's middle is at the goal's line, or a body's radius short of it (ftcore::swimGoalReached), forward is let go, so it never
 	// swims on past the door; jump is still pressed, and the climb there is the way out.
 	ftcore::SwimGoal SwimGoal;
 	bool bSwimGoalAt = false;

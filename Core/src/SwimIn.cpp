@@ -520,4 +520,9 @@ double swimGoalPast(double atX, double atY, double goalX, double goalY, double a
     return ((atX - goalX) * aheadX + (atY - goalY) * aheadY) / len;
 }
 
+bool swimGoalReached(double pastCm, double bodyRadiusCm) {
+    const double r = std::isfinite(bodyRadiusCm) && bodyRadiusCm > 0.0 ? bodyRadiusCm : 0.0;
+    return std::isfinite(pastCm) && pastCm >= -(r + kSwimGoalSlackCm);
+}
+
 } // namespace ftcore

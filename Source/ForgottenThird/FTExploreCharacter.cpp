@@ -5034,7 +5034,8 @@ void AFTExploreCharacter::TickSwimAhead(float DeltaSeconds)
 		AFTExploreDirector* D = GetDirector();
 		const FVector Goal = D ? D->PlanToWorldCm(SwimGoal.x, SwimGoal.y, 0.0) : FVector(SwimGoal.x * 100.0, SwimGoal.y * 100.0, 0.0);
 		const double Past = ftcore::swimGoalPast(At.X, At.Y, Goal.X, Goal.Y, Forward.X, Forward.Y);
-		if (Past >= 0.0)
+		// A door's goal is its sill's face: the body touching it stands a radius short (ftcore::swimGoalReached).
+		if (ftcore::swimGoalReached(Past, GetCapsuleComponent()->GetScaledCapsuleRadius()))
 		{
 			bSwimGoalAt = true;
 			UE_LOG(LogForgottenThird, Display, TEXT("ExploreSwimAhead: at its goal (%.0f, %.0f) cm after %.1f s, the lead at (%.0f, %.0f) cm, the feet at "

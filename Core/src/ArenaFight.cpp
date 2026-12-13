@@ -4290,10 +4290,11 @@ struct ArenaFightImpl {
                 // an attack where the tick lets guard cut it (its cancelGuard share), not only once the plain cancel
                 // opens.
                 if (soonest <= f.parryWindow * 0.5f && canStart(p, f, Cut::Guard)) in.guard = true;
-            } else if (self.autoHold_ && !mv.unblockable && inArc && p.stamina > coming.guardDamage &&
+            } else if (self.autoHold_ && f.guardAbsorb >= 1.f && !mv.unblockable && inArc && p.stamina > coming.guardDamage &&
                        (p.action == ArenaAction::Guard || canStart(p, f, Cut::Guard))) {
                 // Holding out (setAutopilotHolds): a blow it does not parry is blocked, the guard up a moment before
-                // the active part and kept up till it is spent, with stamina to spare so the block does not break.
+                // the active part and kept up till it is spent, with stamina to spare so the block does not break. Only
+                // a guard that takes the whole blow (guardAbsorb 1): one that lets chip through rolls as before.
                 if (soonest <= kArenaAutoBlockLead) in.guard = true;
             } else if (p.action != ArenaAction::Dodge && (f.dodgeStamina <= 0.f || p.stamina > 0.f)) {
                 if (soonest <= 0.5f * (f.dodgeInvulnStart + f.dodgeInvulnEnd)) {
