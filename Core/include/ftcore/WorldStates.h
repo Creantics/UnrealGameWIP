@@ -189,6 +189,16 @@ inline bool worldStateBoxCovers(const double centreCm[3], double yawDeg, const d
 // grey maps draw most boxes and room pieces as instances). Outside: its centre is not in the box. Kept: it is larger
 // than the volume (its bounds' largest half-extent, cm, doubled past the volume's largest side): never the ground or a
 // whole wall run. Hide: otherwise. No allocation.
+// The hide's collision check on one hidden instance: a control trace down through it before the hide must meet it (its
+// component and index), so that the same trace after the hide meeting no part of it says the body is gone, not that
+// the trace missed it. Gone: met before, not after. Stays: met after (its collision was not dropped). Untold: not met
+// before (the trace never reached it; the after-trace says nothing). No allocation.
+enum class WorldStateProbeCall : std::uint8_t { Gone, Stays, Untold };
+inline WorldStateProbeCall worldStateProbeCall(bool metBefore, bool metAfter) {
+    if (metAfter) return WorldStateProbeCall::Stays;
+    return metBefore ? WorldStateProbeCall::Gone : WorldStateProbeCall::Untold;
+}
+
 enum class WorldStatePieceCall : std::uint8_t { Outside, Kept, Hide };
 inline WorldStatePieceCall worldStatePieceCall(const double centreCm[3], double yawDeg, const double sizeM[3], const double pieceCentreCm[3],
                                                double pieceHalfMaxCm) {

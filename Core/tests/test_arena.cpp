@@ -9136,6 +9136,81 @@ TEST_CASE("arena autopilot: a guns kit shoots on the way in only when opted in")
     CHECK(devin.stats.shots == 0);
 }
 
+namespace {
+struct HoldRun {
+    ArenaPhase phase = ArenaPhase::Fighting;
+    ArenaStats stats;
+    float seconds = 0.f;
+    int hp = 0;
+};
+// A kept-up fight (every foe's hp floor 1, as a hold or a siege keeps them) run on the autopilot until it is lost or
+// `seconds` pass (the clock that wins it).
+HoldRun runHold(const ArenaDef& def, bool holds, std::uint32_t seed, float seconds) {
+    const ArenaRing ring = arenaRingAt(Vec2{0.f, 0.f}, Vec2{1.f, 0.f}, def.ringRadius, ArenaRing{Vec2{0.f, 0.f}, 36.f});
+    ArenaFight fight;
+    fight.setAutopilotHolds(holds);
+    fight.begin(def, ring, Vec2{0.f, 0.f}, Vec2{1.f, 0.f}, seed);
+    for (std::size_t i = 0; i < def.enemyCount; ++i) fight.setEnemyHpFloor(i, 1);
+    ArenaBodies bodies;
+    bodies.player = fight.playerStart();
+    for (std::size_t i = 0; i < def.enemyCount; ++i) bodies.enemies[i] = fight.enemyStart(i);
+    HoldRun r;
+    while (!fight.over() && fight.time() < seconds) {
+        const ArenaInput in = fight.autopilot();
+        fight.tick(kDt, in, bodies);
+        arenaStep(fight, bodies, kDt);
+    }
+    r.stats = fight.stats();
+    r.phase = fight.phase();
+    r.seconds = fight.time();
+    r.hp = fight.hp();
+    return r;
+}
+} // namespace
+
+TEST_CASE("arena autopilot: holding out, it blocks the brutes' unparryable charge and outlasts a 90 s siege") {
+    const ArenaTable table = loadShipped();
+    const ArenaFight none;
+    CHECK_FALSE(none.autopilotHolds()); // off by default
+    for (int attackers = 1; attackers <= 3; ++attackers) {
+        const ArenaDef def = shippedFight(table, {"brute", "brute", "brute"}, static_cast<std::uint8_t>(attackers), "devin");
+        for (std::uint32_t seed = 1; seed <= 4; ++seed) {
+            const HoldRun off = runHold(def, false, seed, 90.f);
+            const HoldRun on = runHold(def, true, seed, 90.f);
+            CAPTURE(attackers);
+            CAPTURE(seed);
+            // Rolling from every charge, the autopilot alone falls inside the clock (as the played siege did).
+            CHECK(off.phase == ArenaPhase::Defeat);
+            CHECK(off.seconds < 90.f);
+            // Holding out, it blocks the charge, never breaks its guard, and is still up when the clock wins it.
+            CHECK(on.phase == ArenaPhase::Fighting);
+            CHECK(on.seconds >= 90.f);
+            CHECK(on.hp > 0);
+            CHECK(on.stats.blocks > off.stats.blocks);
+            CHECK(on.stats.guardBreaks == 0);
+        }
+    }
+    // A 60 s hold of pups and brutes (the mix of the hold the game already wins on its clock): holding out never loses
+    // where rolling held, and holds more often.
+    int offWins = 0, onWins = 0;
+    for (int at = 1; at <= 3; ++at) {
+        const ArenaDef mixed =
+            shippedFight(table, {"maw_pup", "brute", "maw_pup", "brute", "maw_pup"}, static_cast<std::uint8_t>(at), "devin");
+        for (std::uint32_t seed = 1; seed <= 8; ++seed) {
+            CAPTURE(at);
+            CAPTURE(seed);
+            const HoldRun off = runHold(mixed, false, seed, 60.f);
+            const HoldRun on = runHold(mixed, true, seed, 60.f);
+            const bool offWon = off.phase == ArenaPhase::Fighting, onWon = on.phase == ArenaPhase::Fighting;
+            offWins += offWon ? 1 : 0;
+            onWins += onWon ? 1 : 0;
+            CHECK((onWon || !offWon)); // never lost where rolling held
+            if (at <= 2) CHECK(onWon);  // one or two at a time: held every time
+        }
+    }
+    CHECK(onWins > offWins);
+}
+
 // ---- the host's blows (hostBlow) ----
 
 namespace {

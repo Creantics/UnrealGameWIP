@@ -57,6 +57,10 @@ struct FightRuleDef {
     int wardHp = 0;       // Protect, Siege: 1..100000
 };
 
+// A fight won by outlasting its clock with the foes kept up (a hold, a siege): the autopilot holds out there
+// (ArenaFight::setAutopilotHolds). Not a bout (won by blows) or a race (lost on the clock).
+inline bool fightRuleOutlasts(FightRuleKind k) { return k == FightRuleKind::Hold || k == FightRuleKind::Siege; }
+
 inline bool fightRuleIn(float v, float lo, float hi) { return v >= lo && v <= hi; } // false for NaN
 
 // The kind's own number in range and the others unset.

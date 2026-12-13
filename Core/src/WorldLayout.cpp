@@ -108,6 +108,19 @@ bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why) {
     return true;
 }
 
+SpawnedPlanSide spawnedDirectorPlanSide(const WorldTable& table, int world, std::string_view mapName) {
+    SpawnedPlanSide out;
+    if (world < 0 || static_cast<std::size_t>(world) >= table.worlds.size()) return out;
+    const WorldSpec& w = table.worlds[static_cast<std::size_t>(world)];
+    if (w.grey.empty() || mapName != w.grey) {
+        out.source = "not the world's grey map: engine metres";
+        return out;
+    }
+    out.side = w.startSide();
+    out.source = w.greySide > 0.f ? "the world row's greySide" : "the world row's side";
+    return out;
+}
+
 bool stepPlace(const WorldTable& table, std::string_view scene, std::string_view stepWorld, std::string_view stepStart,
                StepPlace& out, std::string* why) {
     out = StepPlace{};

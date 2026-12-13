@@ -146,6 +146,16 @@ struct WorldTable {
 // read, names no world, or names a map that is a world's already.
 FTCORE_API bool setGreyMap(WorldTable& table, std::string_view entry, std::string* why = nullptr);
 
+// The plan side a director spawned at run time carries (a grey map built with no director of its own). A grey map is
+// built in the plan frame on its world's startSide() (engine = (x - side/2, side/2 - y)), so a director spawned on it
+// reads plan points (-WorldStartAt, -StillCam, the minimap) with that side; on any other map, or with no world row,
+// side 0 (engine metres). `source` says where the side came from, for the spawn's line. No allocation.
+struct SpawnedPlanSide {
+    double side = 0.0;
+    const char* source = "no world row: engine metres";
+};
+FTCORE_API SpawnedPlanSide spawnedDirectorPlanSide(const WorldTable& table, int world, std::string_view mapName);
+
 // The place a field step of `scene` plays (the beta rule: a scene with a start begins there). A step may name its
 // own world (`stepWorld`, a world id) and start (`stepStart`, "x,y,z,yaw"), for a scene that plays in two worlds;
 // each one it names wins over the scene's row. A step's own world takes the scene's start only when it is the

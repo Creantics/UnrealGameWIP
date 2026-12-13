@@ -359,6 +359,15 @@ void AFTExploreCharacter::BeginPlay()
 	bPortraitWalk = FParse::Param(FCommandLine::Get(), TEXT("ExploreWalk"));
 	// -ExploreSwimAhead=<s>: forward and the climb in the water, as a player's (TickSwimAhead; FTExploreCharacter.h).
 	FParse::Value(FCommandLine::Get(), TEXT("ExploreSwimAhead="), SwimAheadSeconds);
+	FString SwimGoalText;
+	if (FParse::Value(FCommandLine::Get(), TEXT("ExploreSwimGoal="), SwimGoalText, false))
+	{
+		SwimGoal = ftcore::parseSwimGoal(FT::ToUtf8(SwimGoalText));
+		if (!SwimGoal.on)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("ExploreSwimAhead: -ExploreSwimGoal=%s isn't x,y; the swim has no goal."), *SwimGoalText);
+		}
+	}
 	// -ExploreWedge drops the lead into a V trench too steep to stand in; -ExploreWedgeShot=<path prefix> films it
 	// in the trench and after the step back (<prefix>_in.png, <prefix>_out.png), then quits.
 	bWedgePending = FParse::Param(FCommandLine::Get(), TEXT("ExploreWedge"));
@@ -5019,7 +5028,24 @@ void AFTExploreCharacter::TickSwimAhead(float DeltaSeconds)
 		return;
 	}
 	const FRotator Facing(0.0, GetControlRotation().Yaw, 0.0);
-	AddMovementInput(FRotationMatrix(Facing).GetUnitAxis(EAxis::X), 1.f);
+	const FVector Forward = FRotationMatrix(Facing).GetUnitAxis(EAxis::X);
+	if (SwimGoal.on && !bSwimGoalAt)
+	{
+		AFTExploreDirector* D = GetDirector();
+		const FVector Goal = D ? D->PlanToWorldCm(SwimGoal.x, SwimGoal.y, 0.0) : FVector(SwimGoal.x * 100.0, SwimGoal.y * 100.0, 0.0);
+		const double Past = ftcore::swimGoalPast(At.X, At.Y, Goal.X, Goal.Y, Forward.X, Forward.Y);
+		if (Past >= 0.0)
+		{
+			bSwimGoalAt = true;
+			UE_LOG(LogForgottenThird, Display, TEXT("ExploreSwimAhead: at its goal (%.0f, %.0f) cm after %.1f s, the lead at (%.0f, %.0f) cm, the feet at "
+				"%.0f cm, %.0f cm past its line, %s; forward let go, jump still pressed."), Goal.X, Goal.Y, SwimAheadTime, At.X, At.Y, Feet, Past,
+				bWet ? TEXT("in the water") : TEXT("dry"));
+		}
+	}
+	if (!bSwimGoalAt)
+	{
+		AddMovementInput(Forward, 1.f);
+	}
 	if (bWet && SwimAheadTime - SwimAheadPressAt >= kSwimAheadPressEvery)
 	{
 		SwimAheadPressAt = SwimAheadTime;

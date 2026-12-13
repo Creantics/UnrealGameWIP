@@ -1371,6 +1371,14 @@ public:
     // the shot leaves a dodge's stamina in reserve. Off, the autopilot never aims.
     FTCORE_API void setAutopilotShoots(bool on);
     FTCORE_API bool autopilotShoots() const;
+    // Opt in (off by default; begin and restart keep it), for a fight won by outlasting its clock (a hold or a siege,
+    // FightRules.h fightRuleOutlasts): an attack coming that the autopilot does not parry (not parryable, or out of
+    // the parry's reach), that a guard stops (not unblockable), from inside the guard arc, with more stamina than its
+    // guard cost, is blocked instead of rolled away from. Any other attack is rolled from as before. And low on hp it
+    // heals whenever no blow that can reach it is coming, crowded or not (the foes never fall, so a clear field may
+    // never come). Off, it blocks only by chance and heals only with the field clear.
+    FTCORE_API void setAutopilotHolds(bool on);
+    FTCORE_API bool autopilotHolds() const;
 
     FTCORE_API ArenaPhase phase() const;
     bool over() const {
@@ -1942,6 +1950,7 @@ private:
     ArenaStats stats_;
     std::uint32_t dropped_ = 0;
     bool autoShoot_ = false; // setAutopilotShoots
+    bool autoHold_ = false;  // setAutopilotHolds
     ReadCards read_;                        // the open Read deal
     std::array<ReadCard, kMaxArenaEnemies * kMaxArenaMoves> readPool_{}; // the deal's pool (tells are literals)
     std::uint8_t readFoe_ = kArenaNobody;

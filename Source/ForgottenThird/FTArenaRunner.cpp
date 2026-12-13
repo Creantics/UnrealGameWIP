@@ -8967,6 +8967,7 @@ void UFTArenaRunner::BeginFightRule()
 	FightRuleFight.Reset();
 	bFightRuleSeenLogged = false;
 	bFightRuleKeptUp = false;
+	Fight.setAutopilotHolds(false);
 	const UFTGameInstance* GI = GetWorld() ? GetWorld()->GetGameInstance<UFTGameInstance>() : nullptr;
 	if (bFieldFight || !GI || !GI->StoryCarry.bValid || GI->StoryCarry.Combat != ftcore::CombatKind::Arena || GI->StoryCarry.FightId.IsEmpty())
 	{
@@ -8981,6 +8982,13 @@ void UFTArenaRunner::BeginFightRule()
 	FightRuleFight = GI->StoryCarry.FightId;
 	UE_LOG(LogForgottenThird, Display, TEXT("Arena: fight rule %s for %s (hits %d, seconds %.0f, ward %d)."),
 		UTF8_TO_TCHAR(ftcore::fightRuleName(FightRule.kind())), *FightRuleFight, Row->rule.hits, Row->rule.seconds, Row->rule.wardHp);
+	// Won by outlasting the clock: the autopilot blocks what it does not parry (ArenaFight::setAutopilotHolds).
+	if (bAutoPlay && ftcore::fightRuleOutlasts(FightRule.kind()))
+	{
+		Fight.setAutopilotHolds(true);
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: fight rule %s for %s: the autopilot holds out (it blocks a blow it does not parry)."),
+			UTF8_TO_TCHAR(ftcore::fightRuleName(FightRule.kind())), *FightRuleFight);
+	}
 }
 
 void UFTArenaRunner::BeginWaves(bool bRestart)

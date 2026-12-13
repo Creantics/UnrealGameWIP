@@ -48,6 +48,7 @@ struct FFTWorldStateProbe
 	FVector TraceTo = FVector::ZeroVector;
 	int32 Item = -1;
 	FString State;
+	bool bMetBefore = false; // the control trace before the hide met this instance
 };
 
 UCLASS()

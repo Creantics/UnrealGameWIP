@@ -48,6 +48,7 @@ constexpr float kAllyHeadingLeadSeconds = 0.3f; // ... or its last 0.3 s at its 
 constexpr float kAllyLinkTurn = 2.f * kArenaPi; // rad/s: the most the partner's facing turns in a blow's recovery (360 deg/s)
 constexpr int kArenaAutoHealPercent = 40;  // the autopilot heals below this share of its hp ...
 constexpr float kArenaAutoParryWindow = 0.12f; // ... and parries only with a window at least this long
+constexpr float kArenaAutoBlockLead = 0.25f;   // s before an attack's active part that a holding autopilot's guard goes up
 constexpr float kArenaAutoStand = 0.85f;   // it closes in to this share of its reach before it swings
 constexpr int kArenaAutoReleaseAt = 50;    // it releases its Load from this much on an upright enemy in reach
 constexpr float kArenaAutoReadDelay = 0.2f; // it reads this long into a startup (half of a shorter one)
@@ -4283,11 +4284,17 @@ struct ArenaFightImpl {
             const Vec2 toFoe = arenaUnit(arenaSub(foe.pos, p.pos), p.facing);
             const bool inArc = arenaDot(p.facing, toFoe) >= f.guardArcCos;
             const bool rearmed = p.guardHeld || self.time_ - p.lastGuardPress >= f.parryRearm;
+            const ArenaAttack& coming = self.enemyAttackNow(static_cast<std::size_t>(threat));
             if (mv.parryable && f.parryWindow >= kArenaAutoParryWindow && inArc && rearmed) {
                 // Guard goes up when the active part is half a window away, and stays up till it is spent. It cuts
                 // an attack where the tick lets guard cut it (its cancelGuard share), not only once the plain cancel
                 // opens.
                 if (soonest <= f.parryWindow * 0.5f && canStart(p, f, Cut::Guard)) in.guard = true;
+            } else if (self.autoHold_ && !mv.unblockable && inArc && p.stamina > coming.guardDamage &&
+                       (p.action == ArenaAction::Guard || canStart(p, f, Cut::Guard))) {
+                // Holding out (setAutopilotHolds): a blow it does not parry is blocked, the guard up a moment before
+                // the active part and kept up till it is spent, with stamina to spare so the block does not break.
+                if (soonest <= kArenaAutoBlockLead) in.guard = true;
             } else if (p.action != ArenaAction::Dodge && (f.dodgeStamina <= 0.f || p.stamina > 0.f)) {
                 if (soonest <= 0.5f * (f.dodgeInvulnStart + f.dodgeInvulnEnd)) {
                     in.dodge = true;
@@ -4297,9 +4304,14 @@ struct ArenaFightImpl {
             return in;
         }
 
-        // Heal when low, and nothing is near or winding up.
+        // Heal when low, and nothing is near or winding up. Holding out (setAutopilotHolds), when low and no blow that
+        // can reach is coming (one is met above): the foes never fall, so waiting for a clear field may never end.
         const bool locked = p.gauge.value >= self.capNow(); // Overloaded: no heal, no attack but the Release
         const bool canHeal = hostHeal < 0 ? p.charges > 0 : hostHeal > 0;
+        if (!locked && canHeal && p.hp * 100 < kArenaAutoHealPercent * f.hp && self.autoHold_) {
+            in.heal = true;
+            return in;
+        }
         if (!locked && canHeal && p.hp * 100 < kArenaAutoHealPercent * f.hp && !windingUp) {
             bool crowded = false;
             for (std::size_t i = 0; i < count; ++i) {
@@ -4460,6 +4472,8 @@ ArenaInput ArenaFight::autopilot() const { return ArenaFightImpl::autopilot(*thi
 ArenaInput ArenaFight::autopilot(bool hostHealReady) const { return ArenaFightImpl::autopilot(*this, hostHealReady ? 1 : 0); }
 void ArenaFight::setAutopilotShoots(bool on) { autoShoot_ = on; }
 bool ArenaFight::autopilotShoots() const { return autoShoot_; }
+void ArenaFight::setAutopilotHolds(bool on) { autoHold_ = on; }
+bool ArenaFight::autopilotHolds() const { return autoHold_; }
 
 ArenaPhase ArenaFight::phase() const { return phase_; }
 float ArenaFight::time() const { return time_; }

@@ -101,6 +101,7 @@
 #include "ftcore/RainCover.h"
 #include "ftcore/StillCam.h"
 #include "ftcore/Swim.h"
+#include "ftcore/SwimIn.h"
 #include "ftcore/UiPartyScreen.h"
 #include "ftcore/WaterBodies.h"
 #include "ftcore/WaterFollow.h"
@@ -478,6 +479,11 @@ private:
 	float SwimAheadDryAt = -1.f;  // SwimAheadTime when the lead stood dry after the water
 	bool bSwimAheadPressed = false;
 	bool bSwimAheadDone = false;
+	// -ExploreSwimGoal=<x>,<y> (with -ExploreSwimAhead; -WorldStartAt's units, through the director's plan frame): the
+	// start's door. Once the lead's middle reaches the goal's line (ftcore::swimGoalPast) forward is let go, so it never
+	// swims on past the door; jump is still pressed, and the climb there is the way out.
+	ftcore::SwimGoal SwimGoal;
+	bool bSwimGoalAt = false;
 	float PortraitMoveScale = 0.5f; // -ExplorePortraitMoveScale=<0..1> (1 runs)
 	bool bPortraitJump = false;   // -ExplorePortraitJump
 	double PortraitJumpAt = -10.0;

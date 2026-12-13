@@ -260,3 +260,11 @@ TEST_CASE("world states: an instance at zero scale is hidden already; any other 
     CHECK_FALSE(worldStateInstanceHidden(flat));
     CHECK_FALSE(worldStateInstanceHidden(one));
 }
+
+TEST_CASE("world states: a hidden instance's collision is called gone only after a control trace met it") {
+    using namespace ftcore;
+    CHECK(worldStateProbeCall(true, false) == WorldStateProbeCall::Gone);    // met, then not: the body went
+    CHECK(worldStateProbeCall(true, true) == WorldStateProbeCall::Stays);    // still met: the collision stayed
+    CHECK(worldStateProbeCall(false, true) == WorldStateProbeCall::Stays);   // met only after: it is there now
+    CHECK(worldStateProbeCall(false, false) == WorldStateProbeCall::Untold); // never met: the trace missed it
+}

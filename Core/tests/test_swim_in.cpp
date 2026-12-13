@@ -431,3 +431,22 @@ TEST_CASE("swim-in: the fail names") {
     CHECK(std::string(swimInFailName(SwimInFail::FrontDry)) == "no water in front of the door");
 }
 
+TEST_CASE("swim-in: the swim pilot's goal reads as two numbers, and is passed once across its line") {
+    using namespace ftcore;
+    const SwimGoal g = parseSwimGoal("12.50,40.00");
+    CHECK(g.on);
+    CHECK(g.x == doctest::Approx(12.5));
+    CHECK(g.y == doctest::Approx(40.0));
+    CHECK(parseSwimGoal("-5,3").on);
+    CHECK_FALSE(parseSwimGoal("").on);
+    CHECK_FALSE(parseSwimGoal("1").on);
+    CHECK_FALSE(parseSwimGoal("1,2,3").on); // a point, not a start with its z
+    CHECK_FALSE(parseSwimGoal("a,2").on);
+    CHECK_FALSE(parseSwimGoal("1,").on);
+    // Heading east at a door 7 m on: short of it, at it, past it; the heading's length does not matter.
+    CHECK(swimGoalPast(5.0, 40.0, 12.0, 40.0, 1.0, 0.0) == doctest::Approx(-7.0));
+    CHECK(swimGoalPast(12.0, 40.0, 12.0, 40.0, 3.0, 0.0) == doctest::Approx(0.0));
+    CHECK(swimGoalPast(13.5, 44.0, 12.0, 40.0, 2.0, 0.0) == doctest::Approx(1.5)); // to one side: the line counts
+    CHECK(swimGoalPast(0.0, 0.0, 0.0, 10.0, 0.0, -1.0) == doctest::Approx(10.0));  // heading south, past by 10
+    CHECK(swimGoalPast(5.0, 5.0, 0.0, 0.0, 0.0, 0.0) < -1e300);                    // no heading: never past
+}

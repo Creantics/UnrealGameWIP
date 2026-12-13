@@ -721,6 +721,38 @@ TEST_CASE("worlds: a bare world map gets a director only for a world boot switch
     CHECK_FALSE(bareMapDirectorNeeded(false, 2, true, 1));  // the map's own director stays the only one
     CHECK_FALSE(bareMapDirectorNeeded(true, 2, true, 0));   // a live story step has its own rule
 }
+TEST_CASE("worlds: a director spawned on a grey map carries its plan side; on any other map engine metres") {
+    WorldTable t;
+    WorldSpec a;
+    a.id = "town_a";
+    a.map = "World_A";
+    a.side = 1000.f;
+    WorldSpec b;
+    b.id = "towers_b";
+    b.map = "World_B";
+    b.side = 1000.f;
+    b.greySide = 4000.f;
+    t.worlds = {a, b};
+    REQUIRE(setGreyMap(t, "town_a=World_Grey_A"));
+    REQUIRE(setGreyMap(t, "towers_b=World_Grey_B"));
+    SpawnedPlanSide s = spawnedDirectorPlanSide(t, 0, "World_Grey_A");
+    CHECK(s.side == doctest::Approx(1000.0)); // the world's own side
+    CHECK(std::string(s.source) == "the world row's side");
+    s = spawnedDirectorPlanSide(t, 1, "World_Grey_B");
+    CHECK(s.side == doctest::Approx(4000.0)); // built on a larger square
+    CHECK(std::string(s.source) == "the world row's greySide");
+    s = spawnedDirectorPlanSide(t, 0, "World_A"); // the world's normal map: engine metres
+    CHECK(s.side == 0.0);
+    CHECK(std::string(s.source) == "not the world's grey map: engine metres");
+    CHECK(spawnedDirectorPlanSide(t, 0, "World_Grey_B").side == 0.0); // another world's grey map
+    CHECK(spawnedDirectorPlanSide(t, -1, "World_Grey_A").side == 0.0);
+    CHECK(spawnedDirectorPlanSide(t, 2, "World_Grey_A").side == 0.0);
+    t.worlds[0].grey.clear();
+    CHECK(spawnedDirectorPlanSide(t, 0, "").side == 0.0); // no grey map named: an empty name is not one
+    // A plan point on side 4000 lands where the build put it: x - 2000, 2000 - y.
+    const double side = spawnedDirectorPlanSide(t, 1, "World_Grey_B").side;
+    CHECK(100.0 - side * 0.5 == doctest::Approx(-1900.0));
+}
 TEST_CASE("worlds: a grey map's name finds its world, as a bare launch reads it") {
     WorldTable t;
     std::string err;

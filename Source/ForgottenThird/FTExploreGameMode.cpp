@@ -12,6 +12,7 @@
 #include "FTText.h"
 
 #include "ftcore/SceneStart.h"
+#include "ftcore/WorldLayout.h"
 
 AFTExploreGameMode::AFTExploreGameMode()
 {
@@ -62,9 +63,14 @@ void AFTExploreGameMode::SpawnStoryDirector()
 		return;
 	}
 	Director->WorldId = Carry.World;
+	// A grey map is built in the plan frame: the spawned director carries its side, set before FinishSpawning (which reads
+	// the world's boot switches), so plan points land where the build put them.
+	const ftcore::SpawnedPlanSide StepSide = ftcore::spawnedDirectorPlanSide(GI->GetWorlds(),
+		GI->GetWorlds().findWorld(FT::ToUtf8(Carry.World)), FT::ToUtf8(UGameplayStatics::GetCurrentLevelName(World, true)));
+	Director->PlanSide = static_cast<float>(StepSide.side);
 	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
-	UE_LOG(LogForgottenThird, Display, TEXT("World %s: this map has no explore director; one was spawned for the step at %s beat %d."), *Carry.World,
-		*Carry.Scene, Carry.Beat);
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: this map has no explore director; one was spawned for the step at %s beat %d (plan side %.0f m, %s)."),
+		*Carry.World, *Carry.Scene, Carry.Beat, StepSide.side, UTF8_TO_TCHAR(StepSide.source));
 }
 
 void AFTExploreGameMode::SpawnBareMapDirector(bool bStepLive, int32 Directors)
@@ -100,6 +106,10 @@ void AFTExploreGameMode::SpawnBareMapDirector(bool bStepLive, int32 Directors)
 		return;
 	}
 	Director->WorldId = WorldId;
+	// The grey map's plan frame, before FinishSpawning reads -WorldStartAt with it (as the step's spawn above).
+	const ftcore::SpawnedPlanSide BareSide = ftcore::spawnedDirectorPlanSide(Worlds, Index, FT::ToUtf8(MapName));
+	Director->PlanSide = static_cast<float>(BareSide.side);
 	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
-	UE_LOG(LogForgottenThird, Display, TEXT("World %s: a bare grey map (%s); a director was spawned for its world boot switches."), *WorldId, *MapName);
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: a bare grey map (%s); a director was spawned for its world boot switches (plan side %.0f m, %s)."),
+		*WorldId, *MapName, BareSide.side, UTF8_TO_TCHAR(BareSide.source));
 }

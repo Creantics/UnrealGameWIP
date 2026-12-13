@@ -54,6 +54,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace ftcore {
@@ -150,5 +151,17 @@ struct SwimInVerdict {
 // One door of a room whose floor and ceiling are given (m).
 FTCORE_API SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double roomFloor, double roomTop,
                                          const SwimCapsule& capsule);
+
+// The swim pilot's goal (-ExploreSwimGoal=<x>,<y>, in -WorldStartAt's units: a test start's door). `on` is false when
+// the text is not two finite numbers.
+struct SwimGoal {
+    bool on = false;
+    double x = 0.0;
+    double y = 0.0;
+};
+FTCORE_API SwimGoal parseSwimGoal(std::string_view text);
+// How far `at` stands past the goal's line (through the goal, square to the heading `ahead`, any length but 0), along
+// the heading and in at's units: 0 or more is at or past it. A zero or non-finite heading is never past. No allocation.
+FTCORE_API double swimGoalPast(double atX, double atY, double goalX, double goalY, double aheadX, double aheadY);
 
 } // namespace ftcore

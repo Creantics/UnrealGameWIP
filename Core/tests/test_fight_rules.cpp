@@ -245,3 +245,14 @@ TEST_CASE("fight rules: a fight's ticks allocate nothing") {
     CHECK(ftcore_test::allocStats().count == before);
     CHECK(ends == 5); // every kind but by_hand ends once
 }
+
+TEST_CASE("fight rules: only a hold and a siege are won by outlasting the clock") {
+    using namespace ftcore;
+    CHECK(fightRuleOutlasts(FightRuleKind::Hold));
+    CHECK(fightRuleOutlasts(FightRuleKind::Siege));
+    CHECK_FALSE(fightRuleOutlasts(FightRuleKind::Bout)); // keeps the foes up too, but is won by blows
+    CHECK_FALSE(fightRuleOutlasts(FightRuleKind::Race));
+    CHECK_FALSE(fightRuleOutlasts(FightRuleKind::Protect));
+    CHECK_FALSE(fightRuleOutlasts(FightRuleKind::ByHand));
+    CHECK_FALSE(fightRuleOutlasts(FightRuleKind::None));
+}

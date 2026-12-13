@@ -5,6 +5,8 @@
 #include "ftcore/MassingPlan.h"
 #include "ftcore/WorldChecks.h"
 
+#include "CsvRead.h"
+
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -499,6 +501,23 @@ SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double
     const double onto = v.pass ? v.climbPast : capsule.radius + kWaterClimbOntoPastCm[0] * 0.01;
     judgeStart(g, door, onto, capsule, v);
     return v;
+}
+
+SwimGoal parseSwimGoal(std::string_view text) {
+    const std::size_t comma = text.find(',');
+    if (comma == std::string_view::npos || text.find(',', comma + 1) != std::string_view::npos) return {};
+    SwimGoal g;
+    if (!detail::parseNumber(text.substr(0, comma), g.x) || !detail::parseNumber(text.substr(comma + 1), g.y) ||
+        !std::isfinite(g.x) || !std::isfinite(g.y))
+        return {};
+    g.on = true;
+    return g;
+}
+
+double swimGoalPast(double atX, double atY, double goalX, double goalY, double aheadX, double aheadY) {
+    const double len = std::sqrt(aheadX * aheadX + aheadY * aheadY);
+    if (!(len > 0.0) || !std::isfinite(len)) return -std::numeric_limits<double>::infinity();
+    return ((atX - goalX) * aheadX + (atY - goalY) * aheadY) / len;
 }
 
 } // namespace ftcore

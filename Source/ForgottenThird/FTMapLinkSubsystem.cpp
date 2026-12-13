@@ -175,6 +175,20 @@ ftcore::MapFlagState UFTMapLinkSubsystem::ReadSceneReached(const void* Ctx, std:
 	return Story->GetRunner().sceneIndex() >= At ? ftcore::MapFlagState::Set : ftcore::MapFlagState::Unset;
 }
 
+// Every object type, every hit on the way down the probe's line: whether the probe's instance (its component and
+// index) is one, with the count of bodies met.
+static bool ProbeMeetsInstance(const UWorld& World, const FFTWorldStateProbe& Probe, int32& Bodies, FVector& Where)
+{
+	TArray<FHitResult> Hits;
+	World.LineTraceMultiByObjectType(Hits, Probe.TraceFrom, Probe.TraceTo, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),
+		FCollisionQueryParams(FName(TEXT("FTWorldStateProbe")), true));
+	Bodies = Hits.Num();
+	const UInstancedStaticMeshComponent* Ism = Probe.Ism.Get();
+	const FHitResult* Own = Hits.FindByPredicate([Ism, &Probe](const FHitResult& H) { return Ism && H.GetComponent() == Ism && H.Item == Probe.Item; });
+	Where = Own ? FVector(Own->ImpactPoint) : Probe.TraceFrom;
+	return Own != nullptr;
+}
+
 void UFTMapLinkSubsystem::CheckHiddenInstances()
 {
 	const UWorld* World = GetWorld();
@@ -185,20 +199,24 @@ void UFTMapLinkSubsystem::CheckHiddenInstances()
 		{
 			continue;
 		}
-		// Every object type, every hit on the way: the hidden instance's own body (its component and index) must not be one.
-		TArray<FHitResult> Hits;
-		World->LineTraceMultiByObjectType(Hits, Probe.TraceFrom, Probe.TraceTo, FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),
-			FCollisionQueryParams(FName(TEXT("FTWorldStateProbe")), true));
-		const FHitResult* Own = Hits.FindByPredicate([Ism, &Probe](const FHitResult& H) { return H.GetComponent() == Ism && H.Item == Probe.Item; });
-		if (Own)
+		// The same trace as the control before the hide: the hidden instance's own body must not be met now.
+		int32 Bodies = 0;
+		FVector Where;
+		const bool bMetAfter = ProbeMeetsInstance(*World, Probe, Bodies, Where);
+		switch (ftcore::worldStateProbeCall(Probe.bMetBefore, bMetAfter))
 		{
+		case ftcore::WorldStateProbeCall::Stays:
 			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s: a hidden instance still blocks a trace at (%.0f, %.0f, %.0f) cm: its collision was not dropped."),
-				*Probe.State, Own->ImpactPoint.X, Own->ImpactPoint.Y, Own->ImpactPoint.Z);
-		}
-		else
-		{
-			UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s: a hidden instance's collision is gone: a trace down through it at (%.0f, %.0f) cm meets %d bodies, none of it."),
-				*Probe.State, Probe.TraceFrom.X, Probe.TraceFrom.Y, Hits.Num());
+				*Probe.State, Where.X, Where.Y, Where.Z);
+			break;
+		case ftcore::WorldStateProbeCall::Gone:
+			UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s: a hidden instance's collision is gone: a trace down through it at (%.0f, %.0f) cm meets %d bodies, none of it (the control before the hide met it)."),
+				*Probe.State, Probe.TraceFrom.X, Probe.TraceFrom.Y, Bodies);
+			break;
+		case ftcore::WorldStateProbeCall::Untold:
+			UE_LOG(LogForgottenThird, Error, TEXT("WorldState: %s: a hidden instance's collision can't be told: the control trace at (%.0f, %.0f) cm never met it before the hide, and meets %d bodies now."),
+				*Probe.State, Probe.TraceFrom.X, Probe.TraceFrom.Y, Bodies);
+			break;
 		}
 	}
 	HiddenProbes.Reset();
@@ -364,17 +382,35 @@ void UFTMapLinkSubsystem::LayWorldStates()
 						}
 						else if (Call == ftcore::WorldStatePieceCall::Hide)
 						{
-							At.SetScale3D(FVector::ZeroVector);
-							Ism->UpdateInstanceTransform(K, At, true, true, true);
-							if (HiddenInstances == 0)
+							FFTWorldStateProbe Probe;
+							const bool bProbe = HiddenInstances == 0;
+							if (bProbe)
 							{
-								// Down through the hidden piece, from a little over its top to a little under its middle.
-								FFTWorldStateProbe Probe;
+								// Down through the piece, from a little over its top to a little under its middle: first
+								// the control, while it still stands, which must meet it (its component and index).
 								Probe.Ism = Ism;
 								Probe.TraceFrom = FVector(Origin.X, Origin.Y, Box.Max.Z + 10.0);
 								Probe.TraceTo = FVector(Origin.X, Origin.Y, Origin.Z - 1.0);
 								Probe.Item = K;
 								Probe.State = State;
+								int32 Bodies = 0;
+								FVector Where;
+								Probe.bMetBefore = ProbeMeetsInstance(*World, Probe, Bodies, Where);
+								if (Probe.bMetBefore)
+								{
+									UE_LOG(LogForgottenThird, Display, TEXT("WorldState: %s: before the hide, a trace down through the instance at (%.0f, %.0f) cm meets it (%s index %d) at %.0f cm, %d bodies in all."),
+										*State, Probe.TraceFrom.X, Probe.TraceFrom.Y, *Ism->GetName(), K, Where.Z, Bodies);
+								}
+								else
+								{
+									UE_LOG(LogForgottenThird, Warning, TEXT("WorldState: %s: before the hide, a trace down through the instance at (%.0f, %.0f) cm does not meet it (%s index %d; %d bodies met)."),
+										*State, Probe.TraceFrom.X, Probe.TraceFrom.Y, *Ism->GetName(), K, Bodies);
+								}
+							}
+							At.SetScale3D(FVector::ZeroVector);
+							Ism->UpdateInstanceTransform(K, At, true, true, true);
+							if (bProbe)
+							{
 								HiddenProbes.Add(Probe);
 							}
 							++Hidden;
