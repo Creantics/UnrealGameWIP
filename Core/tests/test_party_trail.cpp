@@ -11,6 +11,8 @@ using namespace ftcore;
 
 namespace {
 
+float strayLen(Vec2 v) { return std::sqrt(v.x * v.x + v.y * v.y); }
+
 float dist(Vec2 a, Vec2 b) { return std::hypot(b.x - a.x, b.y - a.y); }
 
 // Walks the lead from `from` to `to` in steps of `step` metres, pushing each position.
@@ -589,6 +591,92 @@ TEST_CASE("party stray: with no limit on its rate, it eases as it did before, st
     }
 }
 
+TEST_CASE("party stray: a rate far above a sprint is capped at maxRate at once, and the gap grows no faster") {
+    // A one-frame jump of 1.3 m at 1/120 s turned into a rate back (about 156 m/s), as a snap onto the lead's path made.
+    const float dt = 1.f / 120.f;
+    PartyStrayTuning k;
+    Vec2 stray{1.3f, 0.f}, rate{156.f, 0.f};
+    const float start = 1.3f;
+    easeStray(stray, rate, {0.f, 0.f}, {-1.f, 0.f}, dt, k);
+    CHECK(strayLen(rate) <= k.maxRate + 1e-4f);
+    float worstRate = strayLen(rate), worstGap = strayLen(stray);
+    for (int i = 1; i < 120; ++i) {
+        const Vec2 from = stray;
+        easeStray(stray, rate, from, {-1.f, 0.f}, dt, k);
+        worstRate = std::max(worstRate, strayLen(rate));
+        worstGap = std::max(worstGap, strayLen(stray));
+    }
+    CHECK(worstRate <= k.maxRate + 1e-4f);
+    CHECK(worstGap <= start + k.maxRate * 1.f + 1e-3f);
+    // A huge one (16,600 m/s, a 116 m jump in 7 ms) the same.
+    Vec2 far{116.f, 0.f}, fast{16600.f, 0.f};
+    easeStray(far, fast, {0.f, 0.f}, {-1.f, 0.f}, 0.007f, k);
+    CHECK(strayLen(fast) <= k.maxRate + 1e-4f);
+    CHECK(strayLen(far) <= 116.f + k.maxRate * 0.007f + 1e-3f);
+}
+
+TEST_CASE("party path choice: a slot that flickers solid and clear frame by frame stays on the path; clear for 0.3 s it comes back") {
+    const float dt = 1.f / 120.f;
+    PartyPathChoice c;
+    CHECK_FALSE(c.step(false, true, dt));
+    // Solid with the path blocked too: it stays on its slot.
+    CHECK_FALSE(c.step(true, false, dt));
+    CHECK(c.step(true, true, dt));
+    int flips = 0;
+    bool was = c.onPath();
+    for (int i = 0; i < 240; ++i) {
+        const bool on = c.step(i % 2 == 0, true, dt);
+        flips += on != was ? 1 : 0;
+        was = on;
+    }
+    CHECK(flips == 0);
+    CHECK(c.onPath());
+    // Solid once more (the flicker ended on a clear frame), then clear: not before 0.3 s, then back on its slot.
+    CHECK(c.step(true, true, dt));
+    int frames = 0;
+    while (c.step(false, true, dt) && frames < 200) ++frames;
+    CHECK(static_cast<float>(frames + 1) * dt >= PartyPathTuning{}.clearHold - 1e-4f);
+    CHECK(static_cast<float>(frames + 1) * dt <= PartyPathTuning{}.clearHold + dt + 1e-4f);
+    CHECK_FALSE(c.onPath());
+    // Clear for a little less than that, then solid again: it never left.
+    CHECK(c.step(true, true, dt));
+    for (int i = 0; i < 30; ++i) CHECK(c.step(false, true, dt));
+    CHECK(c.step(true, true, dt));
+}
+
+TEST_CASE("party path choice and ease driven together through solid and clear runs do not grow") {
+    // The follower's place is its slot; the lead's path point sits 1.3 m to its side. Runs of solid and clear frames of
+    // 1 to 47 frames at 1/120 s, as a slot grazing walls does. On the path it eases toward the path point, off it back
+    // toward its slot: never further off than the path point is (but for a braking's overshoot), nor faster than maxRate.
+    const float dt = 1.f / 120.f;
+    const Vec2 path{-1.3f, 0.4f};
+    PartyStrayTuning k;
+    PartyPathChoice c;
+    Vec2 stray, rate;
+    float worstGap = 0.f, worstRate = 0.f;
+    std::uint32_t seed = 12345u;
+    int run = 0;
+    bool solid = false;
+    for (int i = 0; i < 6000; ++i) {
+        if (run-- <= 0) {
+            seed = seed * 1664525u + 1013904223u;
+            run = 1 + static_cast<int>((seed >> 16) % 47u);
+            solid = !solid;
+        }
+        const bool on = c.step(solid, true, dt);
+        const Vec2 target = on ? path : Vec2{};
+        Vec2 off{stray.x - target.x, stray.y - target.y};
+        const float len = strayLen(off);
+        const Vec2 way = len > 0.f ? Vec2{-off.x / len, -off.y / len} : Vec2{1.f, 0.f};
+        easeStray(off, rate, off, way, dt, k);
+        stray = {off.x + target.x, off.y + target.y};
+        worstGap = std::max(worstGap, strayLen(stray));
+        worstRate = std::max(worstRate, strayLen(rate));
+    }
+    CHECK(worstGap <= strayLen(path) + 0.3f); // a braking's overshoot at most (2 m/s at 10 m/s^2: 0.2 m)
+    CHECK(worstRate <= k.maxRate + 1e-4f);
+}
+
 TEST_CASE("party trail allocates nothing") {
     PartyTrail t;
     const bool counting = ftcore_test::allocHookInstalled();
@@ -600,6 +688,7 @@ TEST_CASE("party trail allocates nothing") {
     float sum = t.arcNearest({-1.f, 2.f});
     std::uint32_t next = 0, jumps = 0;
     Vec2 stray, rate;
+    PartyPathChoice path;
     for (int i = 0; i < 2000; ++i) {
         const float a = static_cast<float>(i) * 0.01f;
         t.push({a * 3.f, std::sin(a) * 4.f}, 3.f);
@@ -608,7 +697,7 @@ TEST_CASE("party trail allocates nothing") {
         slot.step(t, 3.f, 1.f / 60.f);
         if (i % 400 == 0) stray = {-2.f, 1.f};
         easeStray(stray, rate, {stray.x - 0.05f, stray.y}, {1.f, 0.f}, 1.f / 60.f);
-        sum += stray.x;
+        sum += stray.x + (path.step(i % 7 < 3, true, 1.f / 60.f) ? 1.f : 0.f);
         sum += t.pointBehind(1.6f).x + t.pointBehind(3.2f).y + t.length() + t.turnsReached(1.6f, next) + slot.position().x
             + static_cast<float>(t.jumpsReached(1.6f, jumps)) + t.speedBehind(2.f);
     }

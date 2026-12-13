@@ -344,6 +344,8 @@ void PartySlot::step(const PartyTrail& trail, float leadSpeed, float dt, float l
 void easeStray(Vec2& stray, Vec2& rate, Vec2 from, Vec2 way, float dt, const PartyStrayTuning& k) {
     if (dt <= 0.f) return;
     const bool ramp = k.accel > 0.f;
+    // However it was let go (a clip's exit, a hold, a jump of its place), its rate back is never above a sprint.
+    if (k.maxRate > 0.f) rate = clampLength(rate, k.maxRate);
     if (stray.x == 0.f && stray.y == 0.f && (!ramp || norm(rate) < kStrayStill)) {
         rate = {};
         return;
@@ -367,15 +369,33 @@ void easeStray(Vec2& stray, Vec2& rate, Vec2 from, Vec2 way, float dt, const Par
         // Its rate goes there no faster than a person's speed changes, from the one it was let go with.
         const Vec2 turn = clampLength({want.x - rate.x, want.y - rate.y}, k.accel * dt);
         rate = {rate.x + turn.x, rate.y + turn.y};
+        if (k.maxRate > 0.f) rate = clampLength(rate, k.maxRate);
         next = {stray.x + rate.x * dt, stray.y + rate.y * dt};
     } else {
         rate = want;
+        if (k.maxRate > 0.f && norm(want) > k.maxRate) {
+            rate = clampLength(want, k.maxRate);
+            next = {stray.x + rate.x * dt, stray.y + rate.y * dt};
+        }
     }
     if (ramp ? norm(next) < kStrayNearRamp && norm(rate) < kStrayStill : norm(next) < kStrayNear) {
         stray = rate = {};
         return;
     }
     stray = next;
+}
+
+bool PartyPathChoice::step(bool slotSolid, bool pathClear, float dt, const PartyPathTuning& k) {
+    if (slotSolid) {
+        clearFor_ = 0.f;
+        if (pathClear) on_ = true;
+        return on_;
+    }
+    if (on_) {
+        clearFor_ += std::max(dt, 0.f);
+        if (clearFor_ >= k.clearHold) reset();
+    }
+    return on_;
 }
 
 } // namespace ftcore

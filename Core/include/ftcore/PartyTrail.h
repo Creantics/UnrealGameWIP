@@ -196,6 +196,8 @@ struct PartyStrayTuning {
                         // 0 or less: no limit, the rate goes to the gap's at once (and `land` is not used)
     float land = 0.25f; // m/s^2: it closes no slower than a body braking this hard to stop on its place (from about 8 cm
                         // off, by default); 0 or less: by the time constant all the way
+    float maxRate = 8.f; // m/s: the fastest its rate back ever is, about a sprint, whatever it was let go with or eased to;
+                         // 0 or less: no cap
 };
 
 // One frame of it: `stray` (from its place to the body, metres) and `rate` (how fast that changes, m/s) are updated;
@@ -203,5 +205,29 @@ struct PartyStrayTuning {
 // on its place (within a hundredth of a millimetre and slower than 0.1 m/s; with no limit on its rate, within a
 // centimetre), both are zero, and there they stay.
 FTCORE_API void easeStray(Vec2& stray, Vec2& rate, Vec2 from, Vec2 way, float dt, const PartyStrayTuning& tuning = {});
+
+// Whether a follower walks the lead's own path instead of its slot: its slot inside something solid (a wall, a rock)
+// while the path at its place is clear puts it on the path; it goes back to its slot only once the slot has been clear
+// for `clearHold` seconds together, so a slot that grazes a solid frame by frame doesn't flip it back and forth. On the
+// path it eases there (easeStray, toward the path point), never jumps.
+struct PartyPathTuning {
+    float clearHold = 0.3f; // seconds the slot is clear before it goes back onto it
+};
+
+class PartyPathChoice {
+public:
+    // One frame: `slotSolid` its slot tests inside something solid, `pathClear` the lead's path at its place doesn't.
+    // True while it is on the path.
+    FTCORE_API bool step(bool slotSolid, bool pathClear, float dt, const PartyPathTuning& tuning = {});
+    bool onPath() const { return on_; }
+    void reset() {
+        on_ = false;
+        clearFor_ = 0.f;
+    }
+
+private:
+    bool on_ = false;
+    float clearFor_ = 0.f; // how long its slot has been clear, on the path
+};
 
 } // namespace ftcore

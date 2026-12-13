@@ -23,6 +23,7 @@
 #include "FTLocomotionAnimInstance.h"
 #include "FTLook.h"
 #include "FTTraversalProbe.h"
+#include "ftcore/PartyTrail.h"
 #include "ftcore/WaterBodies.h"
 #include "ftcore/WaterFollow.h"
 #include "ftcore/WaterLoco.h"
@@ -132,7 +133,7 @@ private:
 	bool TickTraversal(UFTLocomotionAnimInstance& Anim, float DeltaSeconds, const FVector2D& Ground, bool bSlotMoving, FVector& Feet);
 	// Eases the body back toward its slot at Ground after a traversal let it go off it, its rate back (StrayRate) changing
 	// no faster than a person's speed does, returning how far off it still is (cm).
-	FVector2D EaseStray(const FVector2D& Ground, float DeltaSeconds);
+	FVector2D EaseStray(const FVector2D& Ground, float DeltaSeconds, const FVector2D& EaseTo);
 	// For the log, once a frame: from when it comes off its slot (let go by a traversal, or held short of a face) till
 	// it is back on it, how long that takes, its fastest and its hardest change of speed (WasGoing: last frame's Going).
 	void TrackCatchUp(bool bCarried, bool bLetGo, const FVector2D& WasGoing, float DeltaSeconds);
@@ -171,7 +172,7 @@ private:
 	bool bFacing = false;     // asked to turn on the spot to FaceYaw
 	float FaceYaw = 0.f;
 	bool bThroughSolid = false; // its slot was inside something solid when last placed (for the log)
-	bool bOnLeadPath = false;   // its slot is inside something solid and it walks the lead's own path instead (Place)
+	ftcore::PartyPathChoice PathChoice; // its slot is inside something solid and it walks the lead's own path instead (Place)
 	// SetSea: the sea level (cm) it keeps out of; where it last stood with footing; and whether it is held short of the
 	// sea now (for the log).
 	bool bShore = false;

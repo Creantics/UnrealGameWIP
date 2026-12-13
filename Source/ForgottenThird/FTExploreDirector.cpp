@@ -613,6 +613,10 @@ void AFTExploreDirector::BeginStoryWalk()
 	StepLeadWalkedCm = 0.0;
 	StepFollowMaxCm = 0.0;
 	StepFollowFrames = 0;
+	for (FFTStepFollowNote& Note : StepFollowNotes)
+	{
+		Note = FFTStepFollowNote();
+	}
 	bStepLeadSeen = false;
 	bStepSwitchPressed = false;
 	bGoalAtNextPlace = false;
@@ -2220,6 +2224,29 @@ void AFTExploreDirector::ReturnToStory()
 	// Row 2.15's field lines: the lead walked the step (field movement) and the party kept with it (party follow).
 	UE_LOG(LogForgottenThird, Display, TEXT("Party: over the step the lead walked %.1f m; follower 0 kept within %.1f m of the lead (%d frames seen, %d following)."),
 		StepLeadWalkedCm / 100.0, StepFollowMaxCm / 100.0, StepFollowFrames, Followers.Num());
+	// Each follower's own: the gap a player could see (the party let go, it not hidden; never skipped for its own holds),
+	// the raw gap beside it, the frames skipped by cause, and each figure's worst frame (engine metres, the step's time).
+	for (int32 I = 0; I < FMath::Min(Followers.Num(), kStepFollowNotes); ++I)
+	{
+		const FFTStepFollowNote& Note = StepFollowNotes[I];
+		const FString Who = Followers[I] ? Followers[I]->GetWaterName() : FString(TEXT("none"));
+		UE_LOG(LogForgottenThird, Display, TEXT("Party: follower %d (%s) kept within %.1f m of the lead shown and let go (%d of %d frames; skipped %d held, %d hidden); %.1f m over every frame."),
+			I, *Who, FMath::Max(Note.ShownMaxCm, 0.0) / 100.0, Note.Frames - Note.SkippedHeld - Note.SkippedHidden, Note.Frames, Note.SkippedHeld,
+			Note.SkippedHidden, FMath::Max(Note.RawMaxCm, 0.0) / 100.0);
+		if (Note.ShownMaxCm >= 0.0)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Party: follower %d's worst shown frame at %.2f s: the lead at (%.2f, %.2f, %.2f) m, it at (%.2f, %.2f, %.2f) m."),
+				I, Note.ShownAt, Note.ShownLead.X / 100.0, Note.ShownLead.Y / 100.0, Note.ShownLead.Z / 100.0,
+				Note.ShownFollower.X / 100.0, Note.ShownFollower.Y / 100.0, Note.ShownFollower.Z / 100.0);
+		}
+		if (Note.RawMaxCm >= 0.0)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("Party: follower %d's worst frame of all at %.2f s: the lead at (%.2f, %.2f, %.2f) m, it at (%.2f, %.2f, %.2f) m; the party %s, it %s."),
+				I, Note.RawAt, Note.RawLead.X / 100.0, Note.RawLead.Y / 100.0, Note.RawLead.Z / 100.0,
+				Note.RawFollower.X / 100.0, Note.RawFollower.Y / 100.0, Note.RawFollower.Z / 100.0,
+				Note.bRawHeld ? TEXT("held") : TEXT("let go"), Note.bRawHidden ? TEXT("hidden") : TEXT("shown"));
+		}
+	}
 	// The beat's next step plays on this map when it can (a field step, or a CG step around the lead).
 	if (FTStep::ContinueHere(this))
 	{
@@ -4225,6 +4252,43 @@ void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
 	{
 		StepFollowMaxCm = FMath::Max(StepFollowMaxCm, FVector::Dist2D(At, Followers[0]->GetActorLocation()));
 		++StepFollowFrames;
+	}
+	for (int32 I = 0; I < FMath::Min(Followers.Num(), kStepFollowNotes); ++I)
+	{
+		const AFTPartyFollower* Follower = Followers[I];
+		if (!Follower)
+		{
+			continue;
+		}
+		FFTStepFollowNote& Note = StepFollowNotes[I];
+		const FVector Them = Follower->GetActorLocation();
+		const double GapCm = FVector::Dist2D(At, Them);
+		const bool bHidden = Follower->IsHidden();
+		++Note.Frames;
+		if (GapCm > Note.RawMaxCm)
+		{
+			Note.RawMaxCm = GapCm;
+			Note.RawAt = FieldElapsed;
+			Note.RawLead = At;
+			Note.RawFollower = Them;
+			Note.bRawHeld = bPartyHeld;
+			Note.bRawHidden = bHidden;
+		}
+		if (bPartyHeld)
+		{
+			++Note.SkippedHeld;
+		}
+		else if (bHidden)
+		{
+			++Note.SkippedHidden;
+		}
+		else if (GapCm > Note.ShownMaxCm)
+		{
+			Note.ShownMaxCm = GapCm;
+			Note.ShownAt = FieldElapsed;
+			Note.ShownLead = At;
+			Note.ShownFollower = Them;
+		}
 	}
 	// -LeadSwitchTest (row 2.15): half a second into a field step it presses the lead switch (the switch logs "ExploreDemo:
 	// lead is <name>."); a step with no other playable lead tries again on the next one, up to five. Half a second after

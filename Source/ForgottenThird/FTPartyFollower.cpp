@@ -160,8 +160,45 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 	// Let go this frame, it is where its clip let it go, at the clip's speed (-LocoNoCatchUpRamp: a step back toward its
 	// slot already, as before).
 	const bool bLetGo = bWasTraversing && !bCarried;
-	// Otherwise on its slot, or on its way back to it.
-	FVector2D Spot = bCarried ? FVector2D(Carried.X, Carried.Y) : Ground + (bLetGo && !bNoCatchUpRamp ? Stray : EaseStray(Ground, DeltaSeconds));
+	// Its slot (beside the lead's path) inside something solid, a wall or a rock, while the lead's own path at its place
+	// is clear: it walks the path, as the lead walked it, rather than standing held while the lead walks on. The slot
+	// itself is tested, not where it stands, and it goes back to its slot only once the slot has been clear a while
+	// (ftcore::PartyPathChoice), so a slot grazing a wall doesn't flip it frame by frame; either way it eases there at its
+	// walk back, never jumps (-LocoNoFollowerTraversal: not, as before).
+	FVector2D PathTarget = FVector2D::ZeroVector; // from its slot to where it eases to: the path point while on the path
+	if (!bCarried && !bNoTraversal && PathPoint)
+	{
+		const UWorld* SolidWorld = GetWorld();
+		const double Top = FMath::Max(static_cast<double>(LeadFeetZ), Was.Z) + 150.0;
+		const double Bottom = FMath::Min(static_cast<double>(LeadFeetZ), Was.Z) - 300.0;
+		const auto StartsInSolid = [SolidWorld, Top, Bottom, this](const FVector2D& P)
+		{
+			FHitResult SolidHit;
+			return SolidWorld->LineTraceSingleByChannel(SolidHit, FVector(P.X, P.Y, Top), FVector(P.X, P.Y, Bottom), ECC_Visibility, TraceParams)
+				&& SolidHit.bStartPenetrating;
+		};
+		const bool bSlotSolid = SolidWorld && StartsInSolid(Ground);
+		const bool bPathClear = bSlotSolid && !StartsInSolid(*PathPoint);
+		const bool bWasOnPath = PathChoice.onPath();
+		const bool bOnPath = PathChoice.step(bSlotSolid, bPathClear, DeltaSeconds);
+		if (bOnPath != bWasOnPath)
+		{
+			// It goes the way of its new aim, toward the path point or back toward its slot, so the ease's wait for a
+			// place still to come on never holds it short of it.
+			const FVector2D Stands = Ground + Stray;
+			StrayWay = ((bOnPath ? *PathPoint : Ground) - Stands).GetSafeNormal();
+			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot %s at (%.0f, %.0f)."), *LogName,
+				bOnPath ? TEXT("runs into something solid; it takes the lead's path") : TEXT("is clear again; it eases back onto it"),
+				bOnPath ? PathPoint->X : Stands.X, bOnPath ? PathPoint->Y : Stands.Y);
+		}
+		if (bOnPath)
+		{
+			PathTarget = *PathPoint - Ground;
+		}
+	}
+	// Otherwise on its slot (or the path), or on its way back to it.
+	FVector2D Spot = bCarried ? FVector2D(Carried.X, Carried.Y)
+		: Ground + (bLetGo && !bNoCatchUpRamp ? Stray : EaseStray(Ground, DeltaSeconds, PathTarget));
 	// Not on through a face the lead caught while it may yet catch it: held short of it, as the lead's capsule is stopped
 	// there. Landed below it, or risen clear of its top, it eases back onto its slot from there.
 	bool bHeldShort = false;
@@ -188,35 +225,6 @@ void AFTPartyFollower::Place(const FVector2D& Ground, float LeadFeetZ, float Del
 			Spot = LastDry;
 			Stray = Spot - Ground;
 			bHeldShort = true;
-		}
-	}
-	// Its slot (beside the lead's path) inside something solid, a wall or a rock, while the lead's own path at its place
-	// is clear: it takes the path, as the lead walked it, rather than standing held while the lead walks on; once its
-	// slot is clear again it eases back onto it (-LocoNoFollowerTraversal: not, as before).
-	if (!bCarried && !bNoTraversal && PathPoint && !bHeldShort && !Spot.Equals(*PathPoint, 1.0))
-	{
-		const UWorld* SolidWorld = GetWorld();
-		const double Top = FMath::Max(static_cast<double>(LeadFeetZ), Was.Z) + 150.0;
-		const double Bottom = FMath::Min(static_cast<double>(LeadFeetZ), Was.Z) - 300.0;
-		const auto StartsInSolid = [SolidWorld, Top, Bottom, this](const FVector2D& P)
-		{
-			FHitResult SolidHit;
-			return SolidWorld->LineTraceSingleByChannel(SolidHit, FVector(P.X, P.Y, Top), FVector(P.X, P.Y, Bottom), ECC_Visibility, TraceParams)
-				&& SolidHit.bStartPenetrating;
-		};
-		const bool bTakePath = SolidWorld && StartsInSolid(Spot) && !StartsInSolid(*PathPoint);
-		if (bTakePath)
-		{
-			StrayWay = (Spot - *PathPoint).GetSafeNormal();
-			Spot = *PathPoint;
-			Stray = Spot - Ground;
-			bHeldShort = true;
-		}
-		if (bTakePath != bOnLeadPath)
-		{
-			UE_LOG(LogForgottenThird, Display, TEXT("%s: its slot %s at (%.0f, %.0f)."), *LogName,
-				bTakePath ? TEXT("runs into something solid; it takes the lead's path") : TEXT("is clear again; it eases back onto it"), Spot.X, Spot.Y);
-			bOnLeadPath = bTakePath;
 		}
 	}
 	// On a map with a sea it stands on the land: a spot with no footing (out over the water, on ground at or under the sea
@@ -544,7 +552,7 @@ bool AFTPartyFollower::TickTraversal(UFTLocomotionAnimInstance& Anim, float Delt
 	return false;
 }
 
-FVector2D AFTPartyFollower::EaseStray(const FVector2D& Ground, float DeltaSeconds)
+FVector2D AFTPartyFollower::EaseStray(const FVector2D& Ground, float DeltaSeconds, const FVector2D& EaseTo)
 {
 	// Back toward its slot as it goes on, no faster than a walk back, and ahead of it the way the traversal went, waiting
 	// for it rather than walking back through what it went over (ftcore::easeStray, in metres). Its rate back changes no
@@ -554,12 +562,14 @@ FVector2D AFTPartyFollower::EaseStray(const FVector2D& Ground, float DeltaSecond
 	{
 		Tuning.accel = 0.f;
 	}
-	const FVector2D From = LastGround - Ground;
-	ftcore::Vec2 Off{static_cast<float>(Stray.X / 100.0), static_cast<float>(Stray.Y / 100.0)};
+	// Eased toward EaseTo (from its slot; the lead's path point while it walks the path), with its rate capped at a sprint.
+	const FVector2D From = LastGround - Ground - EaseTo;
+	const FVector2D Gap = Stray - EaseTo;
+	ftcore::Vec2 Off{static_cast<float>(Gap.X / 100.0), static_cast<float>(Gap.Y / 100.0)};
 	ftcore::Vec2 Rate{static_cast<float>(StrayRate.X / 100.0), static_cast<float>(StrayRate.Y / 100.0)};
 	ftcore::easeStray(Off, Rate, {static_cast<float>(From.X / 100.0), static_cast<float>(From.Y / 100.0)},
 		{static_cast<float>(StrayWay.X), static_cast<float>(StrayWay.Y)}, DeltaSeconds, Tuning);
-	Stray = FVector2D(Off.x, Off.y) * 100.0;
+	Stray = FVector2D(Off.x, Off.y) * 100.0 + EaseTo;
 	StrayRate = FVector2D(Rate.x, Rate.y) * 100.0;
 	return Stray;
 }
@@ -646,6 +656,7 @@ void AFTPartyFollower::SetHeld(bool bHeld)
 	LastMiss = 0;
 	Stray = StrayRate = FVector2D::ZeroVector;
 	StrayClock = -1.f;
+	PathChoice.reset();
 	bAir = false;
 	AirSpeed = 0.f;
 	bFacing = false;

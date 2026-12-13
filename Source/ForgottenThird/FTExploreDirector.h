@@ -81,6 +81,26 @@ class AStaticMeshActor;
 class AFTPartyFollower;
 struct FFTStoryCarry;
 
+// One follower over a field step (row 2.15's party lines, NoteStepWalk): its widest gap from the lead over the frames a
+// player could see it with the party let go (not held, it not hidden), with that frame; its widest over every frame,
+// with that frame and whether the party was held and it hidden then; and the frames skipped, by cause.
+struct FFTStepFollowNote
+{
+	double ShownMaxCm = -1.0;
+	float ShownAt = 0.f;
+	FVector ShownLead = FVector::ZeroVector;
+	FVector ShownFollower = FVector::ZeroVector;
+	double RawMaxCm = -1.0;
+	float RawAt = 0.f;
+	FVector RawLead = FVector::ZeroVector;
+	FVector RawFollower = FVector::ZeroVector;
+	bool bRawHeld = false;
+	bool bRawHidden = false;
+	int32 Frames = 0;
+	int32 SkippedHeld = 0;
+	int32 SkippedHidden = 0;
+};
+
 UCLASS()
 class FORGOTTENTHIRD_API AFTExploreDirector : public AActor
 {
@@ -258,6 +278,8 @@ private:
 	double StepLeadWalkedCm = 0.0;
 	double StepFollowMaxCm = 0.0;
 	int32 StepFollowFrames = 0;
+	static constexpr int32 kStepFollowNotes = 4; // the party's followers noted, at most
+	FFTStepFollowNote StepFollowNotes[kStepFollowNotes];
 	FVector StepLeadLast = FVector::ZeroVector;
 	bool bStepLeadSeen = false;
 	bool bStepSwitchPressed = false; // -LeadSwitchTest pressed on this step
