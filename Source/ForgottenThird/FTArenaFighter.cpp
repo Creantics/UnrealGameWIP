@@ -23,6 +23,7 @@
 #include "ftcore/ArenaCamera.h"
 #include "ftcore/ArenaFight.h"
 #include "ftcore/LookReview.h"
+#include "ftcore/Physics.h"
 
 namespace
 {
@@ -395,6 +396,102 @@ void AFTArenaFighter::Setup(bool bPlayer, float BodyRadius, const FLinearColor& 
 	Shield->SetVisibility(false);
 	bShieldShown = false;
 	SetTellVisible(false);
+}
+
+int32 AFTArenaFighter::KnockOutShapes(float DirX, float DirY, float KnockbackMetres, float MinSpeed, float Lift,
+	const ftcore::RagdollProfile& Profile, const FLinearColor& Tint, FVector& OutImpulseNs)
+{
+	OutImpulseNs = FVector::ZeroVector;
+	if (SkinKind != ESkin::Shapes || ShapeKoCount > 0)
+	{
+		return 0;
+	}
+	if (BodyMaterial)
+	{
+		BodyMaterial->SetVectorParameterValue(TEXT("Color"), Tint);
+	}
+	// The visor rides on the head as it falls (it stays a part without a body of its own).
+	if (Visor && Head && Visor->IsVisible())
+	{
+		Visor->AttachToComponent(Head, FAttachmentTransformRules::KeepWorldTransform);
+	}
+	// Kilograms per piece: a body's worth in all, most of it in the trunk.
+	struct FShapePiece
+	{
+		UStaticMeshComponent* Part;
+		float Kilograms;
+	};
+	const FShapePiece ShapePieces[] = {{Body.Get(), 56.f}, {Head.Get(), 6.f}, {Blade.Get(), 3.f}};
+	float TotalMass = 0.f;
+	for (const FShapePiece& Piece : ShapePieces)
+	{
+		UStaticMeshComponent* Part = Piece.Part;
+		if (!Part || !Part->IsVisible() || !Part->GetStaticMesh() || ShapeKoCount >= static_cast<int32>(UE_ARRAY_COUNT(ShapeKoBodies)))
+		{
+			continue;
+		}
+		Part->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		Part->SetCollisionObjectType(ECC_PhysicsBody);
+		Part->SetCollisionResponseToAllChannels(ECR_Block);
+		Part->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+		Part->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		Part->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+		Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+		Part->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		Part->SetMassOverrideInKg(NAME_None, Piece.Kilograms, true);
+		Part->SetLinearDamping(Profile.linearDamping);
+		Part->SetAngularDamping(Profile.angularDamping);
+		Part->SetSimulatePhysics(true);
+		ShapeKoBodies[ShapeKoCount++] = Part;
+		TotalMass += Piece.Kilograms;
+	}
+	if (ShapeKoCount == 0)
+	{
+		return 0;
+	}
+	const ftcore::KoBlowImpulse Push = ftcore::koBlowImpulse(TotalMass, KnockbackMetres, Profile.friction, MinSpeed, DirX, DirY, Lift);
+	const float Impulse[3] = {Push.x, Push.y, Push.z};
+	UStaticMeshComponent* const Struck = ShapeKoBodies[0]; // the body cylinder, the piece a blow meets (or the first let go)
+	const float StruckMass = Struck == Body.Get() ? ShapePieces[0].Kilograms : TotalMass / static_cast<float>(ShapeKoCount);
+	const ftcore::KoImpulseSplit Split = ftcore::splitKoImpulse(Profile, Impulse, TotalMass, StruckMass);
+	const FVector Whole(ftcore::physMetresToCm(Split.wholeDeltaV[0]), ftcore::physMetresToCm(Split.wholeDeltaV[1]),
+		ftcore::physMetresToCm(Split.wholeDeltaV[2]));
+	for (int32 I = 0; I < ShapeKoCount; ++I)
+	{
+		ShapeKoBodies[I]->SetPhysicsLinearVelocity(Whole);
+	}
+	Struck->AddImpulse(FVector(Split.localImpulse[0], Split.localImpulse[1], Split.localImpulse[2]) * ftcore::kPhysCmPerMetre);
+	OutImpulseNs = FVector(Push.x, Push.y, Push.z);
+	return ShapeKoCount;
+}
+
+void AFTArenaFighter::ShapeKoSpeeds(float& OutLinear, float& OutAngular, bool& bOutAnyAwake) const
+{
+	OutLinear = 0.f;
+	OutAngular = 0.f;
+	bOutAnyAwake = false;
+	for (int32 I = 0; I < ShapeKoCount; ++I)
+	{
+		const UStaticMeshComponent* Part = ShapeKoBodies[I];
+		if (!Part || !Part->IsSimulatingPhysics() || !Part->RigidBodyIsAwake())
+		{
+			continue;
+		}
+		bOutAnyAwake = true;
+		OutLinear = FMath::Max(OutLinear, static_cast<float>(Part->GetPhysicsLinearVelocity().Size()) / ftcore::kPhysCmPerMetre);
+		OutAngular = FMath::Max(OutAngular, static_cast<float>(Part->GetPhysicsAngularVelocityInRadians().Size()));
+	}
+}
+
+void AFTArenaFighter::SleepShapeKo()
+{
+	for (int32 I = 0; I < ShapeKoCount; ++I)
+	{
+		if (ShapeKoBodies[I])
+		{
+			ShapeKoBodies[I]->PutRigidBodyToSleep();
+		}
+	}
 }
 
 bool AFTArenaFighter::WearLook(const FFTLeadLook& Look)

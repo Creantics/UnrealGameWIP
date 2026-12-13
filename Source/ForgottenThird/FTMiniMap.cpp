@@ -14,6 +14,7 @@
 #include "GameFramework/HUD.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "TextureResource.h"
@@ -63,10 +64,23 @@ bool UsesLevelBlocks(const AFTExploreDirector& Director)
 	return GI && GI->bGreyMaps && !Director.IsOverworld();
 }
 
-// The level's own blocks (ftcore/MiniMapBlocks.h): every visible static mesh's oriented box, and each instance of an
-// instanced one, off pawns, in engine metres. Run once at Init.
-bool BuildFromLevel(const UWorld& World, ftcore::MiniMapModel& Out, int32& Kept, int32& Seen)
+// The grey build's far skyline (ftcore::GreyClass::Skyline, FTBuildMassingWorldCommandlet.cpp's -Grey tints): blocks
+// drawn only as a skyline, no ground the player walks, so the map leaves them out.
+const TCHAR* const kSkylineMaterialName = TEXT("MI_Grey_Skyline");
+
+bool IsSkyline(const UStaticMeshComponent& Mesh)
 {
+	const UMaterialInterface* const Material = Mesh.GetMaterial(0);
+	return Material && Material->GetName().Equals(kSkylineMaterialName, ESearchCase::CaseSensitive);
+}
+
+// The level's own blocks (ftcore/MiniMapBlocks.h): every visible static mesh's oriented box, and each instance of an
+// instanced one, off pawns and the grey skyline, in engine metres. Run once at Init. Skyline: the skyline pieces left
+// out; LeftOut: the blocks kept but outside the window when the rest reach wider than the largest world.
+bool BuildFromLevel(const UWorld& World, ftcore::MiniMapModel& Out, int32& Kept, int32& Seen, int32& Skyline, int32& LeftOut)
+{
+	Skyline = 0;
+	LeftOut = 0;
 	std::vector<ftcore::MapBlock> Blocks;
 	const auto Add = [&Blocks](const FTransform& T, const FBox& Local, const FBox& WorldBox)
 	{
@@ -95,8 +109,14 @@ bool BuildFromLevel(const UWorld& World, ftcore::MiniMapModel& Out, int32& Kept,
 			{
 				continue;
 			}
+			const UInstancedStaticMeshComponent* const Ism = Cast<UInstancedStaticMeshComponent>(Mesh);
+			if (IsSkyline(*Mesh))
+			{
+				Skyline += Ism ? Ism->GetInstanceCount() : 1;
+				continue;
+			}
 			const FBox Local = Mesh->GetStaticMesh()->GetBoundingBox();
-			if (const UInstancedStaticMeshComponent* Ism = Cast<UInstancedStaticMeshComponent>(Mesh))
+			if (Ism)
 			{
 				for (int32 I = 0; I < Ism->GetInstanceCount(); ++I)
 				{
@@ -112,9 +132,10 @@ bool BuildFromLevel(const UWorld& World, ftcore::MiniMapModel& Out, int32& Kept,
 		}
 	}
 	Seen = static_cast<int32>(Blocks.size());
-	size_t N = 0;
-	const bool bOk = ftcore::miniMapFromBlocks(Blocks.data(), Blocks.size(), Out, &N);
+	size_t N = 0, Left = 0;
+	const bool bOk = ftcore::miniMapFromBlocks(Blocks.data(), Blocks.size(), Out, &N, &Left);
 	Kept = static_cast<int32>(N);
+	LeftOut = static_cast<int32>(Left);
 	return bOk;
 }
 
@@ -265,10 +286,19 @@ bool UFTMiniMap::Init(const AFTExploreDirector& Director)
 	{
 		// A grey map (or -MiniMapFromLevel): no blob is baked there, so the map is drawn from the level's own blocks.
 		From = TEXT("level blocks");
-		int32 Kept = 0, Seen = 0;
-		bOk = Director.GetWorld() && BuildFromLevel(*Director.GetWorld(), Model, Kept, Seen);
+		int32 Kept = 0, Seen = 0, Skyline = 0, LeftOut = 0;
+		bOk = Director.GetWorld() && BuildFromLevel(*Director.GetWorld(), Model, Kept, Seen, Skyline, LeftOut);
 		UE_LOG(LogForgottenThird, Display, TEXT("MiniMap: %s from the level's blocks: %d of %d drawn, area %.0f,%.0f to %.0f,%.0f m."),
 			bOk ? TEXT("built") : TEXT("not built"), Kept, Seen, Model.minX, Model.minY, Model.maxX, Model.maxY);
+		if (Skyline > 0)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("MiniMap: %d skyline pieces (%s) left off the level's blocks."), Skyline, kSkylineMaterialName);
+		}
+		if (LeftOut > 0)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("MiniMap: the level's blocks reach wider than %.0f m; drawn only those inside the %.0f m "
+				"square about their median, %d left out."), ftcore::kMapBlockMaxArea, ftcore::kMapBlockMaxArea, LeftOut);
+		}
 	}
 	else
 	{

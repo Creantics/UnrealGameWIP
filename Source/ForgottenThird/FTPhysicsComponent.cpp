@@ -10,6 +10,7 @@
 #include "Misc/Paths.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/SkeletalBodySetup.h"
 
 #include <string>
 
@@ -193,9 +194,60 @@ bool UFTPhysicsComponent::Knockout(FVector ImpulseNs, FName StruckBone)
 	}
 
 	bKnockedOut = true;
+	bSettled = false;
 	KoTime = 0.f;
 	Settle = ftcore::SettleTracker();
 	return true;
+}
+
+bool UFTPhysicsComponent::KnockoutBlow(float DirX, float DirY, float KnockbackMetres, float MinSpeed, float Lift, FVector& OutImpulseNs,
+	FName& OutBone)
+{
+	OutImpulseNs = FVector::ZeroVector;
+	OutBone = NAME_None;
+	USkeletalMeshComponent* Skel = SkeletalTarget();
+	if (!bProfileLoaded || RagdollProfile.useAuthoredKo || !Skel || !RagdollAsset)
+	{
+		return false;
+	}
+	if (Skel->GetPhysicsAsset() != RagdollAsset)
+	{
+		Skel->SetPhysicsAsset(RagdollAsset, true);
+	}
+	// The struck body: the asset's bone nearest two thirds up the body, the chest a blow meets (event time, not a tick).
+	float Lowest = TNumericLimits<float>::Max();
+	float Highest = -TNumericLimits<float>::Max();
+	for (const USkeletalBodySetup* Setup : RagdollAsset->SkeletalBodySetups)
+	{
+		if (Setup)
+		{
+			const float Z = static_cast<float>(Skel->GetBoneLocation(Setup->BoneName, EBoneSpaces::ComponentSpace).Z);
+			Lowest = FMath::Min(Lowest, Z);
+			Highest = FMath::Max(Highest, Z);
+		}
+	}
+	const float Aim = Lowest + (Highest - Lowest) * (2.f / 3.f);
+	float Nearest = TNumericLimits<float>::Max();
+	for (const USkeletalBodySetup* Setup : RagdollAsset->SkeletalBodySetups)
+	{
+		if (Setup)
+		{
+			const float Off = FMath::Abs(static_cast<float>(Skel->GetBoneLocation(Setup->BoneName, EBoneSpaces::ComponentSpace).Z) - Aim);
+			if (Off < Nearest)
+			{
+				Nearest = Off;
+				OutBone = Setup->BoneName;
+			}
+		}
+	}
+	const ftcore::KoBlowImpulse Push = ftcore::koBlowImpulse(Skel->GetMass(), KnockbackMetres, RagdollProfile.friction, MinSpeed, DirX, DirY, Lift);
+	OutImpulseNs = FVector(Push.x, Push.y, Push.z);
+	return Knockout(OutImpulseNs, OutBone);
+}
+
+int32 UFTPhysicsComponent::RagdollBodyCount() const
+{
+	return RagdollAsset ? RagdollAsset->SkeletalBodySetups.Num() : 0;
 }
 
 bool UFTPhysicsComponent::HitReact(FVector ImpulseNs, FName Bone)
@@ -336,6 +388,11 @@ void UFTPhysicsComponent::UpdateKo(float DeltaTime)
 			Target->PutAllRigidBodiesToSleep();
 		}
 		++SettleCount;
+		bSettled = true;
+	}
+	else if (!bAnyAwake && KoTime > 0.f)
+	{
+		bSettled = true; // every body asleep already: at rest without the assist
 	}
 }
 

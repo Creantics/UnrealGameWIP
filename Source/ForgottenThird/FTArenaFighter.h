@@ -28,6 +28,7 @@
 namespace ftcore
 {
 struct ReadyStance;
+struct RagdollProfile;
 }
 
 class UAnimSequence;
@@ -143,6 +144,19 @@ public:
 	void PlayClip(const UAnimSequence* Clip, float Time, bool bLoop, float DeltaSeconds, bool bHoldRoot = true, float Blend = 0.f,
 		bool bAdditiveIn = false);
 	bool IsSkinned() const { return SkinKind == ESkin::Creature; }
+	bool IsDrawnAsShapes() const { return SkinKind == ESkin::Shapes; }
+	// The KO of a body of shapes (an enemy drawn as shapes, row 2.5): its shown pieces (the body, the head with its visor
+	// riding on it, the blade) let go of the figure and fall as free physics bodies, which hit the world but neither one
+	// another nor a pawn, the camera or a trace. The push is ftcore::koBlowImpulse for their mass (the blow's knockback
+	// along (DirX, DirY), never under MinSpeed m/s, Lift of it upward), split by ftcore::splitKoImpulse with the body
+	// cylinder as the struck piece; Tint colours the fallen body. Event time only. Returns the bodies let go (0 when the
+	// figure isn't drawn as shapes or is down already); OutImpulseNs the push.
+	int32 KnockOutShapes(float DirX, float DirY, float KnockbackMetres, float MinSpeed, float Lift, const ftcore::RagdollProfile& Profile,
+		const FLinearColor& Tint, FVector& OutImpulseNs);
+	// The fastest linear (m/s) and angular (rad/s) speed of the fallen shapes still awake, and whether any is. No allocation.
+	void ShapeKoSpeeds(float& OutLinear, float& OutAngular, bool& bOutAnyAwake) const;
+	// Puts the fallen shapes to sleep (the settle assist).
+	void SleepShapeKo();
 	bool WearsLook() const { return SkinKind == ESkin::Lead; }
 	// The camera's rig in metres (ftcore::StageCamera, scaled with the arena): the boom's length, the pivot's
 	// height over the feet, the shoulder offset sideways and up, and the field of view in degrees.
@@ -296,6 +310,9 @@ private:
 	float Height = 180.f; // cm
 	float Radius = 40.f;  // cm
 	ESkin SkinKind = ESkin::Shapes;
+	// The shapes let go by KnockOutShapes (the body, the head, the blade), all owned above.
+	UStaticMeshComponent* ShapeKoBodies[3] = {nullptr, nullptr, nullptr};
+	int32 ShapeKoCount = 0;
 	float SkinHover = 0.f; // cm: a creature's lift
 	bool bWalking = false;
 	bool bTellShown = true;

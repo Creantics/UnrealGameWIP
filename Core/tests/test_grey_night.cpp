@@ -108,6 +108,10 @@ TEST_CASE("grey_night: a sub-block left out is off; classes left out take the de
     REQUIRE(g != nullptr);
     CHECK(greyNightTakes(g->windows.classes, GreyClass::Building));
     CHECK(greyNightTakes(g->windows.classes, GreyClass::Landmark));
+    // The skyline ring is lit by default as the buildings it stood in for; nothing else joins them.
+    CHECK(greyNightTakes(g->windows.classes, GreyClass::Skyline));
+    CHECK(g->windows.classes == ((1u << static_cast<unsigned>(GreyClass::Building)) | (1u << static_cast<unsigned>(GreyClass::Landmark)) |
+                                 (1u << static_cast<unsigned>(GreyClass::Skyline))));
     CHECK_FALSE(greyNightTakes(g->windows.classes, GreyClass::Enterable));
     CHECK(g->lamps.classes == (1u << static_cast<unsigned>(GreyClass::Route)));
     CHECK(g->edges.classes == (1u << static_cast<unsigned>(GreyClass::Enterable)));

@@ -140,7 +140,7 @@ struct GreyNightPiece {
     float sx, sy, sz;
 };
 
-// "ground", "building", "landmark", "enterable", "route", "skiff", "water"; false for any other.
+// "ground", "building", "landmark", "enterable", "route", "skiff", "water", "skyline"; false for any other.
 FTCORE_API bool greyClassFromName(std::string_view name, GreyClass& out);
 FTCORE_API std::string_view greyClassName(GreyClass cls);
 inline bool greyNightTakes(unsigned classes, GreyClass cls) {

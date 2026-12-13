@@ -217,6 +217,17 @@ struct KoImpulseSplit {
 FTCORE_API KoImpulseSplit splitKoImpulse(const RagdollProfile& profile, const float impulse[3], float totalMass,
                                          float partMass);
 
+struct KoBlowImpulse {
+    float x = 0.f, y = 0.f, z = 0.f; // N*s, in the caller's axes (z up)
+    float speed = 0.f;               // m/s along the ground the push gives the whole body
+};
+
+// The push of the blow that knocks a body out, F8's input: the impulse that would slide `mass` kg the blow's
+// `knockback` metres on ground of `friction` (knockbackSpeedForDistance), never under `minSpeed` m/s, along the unit
+// of (dirX, dirY) (+x when that is zero), with `lift` times that speed upward. A mass of 0 or less gives no push.
+FTCORE_API KoBlowImpulse koBlowImpulse(float mass, float knockback, float friction, float minSpeed, float dirX,
+                                       float dirY, float lift);
+
 // F9. Physics blend weight `t` seconds into a hit reaction: 1 for hitHold, then a smoothstep down to 0 over
 // hitBlendOut.
 FTCORE_API float hitReactionWeight(const RagdollProfile& profile, float t);

@@ -33,6 +33,7 @@
 #include "FTArenaGlide.h"
 #include "ftcore/ArenaKindCrit.h"
 #include "ftcore/ArenaZone.h"
+#include "ftcore/Physics.h"
 #include "ftcore/Places.h"
 #include "ftcore/ReadyStance.h"
 #include "ftcore/SpecialCine.h"
@@ -526,6 +527,21 @@ private:
 	void BeginBossLoop();
 	// Dresses enemy slot I as a skeletal mesh when its kind has a look that loads (see AFTArenaGameMode's header).
 	void LoadSkin(int32 I);
+	// The KO ragdoll (row 2.5). On an enemy's Downed its body falls as physics, pushed by the blow that downed it: a skinned
+	// one by its mesh's ragdoll asset (UFTPhysicsComponent, given in LoadSkin), one drawn as shapes by its own shape pieces
+	// (AFTArenaFighter::KnockOutShapes). It is no longer placed or posed. One line per KO: when it settles, or "not
+	// settled" past kArenaKoSettleCap or when its figure goes first. A skinned body without a ragdoll asset logs a
+	// Warning and keeps its Downed state. A restart or a wave stands a fresh figure in a knocked-out one's slot.
+	void SetupEnemyKo(int32 I);
+	void ResetEnemyKo(int32 I);
+	void KnockOutEnemy(int32 I, const ftcore::ArenaEvent& Downed);
+	void TickEnemyKo(float DeltaSeconds);
+	void EndEnemyKo(int32 I, const TCHAR* Why);
+	void RespawnEnemyFigure(int32 I);
+	// Slot I's kind as arena.json names it.
+	FString EnemyKindName(int32 I) const;
+	// One line naming the enemy kinds this fight or wave, how many of each and how each is drawn (the KO judge's list).
+	void LogEnemyKinds(const TCHAR* What) const;
 	// Picks and times slot I's clip from its Core state: the move's own clip through an attack, at the rate that lands its
 	// impact at the end of the startup; stagger; face down while open; the hit reaction between moves; defeat; idle.
 	void DriveSkin(int32 I, const ftcore::ArenaEnemyOut& Out, const ftcore::ArenaEnemyKind& Kind, float Alpha);
@@ -1577,6 +1593,7 @@ private:
 	int32 SwitchAsks = 0, SwitchesSeen = 0, SwitchesDone = 0, SwitchesRefused = 0, SwitchAsksRefused = 0, SwitchAsksSame = 0;
 	// The partner's blows: the session ruled them (RuleSessionBlow's partner path), their Hit events, their joins.
 	int32 PartnerBlowsRuled = 0, PartnerHitEvents = 0, PartnerJoins = 0;
+	FString PartnerKitId; // the partner's arena.json kit this fight (row 2.5's partner line), empty without one
 	// After a takeover or a lead switch: the figures' places once drawn, the steps since with a move input (and the
 	// sum of those moves), the check's counts. The controller reads the input (FTInputBindings on the
 	// PlayerController), the fight moves Bodies.player, and PlayerFigure (swapped to the partner's actor) is drawn
@@ -1790,6 +1807,20 @@ private:
 	double SpecialBeganAt = -1.0;
 	int32 SpecialCostSkip = 0;
 	int32 SpecialRefusalLogged = -1; // the last refusal logged: a repeated press logs each new reason once
+	// The KO ragdoll's state per enemy slot (KnockOutEnemy): set at event time, read each frame without allocating.
+	TWeakObjectPtr<class UFTPhysicsComponent> EnemyPhysics[6];
+	bool bEnemyKo[6] = {};
+	bool bEnemyKoOpen[6] = {};      // its line still owed
+	bool bEnemyKoShapes[6] = {};
+	float EnemyKoAge[6] = {};
+	FString EnemyKoHead[6];         // the line's head, "Arena: KO ragdoll on <kind> (...): impulse X N*s at <piece>"
+	FString EnemyKoTail[6];         // and its tail
+	ftcore::SettleTracker EnemyKoSettle[6];
+	uint8 EnemyKoBlowSource[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}; // the last blow on the slot: its striker, kArenaNobody none
+	uint8 EnemyKoBlowMove[6] = {};
+	ftcore::RagdollProfile KoProfile;
+	bool bKoProfileTried = false;
+	bool bKoProfile = false;
 #if !UE_BUILD_SHIPPING
 	float SpecialTestAt = -1.f; // -ArenaSpecialTest=<fight s>: the gauges filled and the special pressed then (once a fight)
 	float SpecialTestUntil = -1.f; // the test press is repeated each step until the special starts, given up then

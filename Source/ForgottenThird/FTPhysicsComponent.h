@@ -60,6 +60,12 @@ public:
 	// authored KO, or when there is no skeletal target or ragdoll asset.
 	UFUNCTION(BlueprintCallable, Category = "Physics")
 	bool Knockout(FVector ImpulseNs, FName StruckBone);
+	// A KO by a blow: swaps the ragdoll asset in, pushes the body as ftcore::koBlowImpulse gives for its mass (the blow's
+	// knockback in metres along (DirX, DirY), never under MinSpeed m/s, Lift of it upward), struck at the asset's body
+	// nearest two thirds of the body's height. Out: the impulse (N*s) and the struck body's bone. False as Knockout.
+	bool KnockoutBlow(float DirX, float DirY, float KnockbackMetres, float MinSpeed, float Lift, FVector& OutImpulseNs, FName& OutBone);
+	// The ragdoll asset's body count (0 without one).
+	int32 RagdollBodyCount() const;
 
 	// A hit reaction: simulates the bodies below Bone for hitHold + hitBlendOut seconds, pushed by ImpulseNs.
 	UFUNCTION(BlueprintCallable, Category = "Physics")
@@ -71,6 +77,10 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Physics")
 	bool IsKnockedOut() const { return bKnockedOut; }
+	// Seconds since the KO, and whether the ragdoll has come to rest since: put to sleep by the settle assist, or with
+	// every body already asleep (Chaos may sleep them before the assist's quiet time is up).
+	float GetKoTime() const { return KoTime; }
+	bool HasSettled() const { return bSettled; }
 
 	UFUNCTION(BlueprintPure, Category = "Physics")
 	bool IsFrozen() const { return Stop.frozen(); }
@@ -110,6 +120,7 @@ private:
 	ftcore::HitStop Stop;
 	bool bProfileLoaded = false;
 	bool bKnockedOut = false;
+	bool bSettled = false;
 	bool bFrozen = false;
 	bool bHitActive = false;
 	float KoTime = 0.f;

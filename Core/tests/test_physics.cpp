@@ -358,6 +358,34 @@ TEST_CASE("physics: KO impulse split (F8)") {
     CHECK(g.localImpulse[0] + g.wholeDeltaV[0] * 69.3f == doctest::Approx(180.f));
 }
 
+TEST_CASE("physics: the KO blow's push, split at the struck part (F8)") {
+    // A 2 m knockback on friction 0.8 needs sqrt(2 * 0.8 * 9.81 * 2) = 5.60 m/s; 70 kg of body takes 392 N*s of it.
+    const KoBlowImpulse push = koBlowImpulse(70.f, 2.f, 0.8f, 2.f, 0.f, -3.f, 0.25f);
+    CHECK(push.speed == doctest::Approx(std::sqrt(2.f * 0.8f * kPhysGravity * 2.f)));
+    CHECK(push.x == doctest::Approx(0.f));
+    CHECK(push.y == doctest::Approx(-70.f * push.speed));
+    CHECK(push.z == doctest::Approx(70.f * push.speed * 0.25f));
+    // A blow with no knockback still knocks the body over at the floor speed; no direction pushes along +x.
+    const KoBlowImpulse soft = koBlowImpulse(50.f, 0.f, 0.8f, 2.f, 0.f, 0.f, 0.f);
+    CHECK(soft.speed == doctest::Approx(2.f));
+    CHECK(soft.x == doctest::Approx(100.f));
+    CHECK(soft.y == 0.f);
+    CHECK(koBlowImpulse(0.f, 2.f, 0.8f, 2.f, 1.f, 0.f, 0.f).x == 0.f);
+    // Split on the struck part: a light part gets only what lifts it koMaxLocalDeltaV, the rest moves the whole body,
+    // and the push is kept (scaled by the profile) between the two.
+    const RagdollProfile def = loadProfile("default");
+    const float impulse[3] = {push.x, push.y, push.z};
+    const float partMass = 4.f;
+    const KoImpulseSplit s = splitKoImpulse(def, impulse, 70.f, partMass);
+    const float localSpeed = std::sqrt(s.localImpulse[0] * s.localImpulse[0] + s.localImpulse[1] * s.localImpulse[1] +
+                                       s.localImpulse[2] * s.localImpulse[2]) / partMass;
+    CHECK(localSpeed <= doctest::Approx(def.koMaxLocalDeltaV));
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK(s.localImpulse[axis] + s.wholeDeltaV[axis] * 70.f == doctest::Approx(impulse[axis] * def.koImpulseScale));
+    }
+    CHECK(s.localImpulse[1] < 0.f); // the struck part is pushed the blow's way
+}
+
 TEST_CASE("physics: hit reaction weight, going heavy and the settle assist (F8, F9)") {
     const RagdollProfile def = loadProfile("default");
     CHECK(hitReactionWeight(def, 0.f) == 1.f);

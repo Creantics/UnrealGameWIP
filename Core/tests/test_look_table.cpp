@@ -510,3 +510,23 @@ TEST_CASE("looks: the dusk row and the glass values load; a bad one refuses the 
     CHECK(bad.dusk.empty());
     CHECK(bad.glass.empty());
 }
+
+TEST_CASE("looks: every grey night that lights windows lights the buildings, the landmarks and the skyline ring alike") {
+    std::string text;
+    REQUIRE(ftcore_test::readProjectData("Look/looks.json", text));
+    LookTable t;
+    std::string error;
+    REQUIRE_MESSAGE(importLookTable(text, t, &error), error);
+    const unsigned want = (1u << static_cast<unsigned>(GreyClass::Building)) | (1u << static_cast<unsigned>(GreyClass::Landmark)) |
+                          (1u << static_cast<unsigned>(GreyClass::Skyline));
+    int lit = 0;
+    for (const char* id : {"solhaven", "solhaven_rain", "lattice", "lattice_overcast", "lattice_after", "unwritten",
+                           "unwritten_overcast", "unwritten_proof_l", "unwritten_proof_2l", "lattice_storm"}) {
+        const GreyNight* g = t.findGreyNight(id);
+        if (g == nullptr || !g->windows.on) continue;
+        ++lit;
+        INFO(id);
+        CHECK(g->windows.classes == want);
+    }
+    CHECK(lit > 0);
+}

@@ -14,7 +14,7 @@ constexpr float kDegToRad = 0.017453292519943295f;
 constexpr float kRadToDeg = 57.29577951308232f;
 
 constexpr std::string_view kClassNames[kGreyClassCount] = {"ground", "building", "landmark", "enterable",
-                                                           "route",  "skiff",    "water"};
+                                                           "route",  "skiff",    "water",    "skyline"};
 
 constexpr unsigned bit(GreyClass c) { return 1u << static_cast<unsigned>(c); }
 
@@ -84,7 +84,7 @@ struct Reader {
             const JsonValue s = v[i];
             GreyClass c = GreyClass::Skip;
             if (!s.isString() || !greyClassFromName(s.string(), c)) {
-                error(at + "[" + std::to_string(i) + "]: expected one of ground, building, landmark, enterable, route, skiff, water");
+                error(at + "[" + std::to_string(i) + "]: expected one of ground, building, landmark, enterable, route, skiff, water, skyline");
                 continue;
             }
             if (mask & bit(c)) {
@@ -156,7 +156,8 @@ bool parseGreyNight(const JsonValue& block, const std::string& path, GreyNight& 
     }
     GreyNight g;
     g.on = true;
-    g.windows.classes = bit(GreyClass::Building) | bit(GreyClass::Landmark);
+    // The skyline ring is lit as the buildings it stood in for (a class of its own only so the minimap can leave it out).
+    g.windows.classes = bit(GreyClass::Building) | bit(GreyClass::Landmark) | bit(GreyClass::Skyline);
     g.lamps.classes = bit(GreyClass::Route);
     g.edges.classes = bit(GreyClass::Enterable);
     for (std::uint32_t k = 0; k < block.size(); ++k) {

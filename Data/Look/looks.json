@@ -214,7 +214,7 @@
       "waterWaveSpeed": 0.4,
       "grey_night": {
         "about": "On a grey build's boxes: lit window cells on the building and landmark boxes, lamp dots along the routes, lit strips round the enterable tops, a cool glow in the haze, darker smooth water.",
-        "windows": { "classes": ["building", "landmark"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
+        "windows": { "classes": ["building", "landmark", "skyline"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
         "lamps": { "classes": ["route"], "pitchM": 20, "dotM": 0.25, "heightM": 5, "insetM": 0.5, "twoRowsFromM": 6, "alongX": 1, "minGapM": 2.0, "r": 0.90, "g": 0.93, "b": 1.00, "nits": 120 },
         "edges": { "classes": ["enterable"], "widthM": 0.15, "r": 0.80, "g": 0.86, "b": 1.00, "nits": 15 },
         "sky": { "night": { "fogR": 0.12, "fogG": 0.13, "fogB": 0.15, "fogDensity": 0.010 } },
@@ -286,7 +286,7 @@
       "cloudUnderglowKelvin": 6500,
       "grey_night": {
         "about": "On a grey build's boxes: lit window cells on the building and landmark boxes, lamp dots along the routes, lit strips round the enterable tops, a cool glow in the haze, darker smooth water.",
-        "windows": { "classes": ["building", "landmark"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
+        "windows": { "classes": ["building", "landmark", "skyline"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
         "lamps": { "classes": ["route"], "pitchM": 20, "dotM": 0.25, "heightM": 5, "insetM": 0.5, "twoRowsFromM": 6, "alongX": 1, "minGapM": 2.0, "r": 0.90, "g": 0.93, "b": 1.00, "nits": 120 },
         "edges": { "classes": ["enterable"], "widthM": 0.15, "r": 0.80, "g": 0.86, "b": 1.00, "nits": 15 },
         "sky": { "night": { "fogR": 0.12, "fogG": 0.13, "fogB": 0.15, "fogDensity": 0.010 } },
@@ -356,7 +356,7 @@
       "cloudDensity": 0.04,
       "grey_night": {
         "about": "As the night's pieces, lit by day too, under a flat cool-grey tint in the haze.",
-        "windows": { "classes": ["building", "landmark"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
+        "windows": { "classes": ["building", "landmark", "skyline"], "cellW": 1.5, "cellH": 3.2, "pitchW": 4.0, "pitchH": 3.5, "litShare": 0.35, "r": 0.85, "g": 0.90, "b": 1.00, "nits": 30 },
         "lamps": { "classes": ["route"], "pitchM": 20, "dotM": 0.6, "heightM": 5, "insetM": 0.5, "twoRowsFromM": 6, "r": 0.90, "g": 0.93, "b": 1.00, "nits": 200 },
         "edges": { "classes": ["enterable"], "widthM": 0.15, "r": 0.80, "g": 0.86, "b": 1.00, "nits": 15 },
         "sky": { "overcast": { "r": 0.62, "g": 0.64, "b": 0.68 } },

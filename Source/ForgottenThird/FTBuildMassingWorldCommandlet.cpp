@@ -3955,7 +3955,7 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	if (bGrey)
 	{
 		const TCHAR* const Names[ftcore::kGreyClassCount] = {TEXT("MI_Grey_Ground"), TEXT("MI_Grey_Building"), TEXT("MI_Grey_Landmark"),
-			TEXT("MI_Grey_Enterable"), TEXT("MI_Grey_Route"), TEXT("MI_Grey_Skiff"), TEXT("MI_Grey_Water")};
+			TEXT("MI_Grey_Enterable"), TEXT("MI_Grey_Route"), TEXT("MI_Grey_Skiff"), TEXT("MI_Grey_Water"), TEXT("MI_Grey_Skyline")};
 		for (int32 C = 0; C < ftcore::kGreyClassCount; ++C)
 		{
 			const ftcore::GreyTint T = ftcore::greyTint(static_cast<ftcore::GreyClass>(C));
@@ -4456,6 +4456,11 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 			ListedCounts.n[WaterC]);
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: %d water boxes drawn with no collision; %d skiff boxes drawn colliding, "
 			"cutting no navmesh."), GreyNoCollide, GreyMoored);
+		// The far skyline (ftcore::GreyClass::Skyline) wears MI_Grey_Skyline, the building grey under its own name, so its
+		// instances sit in their own components and a reader of the map (the minimap) can leave them out.
+		constexpr int32 SkylineC = static_cast<int32>(ftcore::GreyClass::Skyline);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: -Grey: drawn %d skyline boxes; the Core list counts %d skyline."),
+			GreyCount[SkylineC], ListedCounts.n[SkylineC]);
 		if (!ftcore::greyCountsAgree(ListedCounts, BuiltCounts))
 		{
 			UE_LOG(LogForgottenThird, Error, TEXT("FTBuildMassingWorld: -Grey: the boxes drawn do not match the Core list (a classed box not spawned, or "

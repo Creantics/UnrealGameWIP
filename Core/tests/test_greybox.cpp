@@ -218,7 +218,7 @@ TEST_CASE("greybox: route, skiff and water are classes by exact kind, after the 
     MassingBox wall = row("W", "water");
     wall.source = MassingSource::Wall;
     CHECK(greyClassOf(wall, marks()) == GreyClass::Skip);
-    CHECK(kGreyClassCount == 7);
+    CHECK(kGreyClassCount == 8);
     CHECK(static_cast<int>(GreyClass::Skip) == kGreyClassCount);
 }
 
@@ -240,9 +240,12 @@ TEST_CASE("greybox: route a muted warm tone, skiff blue, water dark blue; each i
     CHECK(water.r == doctest::Approx(0.10f));
     CHECK(water.g == doctest::Approx(0.16f));
     CHECK(water.b == doctest::Approx(0.24f));
-    // No two drawn classes share a colour, so a still tells them apart.
+    // No two drawn classes share a colour, so a still tells them apart; but the skyline, which wears the building grey
+    // under its own name.
+    const int building = static_cast<int>(GreyClass::Building), skyline = static_cast<int>(GreyClass::Skyline);
     for (int a = 0; a < kGreyClassCount; ++a)
         for (int b = a + 1; b < kGreyClassCount; ++b) {
+            if (a == building && b == skyline) continue;
             const GreyTint ta = greyTint(static_cast<GreyClass>(a));
             const GreyTint tb = greyTint(static_cast<GreyClass>(b));
             CHECK_FALSE((ta.r == tb.r && ta.g == tb.g && ta.b == tb.b));
@@ -284,6 +287,55 @@ TEST_CASE("greybox: the counts hold all seven drawn classes, and a mismatch in a
         --d.n[static_cast<int>(k)];
         CHECK_FALSE(greyCountsAgree(c, d));
     }
+}
+
+TEST_CASE("greybox: a silhouette row is the skyline by exact kind, after the two lists; every other kind keeps its class") {
+    CHECK(greyClassOf(row("X", "silhouette"), marks()) == GreyClass::Skyline);
+    for (const char* k : {"Silhouette", "silhouettes", " silhouette", "silhouette ", "skyline", "Skyline"})
+        CHECK(greyClassOf(row("X", k), marks()) == GreyClass::Building);  // exact kind only
+    CHECK(greyClassOf(row("LM-A", "silhouette"), marks()) == GreyClass::Landmark);   // the landmarks list wins
+    CHECK(greyClassOf(row("EN-A", "silhouette"), marks()) == GreyClass::Enterable);  // so does the enterables list
+    MassingBox proxy = row("P", "silhouette");
+    proxy.source = MassingSource::Proxy;  // not built: skipped whatever its kind
+    CHECK(greyClassOf(proxy, marks()) == GreyClass::Skip);
+    MassingBox covered = row("C", "silhouette");
+    covered.cover = true;  // a named row is still built: its kind decides
+    CHECK(greyClassOf(covered, marks()) == GreyClass::Skyline);
+
+    // Every other kind keeps the class it had.
+    struct Kept {
+        const char* kind;
+        GreyClass cls;
+    };
+    const Kept others[] = {
+        {"patch", GreyClass::Ground},        {"gutter", GreyClass::Ground},       {"kerb", GreyClass::Ground},
+        {"ramp", GreyClass::Enterable},      {"landing", GreyClass::Enterable},   {"stand", GreyClass::Enterable},
+        {"deck", GreyClass::Enterable},      {"grey_room_floor", GreyClass::Enterable},
+        {"route", GreyClass::Route},         {"skiff", GreyClass::Skiff},         {"water", GreyClass::Water},
+        {"kit", GreyClass::Building},        {"wall", GreyClass::Building},       {"cliff", GreyClass::Building},
+        {"pier", GreyClass::Building},       {"grey_room", GreyClass::Building},  {"", GreyClass::Building},
+        {"interior", GreyClass::Skip},       {"trigger", GreyClass::Skip},        {"underpass", GreyClass::Skip},
+    };
+    for (const Kept& k : others) CHECK(greyClassOf(row("X", k.kind), marks()) == k.cls);
+
+    // Drawn in the building grey, colliding and cutting the navmesh as a building does; listed and counted as its own.
+    const GreyTint sky = greyTint(GreyClass::Skyline), bld = greyTint(GreyClass::Building);
+    CHECK(sky.r == bld.r);
+    CHECK(sky.g == bld.g);
+    CHECK(sky.b == bld.b);
+    CHECK(greyCollides(GreyClass::Skyline));
+    CHECK(greyAffectsNav(GreyClass::Skyline));
+    CHECK(static_cast<int>(GreyClass::Skyline) == static_cast<int>(GreyClass::Water) + 1);  // after the old ones
+    const std::vector<MassingBox> boxes{row("B1", "kit"), row("K1", "silhouette"), row("K2", "silhouette")};
+    std::vector<GreyBox> out;
+    REQUIRE(greyboxList(boxes, marks(), nullptr, out) == 3);
+    CHECK(out[1].cls == GreyClass::Skyline);
+    const GreyCounts c = greyCounts(out);
+    CHECK(c.n[static_cast<int>(GreyClass::Building)] == 1);
+    CHECK(c.n[static_cast<int>(GreyClass::Skyline)] == 2);
+    GreyCounts d = c;
+    --d.n[static_cast<int>(GreyClass::Skyline)];
+    CHECK_FALSE(greyCountsAgree(c, d));
 }
 
 TEST_CASE("greybox: the slice test the build uses is the list's (edge inside, null keeps all)") {

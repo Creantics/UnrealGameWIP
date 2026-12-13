@@ -27,8 +27,10 @@
 #include "FTNewUi.h"
 #include "FTPauseSubsystem.h"
 #include "FTStoryStateSubsystem.h"
+#include "FTPhysicsComponent.h"
 #include "FTText.h"
 #include "FTVfxComponent.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "NiagaraComponent.h"
 #include "ForgottenThird.h"
 #include "Camera/PlayerCameraManager.h"
@@ -232,6 +234,13 @@ const FLinearColor kArenaKindColors[6] = {
 	FLinearColor(0.4f, 0.4f, 0.42f),
 };
 const FLinearColor kArenaDeadColor(0.12f, 0.12f, 0.13f);
+// The KO ragdoll (row 2.5): the profile a body falls by (Data/Physics/ragdoll), the least speed a downing blow gives it
+// (a blow with no knockback still knocks it over), the push's lift, and how long it may take to settle before its line
+// says it didn't.
+const TCHAR* const kArenaKoProfile = TEXT("gentle");
+constexpr float kArenaKoMinSpeed = 2.f;
+constexpr float kArenaKoLift = 0.3f;
+constexpr float kArenaKoSettleCap = 10.f;
 const FLinearColor kArenaOpenColor(1.f, 0.85f, 0.35f);
 const FLinearColor kArenaHitColor(1.f, 0.95f, 0.9f);
 
@@ -370,6 +379,15 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 	// later change to Def.fighter (the Brief's kit) leaves nothing stale here.
 	const ftcore::ArenaFighter* AllyKit = Setup.Table && Setup.Ally ? Table.findFighter(FT::ToUtf8(Setup.Ally->Name.ToLower())) : nullptr;
 	Def.partnerKit = AllyKit ? *AllyKit : ftcore::arenaNoKit();
+	PartnerKitId = AllyKit ? Setup.Ally->Name.ToLower() : FString();
+	if (AllyKit)
+	{
+		// Row 2.5 for a party member that never leads: its own attack kind as the partner, as the lead's kit line says it.
+		const ftcore::ArenaLeadAttack Kind = ftcore::arenaLeadAttack(AllyKit->weapon);
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: partner kit %s attacks by %s (%s): light reach %.1f m; a light throws %.1f m; %s."), *PartnerKitId,
+			UTF8_TO_TCHAR(ftcore::arenaLeadAttackName(Kind)), UTF8_TO_TCHAR(ftcore::arenaWeaponName(AllyKit->weapon)), AllyKit->light[0].range,
+			AllyKit->light[0].knockback, ftcore::arenaPlayable(*AllyKit) ? TEXT("playable") : TEXT("a party member only"));
+	}
 	if (!AllyKit && Setup.Ally)
 	{
 		UE_LOG(LogForgottenThird, Error, TEXT("Arena: the partner %s has no kit (%s): it is NoKit (no attacks, not playable), never the lead's kit."),
@@ -768,6 +786,7 @@ void UFTArenaRunner::Begin(const FFTArenaRunSetup& Setup)
 	BeginKindCrits();
 	InstallSessionHook();
 	SpawnFigures(Setup.Lead);
+	LogEnemyKinds(TEXT("fight"));
 	PrepareBossCarried();
 	if (bBossSplitAtStart)
 	{
@@ -931,6 +950,8 @@ void UFTArenaRunner::End()
 	}
 	for (int32 I = 0; I < MaxEnemies; ++I)
 	{
+		EndEnemyKo(I, TEXT("the fight ended"));
+		ResetEnemyKo(I);
 		if (EnemyFigures[I])
 		{
 			EnemyFigures[I]->Destroy();
@@ -1087,6 +1108,7 @@ void UFTArenaRunner::SpawnFigures(const FFTLeadLook* Lead)
 		const ftcore::ArenaEnemyKind& EnemyKind = Def.enemies[static_cast<size_t>(I)];
 		Enemy->Setup(false, EnemyKind.bodyRadius, Color, ftcore::arenaEnemyHeight(EnemyKind));
 		EnemyFigures[I] = Enemy;
+		ResetEnemyKo(I);
 		LoadSkin(I);
 	}
 	// The figures are placed in the fight's tick (the game mode's or the host's): their meshes pose after it, so a frame
@@ -1276,6 +1298,256 @@ void UFTArenaRunner::LoadSkin(int32 I)
 		Kind.boss && Kind.breakMove >= 0); // only a boss that breaks out gets the break tell's pulse
 	UE_LOG(LogForgottenThird, Display, TEXT("Arena: enemy %d is skinned: %s, hover %.1f m, scale %.2f, %d clips."), I, *Mesh->GetName(), Kind.look.hover,
 		Kind.look.scale, static_cast<int32>(Skin.Clips->count) - Missing);
+	SetupEnemyKo(I);
+}
+
+void UFTArenaRunner::SetupEnemyKo(int32 I)
+{
+	AFTArenaFighter* Figure = EnemyFigures[I].Get();
+	USkeletalMeshComponent* SkinMesh = Figure ? Figure->GetSkin() : nullptr;
+	const USkeletalMesh* Mesh = SkinMesh ? SkinMesh->GetSkeletalMeshAsset() : nullptr;
+	if (!Mesh)
+	{
+		return;
+	}
+	// The ragdoll asset FTBuildPhysics wrote for this mesh; none is told at the KO (KnockOutEnemy), where its kind is judged.
+	UFTPhysicsComponent* Phys = NewObject<UFTPhysicsComponent>(Figure);
+	Phys->Profile = FName(kArenaKoProfile);
+	Phys->Target = SkinMesh;
+	const FString Package = UFTPhysicsComponent::RagdollPackage(Mesh->GetName());
+	Phys->RagdollAsset = LoadObject<UPhysicsAsset>(nullptr, *(Package + TEXT(".") + FPackageName::GetShortName(Package)), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	Figure->AddInstanceComponent(Phys);
+	Phys->RegisterComponent();
+	EnemyPhysics[I] = Phys;
+}
+
+void UFTArenaRunner::ResetEnemyKo(int32 I)
+{
+	bEnemyKo[I] = false;
+	bEnemyKoOpen[I] = false;
+	bEnemyKoShapes[I] = false;
+	EnemyKoAge[I] = 0.f;
+	EnemyKoSettle[I] = ftcore::SettleTracker();
+	EnemyKoBlowSource[I] = ftcore::kArenaNobody;
+	EnemyKoBlowMove[I] = 0;
+	EnemyPhysics[I].Reset();
+}
+
+FString UFTArenaRunner::EnemyKindName(int32 I) const
+{
+	const uint8 Kind = Def.enemyKind[static_cast<size_t>(I)];
+	if (Kind != ftcore::kArenaNoKind && Kind < Table.enemyIds.size())
+	{
+		return FT::ToFString(Table.enemyIds[Kind]);
+	}
+	return I == StoryBossSlot ? FString(TEXT("story boss")) : FString::Printf(TEXT("unlisted kind (slot %d)"), I);
+}
+
+void UFTArenaRunner::LogEnemyKinds(const TCHAR* What) const
+{
+	// Event time (a fight's or a wave's start): a few strings, no frame cost.
+	TArray<FString> Names;
+	TArray<int32> Counts;
+	for (int32 I = 0; I < static_cast<int32>(Def.enemyCount) && I < MaxEnemies; ++I)
+	{
+		const AFTArenaFighter* Figure = EnemyFigures[I].Get();
+		const FString Name = EnemyKindName(I) + (!Figure ? TEXT(" (no figure)") : (Figure->IsSkinned() ? TEXT(" (skinned)") : TEXT(" (shapes)")));
+		const int32 At = Names.Find(Name);
+		if (At == INDEX_NONE)
+		{
+			Names.Add(Name);
+			Counts.Add(1);
+		}
+		else
+		{
+			++Counts[At];
+		}
+	}
+	FString List;
+	for (int32 N = 0; N < Names.Num(); ++N)
+	{
+		List += FString::Printf(TEXT("%s%s x%d"), N > 0 ? TEXT(", ") : TEXT(""), *Names[N], Counts[N]);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: enemy kinds this %s: %s."), What, List.IsEmpty() ? TEXT("none") : *List);
+}
+
+void UFTArenaRunner::KnockOutEnemy(int32 I, const ftcore::ArenaEvent& Downed)
+{
+	AFTArenaFighter* Figure = EnemyFigures[I].Get();
+	if (!Figure || bEnemyKo[I])
+	{
+		return;
+	}
+	if (!bKoProfileTried)
+	{
+		bKoProfileTried = true;
+		bKoProfile = UFTPhysicsComponent::LoadProfile(kArenaKoProfile, KoProfile);
+	}
+	// The downing blow: its knockback, along the way from its striker to the body (the arena's plan axes are the
+	// world's, ToWorld). A blow from nobody known (a special's, a rule's) pushes with the least speed only.
+	const ftcore::ArenaDef& D = Fight.def();
+	const uint8 Source = EnemyKoBlowSource[I];
+	float Knockback = 0.f;
+	ftcore::Vec2 From = Downed.at;
+	if (Source == ftcore::kArenaPlayer)
+	{
+		if (const ftcore::ArenaAttack* Attack = ftcore::arenaPlayerAttack(D.fighter, EnemyKoBlowMove[I]))
+		{
+			Knockback = Attack->knockback;
+		}
+		From = Bodies.player;
+	}
+	else if (Source == ftcore::kArenaAlly)
+	{
+		if (D.partnerKit.lightCount > 0)
+		{
+			Knockback = D.partnerKit.light[EnemyKoBlowMove[I] % D.partnerKit.lightCount].knockback;
+		}
+		From = Bodies.ally;
+	}
+	const float DirX = Downed.at.x - From.x;
+	const float DirY = Downed.at.y - From.y;
+	const FString Kind = EnemyKindName(I);
+	FVector Push = FVector::ZeroVector;
+	if (Figure->IsSkinned())
+	{
+		UFTPhysicsComponent* Phys = EnemyPhysics[I].Get();
+		const USkeletalMeshComponent* SkinMesh = Figure->GetSkin();
+		const FString MeshName = SkinMesh && SkinMesh->GetSkeletalMeshAsset() ? SkinMesh->GetSkeletalMeshAsset()->GetName() : FString(TEXT("its mesh"));
+		if (!Phys || !Phys->RagdollAsset)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: KO ragdoll on %s (slot %d): %s has no ragdoll asset (%s); it keeps its Downed state."), *Kind, I,
+				*MeshName, *UFTPhysicsComponent::RagdollPackage(MeshName));
+			return;
+		}
+		FName Bone;
+		if (!Phys->KnockoutBlow(DirX, DirY, Knockback, kArenaKoMinSpeed, kArenaKoLift, Push, Bone))
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: KO ragdoll on %s (slot %d): %s's ragdoll refused it (an authored KO, or no profile %s); it keeps its Downed state."),
+				*Kind, I, *MeshName, kArenaKoProfile);
+			return;
+		}
+		EnemyKoHead[I] = FString::Printf(TEXT("Arena: KO ragdoll on %s (slot %d): impulse %.0f N*s at %s"), *Kind, I, Push.Size(), *Bone.ToString());
+		EnemyKoTail[I] = FString::Printf(TEXT(" (%s's ragdoll asset, %d bodies)"), *MeshName, Phys->RagdollBodyCount());
+		bEnemyKoShapes[I] = false;
+	}
+	else if (Figure->IsDrawnAsShapes())
+	{
+		if (!bKoProfile)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: KO ragdoll on %s (slot %d): no ragdoll profile %s; it keeps its Downed state."), *Kind, I, kArenaKoProfile);
+			return;
+		}
+		const int32 ShapeBodies = Figure->KnockOutShapes(DirX, DirY, Knockback, kArenaKoMinSpeed, kArenaKoLift, KoProfile, kArenaDeadColor, Push);
+		if (ShapeBodies == 0)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("Arena: KO ragdoll on %s (slot %d): no shape piece shown to let go; it keeps its Downed state."), *Kind, I);
+			return;
+		}
+		EnemyKoHead[I] = FString::Printf(TEXT("Arena: KO ragdoll on %s (shapes, %d bodies): impulse %.0f N*s at the body"), *Kind, ShapeBodies, Push.Size());
+		EnemyKoTail[I] = FString::Printf(TEXT(" (slot %d)"), I);
+		bEnemyKoShapes[I] = true;
+	}
+	else
+	{
+		return;
+	}
+	bEnemyKo[I] = true;
+	bEnemyKoOpen[I] = true;
+	EnemyKoAge[I] = 0.f;
+	EnemyKoSettle[I] = ftcore::SettleTracker();
+	UE_LOG(LogForgottenThird, Log, TEXT("Arena: %.3f: %s: the blow's knockback %.1f m; falling%s."), Fight.time(), *EnemyKoHead[I], Knockback, *EnemyKoTail[I]);
+}
+
+void UFTArenaRunner::TickEnemyKo(float DeltaSeconds)
+{
+	for (int32 I = 0; I < MaxEnemies; ++I)
+	{
+		if (!bEnemyKoOpen[I])
+		{
+			continue;
+		}
+		AFTArenaFighter* Figure = EnemyFigures[I].Get();
+		const UFTPhysicsComponent* Phys = EnemyPhysics[I].Get();
+		if (!Figure || (!bEnemyKoShapes[I] && !Phys))
+		{
+			EndEnemyKo(I, TEXT("its body went"));
+			continue;
+		}
+		EnemyKoAge[I] += DeltaSeconds;
+		bool bSettled = false;
+		if (bEnemyKoShapes[I])
+		{
+			float Linear = 0.f;
+			float Angular = 0.f;
+			bool bAwake = false;
+			Figure->ShapeKoSpeeds(Linear, Angular, bAwake);
+			if (EnemyKoSettle[I].update(Linear, Angular, bAwake, KoProfile.settleSpeed, KoProfile.settleAngularSpeed, KoProfile.settleTime, DeltaSeconds))
+			{
+				Figure->SleepShapeKo();
+				bSettled = true;
+			}
+			else
+			{
+				bSettled = !bAwake && EnemyKoAge[I] > 0.f; // every piece asleep already
+			}
+		}
+		else
+		{
+			bSettled = Phys->HasSettled();
+		}
+		if (bSettled)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("%s, settled after %.2f s%s."), *EnemyKoHead[I], EnemyKoAge[I], *EnemyKoTail[I]);
+			bEnemyKoOpen[I] = false;
+		}
+		else if (EnemyKoAge[I] >= kArenaKoSettleCap)
+		{
+			UE_LOG(LogForgottenThird, Warning, TEXT("%s, not settled after %.1f s%s."), *EnemyKoHead[I], kArenaKoSettleCap, *EnemyKoTail[I]);
+			bEnemyKoOpen[I] = false;
+		}
+	}
+}
+
+void UFTArenaRunner::EndEnemyKo(int32 I, const TCHAR* Why)
+{
+	if (bEnemyKoOpen[I])
+	{
+		UE_LOG(LogForgottenThird, Warning, TEXT("%s, not settled: %s after %.2f s%s."), *EnemyKoHead[I], Why, EnemyKoAge[I], *EnemyKoTail[I]);
+		bEnemyKoOpen[I] = false;
+	}
+}
+
+void UFTArenaRunner::RespawnEnemyFigure(int32 I)
+{
+	// A fresh figure in slot I's kind and skin, tied to pose after the fight's ticker as SpawnFigures ties them.
+	UWorld* World = GetWorld();
+	if (!bFiguresSpawned || !World)
+	{
+		return;
+	}
+	if (AFTArenaFighter* Gone = EnemyFigures[I].Get())
+	{
+		Gone->Destroy();
+	}
+	ResetEnemyKo(I);
+	Skins[I] = FFTArenaSkin(); // LoadSkin keeps the old skin for a kind with none
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AFTArenaFighter* Enemy = World->SpawnActor<AFTArenaFighter>(AFTArenaFighter::StaticClass(), FTransform::Identity, Params);
+	EnemyFigures[I] = Enemy;
+	if (Enemy)
+	{
+		const size_t Slot = static_cast<size_t>(I);
+		const uint8 Kind = Def.enemyKind[Slot];
+		const FLinearColor& Color = kArenaKindColors[(Kind == ftcore::kArenaNoKind ? 0 : Kind) % 6];
+		Enemy->Setup(false, Def.enemies[Slot].bodyRadius, Color, ftcore::arenaEnemyHeight(Def.enemies[Slot]));
+		LoadSkin(I);
+		if (AActor* Ticker = Cast<AActor>(GetOuter()))
+		{
+			Enemy->PoseAfter(Ticker);
+		}
+	}
 }
 
 void UFTArenaRunner::DriveSkin(int32 I, const ftcore::ArenaEnemyOut& Out, const ftcore::ArenaEnemyKind& Kind, float Alpha)
@@ -3955,6 +4227,23 @@ void UFTArenaRunner::StepFight()
 
 void UFTArenaRunner::HandleEvents(const ftcore::ArenaEvents& Events)
 {
+	// The KO ragdoll: the last blow on each enemy, then its Downed knocks it out (in that order within a tick).
+	for (const ftcore::ArenaEvent& E : Events)
+	{
+		if (E.target >= MaxEnemies)
+		{
+			continue;
+		}
+		if (E.type == ftcore::ArenaEventType::Hit)
+		{
+			EnemyKoBlowSource[E.target] = E.source;
+			EnemyKoBlowMove[E.target] = E.move;
+		}
+		else if (E.type == ftcore::ArenaEventType::Downed)
+		{
+			KnockOutEnemy(static_cast<int32>(E.target), E);
+		}
+	}
 	// The street crowd hears the fight (nothing when the map has no crowd).
 	if (UFTCrowdSubsystem* Crowd = UFTCrowdSubsystem::Get(GetWorld()))
 	{
@@ -3998,6 +4287,12 @@ void UFTArenaRunner::HandleEvents(const ftcore::ArenaEvents& Events)
 			{
 				// The partner's blow is a Hit too (source kArenaAlly, move = its blow's index, never a heavy's).
 				PartnerHitEvents += E.source == ftcore::kArenaAlly ? 1 : 0;
+				if (E.source == ftcore::kArenaAlly && PartnerHitEvents == 1)
+				{
+					const ftcore::ArenaLeadAttack Kind = ftcore::arenaLeadAttack(Fight.def().partnerKit.weapon);
+					UE_LOG(LogForgottenThird, Display, TEXT("Arena: the partner %s's first blow lands by %s, light %d, %d hp, at %.1f s."), *PartnerKitId,
+						UTF8_TO_TCHAR(ftcore::arenaLeadAttackName(Kind)), static_cast<int32>(E.move), E.amount, Fight.time());
+				}
 				if (E.source == ftcore::kArenaAlly)
 				{
 					// A shot's impact as it arrives (its tracer has just left), a cast's and a blow's now (the bolt left
@@ -4531,6 +4826,10 @@ void UFTArenaRunner::PlaceFigures(float Alpha)
 	const ftcore::ArenaOutput& Out = Fight.output();
 	const ftcore::ArenaDef& D = Fight.def();
 	Alpha = FMath::Clamp(Alpha, 0.f, 1.f);
+	if (const UWorld* KoWorld = GetWorld())
+	{
+		TickEnemyKo(KoWorld->GetDeltaSeconds());
+	}
 	DrawnTime = FMath::Max(0.0, FMath::Lerp(PrevHeldTime, static_cast<double>(Fight.heldTime()), static_cast<double>(Alpha)));
 
 	if (PlayerFigure)
@@ -4711,9 +5010,9 @@ void UFTArenaRunner::PlaceFigures(float Alpha)
 	for (int32 I = 0; I < static_cast<int32>(Fight.enemyCount()) && I < MaxEnemies; ++I)
 	{
 		AFTArenaFighter* Figure = EnemyFigures[I].Get();
-		if (!Figure)
+		if (!Figure || bEnemyKo[I])
 		{
-			continue;
+			continue; // a knocked-out body falls as physics (KnockOutEnemy): neither placed nor posed
 		}
 		// The boss on its plinth is held Down but drawn on its feet.
 		const bool bBossStands = I == StoneBearerSlot && StoneBearer.DrawnStanding();
@@ -7448,6 +7747,14 @@ void UFTArenaRunner::Restart()
 	{
 		Fight.restart();
 	}
+	for (int32 I = 0; I < MaxEnemies; ++I)
+	{
+		if (bEnemyKo[I])
+		{
+			EndEnemyKo(I, TEXT("the fight began again"));
+			RespawnEnemyFigure(I); // a knocked-out body is not stood up
+		}
+	}
 	BeginWaves(true); // the first wave's slots and figures again (Core's are back), before anything reads Def
 	if (bStoryFight)
 	{
@@ -8728,34 +9035,20 @@ void UFTArenaRunner::RefitWaveFigures(const ftcore::ArenaDef& Old)
 	// fight's ticker as SpawnFigures ties them; the others stand up as they do on a restart. Slots past the wave's count
 	// are hidden.
 	UWorld* World = GetWorld();
-	AActor* Ticker = Cast<AActor>(GetOuter());
 	for (int32 I = 0; I < MaxEnemies; ++I)
 	{
 		const size_t Slot = static_cast<size_t>(I);
 		const bool bIn = I < static_cast<int32>(Def.enemyCount);
-		const bool bChanged = bIn && (Slot >= Old.enemyCount || Old.enemyKind[Slot] != Def.enemyKind[Slot] || !EnemyFigures[I]);
+		// A knocked-out body is not stood up: its slot gets a fresh figure (RespawnEnemyFigure), as a changed kind does.
+		const bool bChanged = bIn && (Slot >= Old.enemyCount || Old.enemyKind[Slot] != Def.enemyKind[Slot] || !EnemyFigures[I] || bEnemyKo[I]);
 		if (bChanged && bFiguresSpawned && World)
 		{
-			if (AFTArenaFighter* Gone = EnemyFigures[I].Get())
-			{
-				Gone->Destroy();
-			}
-			Skins[I] = FFTArenaSkin(); // LoadSkin keeps the old skin for a kind with none
-			FActorSpawnParameters Params;
-			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-			AFTArenaFighter* Enemy = World->SpawnActor<AFTArenaFighter>(AFTArenaFighter::StaticClass(), FTransform::Identity, Params);
-			EnemyFigures[I] = Enemy;
-			if (Enemy)
-			{
-				const uint8 Kind = Def.enemyKind[Slot];
-				const FLinearColor& Color = kArenaKindColors[(Kind == ftcore::kArenaNoKind ? 0 : Kind) % 6];
-				Enemy->Setup(false, Def.enemies[Slot].bodyRadius, Color, ftcore::arenaEnemyHeight(Def.enemies[Slot]));
-				LoadSkin(I);
-				if (Ticker)
-				{
-					Enemy->PoseAfter(Ticker);
-				}
-			}
+			EndEnemyKo(I, TEXT("the next wave came"));
+			RespawnEnemyFigure(I);
+		}
+		else if (!bIn && bEnemyKo[I])
+		{
+			EndEnemyKo(I, TEXT("the next wave came"));
 		}
 		if (AFTArenaFighter* Figure = EnemyFigures[I].Get())
 		{
@@ -8766,6 +9059,7 @@ void UFTArenaRunner::RefitWaveFigures(const ftcore::ArenaDef& Old)
 			}
 		}
 	}
+	LogEnemyKinds(TEXT("wave"));
 }
 
 void UFTArenaRunner::FightRuleAfterTick(const ftcore::ArenaOutput& Out)

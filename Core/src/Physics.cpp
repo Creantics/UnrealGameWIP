@@ -431,6 +431,22 @@ float knockbackSpeedForDistance(float distance, float friction, float gravity) {
     return decel > 0.f && distance > 0.f ? std::sqrt(2.f * decel * distance) : 0.f;
 }
 
+KoBlowImpulse koBlowImpulse(float mass, float knockback, float friction, float minSpeed, float dirX, float dirY,
+                            float lift) {
+    KoBlowImpulse out;
+    if (!(mass > 0.f)) {
+        return out;
+    }
+    const float length = std::sqrt(dirX * dirX + dirY * dirY);
+    const float ux = length > 1e-6f ? dirX / length : 1.f;
+    const float uy = length > 1e-6f ? dirY / length : 0.f;
+    out.speed = std::max(knockbackSpeedForDistance(knockback, friction), std::max(minSpeed, 0.f));
+    out.x = mass * out.speed * ux;
+    out.y = mass * out.speed * uy;
+    out.z = mass * out.speed * std::max(lift, 0.f);
+    return out;
+}
+
 KnockbackPlan planKnockback(float mass, float vx, float vy, float ix, float iy, float friction, float wallDistance,
                             float skin, float gravity) {
     KnockbackPlan r;
