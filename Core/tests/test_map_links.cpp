@@ -348,3 +348,17 @@ TEST_CASE("map links: a step's next place is the scene's next row on the same ma
     CHECK(mapNextScenePlace(t, "s06", 0, 0, "Grey_A") == nullptr);
     CHECK(mapNextScenePlace(t, "s99", -1, -1, "Grey_A") == nullptr);
 }
+
+TEST_CASE("map links: the folder a launch reads (the switch, the project's own folder, or none)") {
+    using ftcore::MapLinksFrom;
+    // The switch wins, whether or not the project's folder is there.
+    CHECK(ftcore::mapLinksFrom(true, "D:/somewhere/links", true) == MapLinksFrom::Switch);
+    CHECK(ftcore::mapLinksFrom(true, "links_x", false) == MapLinksFrom::Switch);
+    // A plain launch, or an empty switch: the project's folder when it is there.
+    CHECK(ftcore::mapLinksFrom(false, "", true) == MapLinksFrom::ProjectFolder);
+    CHECK(ftcore::mapLinksFrom(true, "", true) == MapLinksFrom::ProjectFolder);
+    // Neither: no links.
+    CHECK(ftcore::mapLinksFrom(false, "", false) == MapLinksFrom::None);
+    CHECK(ftcore::mapLinksFrom(true, "", false) == MapLinksFrom::None);
+    CHECK(std::string(ftcore::kMapLinksDefaultDir) == "Data/Links");
+}

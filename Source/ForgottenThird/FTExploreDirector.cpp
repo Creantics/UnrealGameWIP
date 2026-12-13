@@ -1753,17 +1753,14 @@ bool AFTExploreDirector::LoadOptionalRun()
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: Data/Battle/optional_fights.json can't be read or is refused: %s"), *FT::ToFString(Error));
 		return false;
 	}
-	// The arenas sit beside the map links, which name maps and places (-Links=<folder>).
+	// The arenas sit beside the map links, which name maps and places: the same folder the links load from
+	// (UFTMapLinkSubsystem::LinksFolder: -Links=<folder>, else the project's own Data/Links).
 	FString Folder;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("-Links="), Folder))
+	bool bProjectFolder = false;
+	if (!UFTMapLinkSubsystem::LinksFolder(Folder, bProjectFolder))
 	{
-		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: -OptionalFights needs -Links=<folder> (its optional_arenas.csv); no optional fight is run."));
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: -OptionalFights needs a links folder (-Links=<folder> or the project's Data/Links) for its optional_arenas.csv; no optional fight is run."));
 		return false;
-	}
-	Folder = Folder.TrimQuotes();
-	if (FPaths::IsRelative(Folder))
-	{
-		Folder = FPaths::Combine(FPaths::ProjectDir(), Folder);
 	}
 	FString ArenasText;
 	const FString ArenasFile = FPaths::Combine(Folder, TEXT("optional_arenas.csv"));

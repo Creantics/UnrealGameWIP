@@ -44,8 +44,11 @@ class FORGOTTENTHIRD_API UFTMapLinkSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
-	// The tables, loaded on first use (after the game instance's worlds). Empty with no -Links folder.
+	// The tables, loaded on first use (after the game instance's worlds). Empty with no links folder.
 	const ftcore::MapLinkTable& Table();
+	// The links folder this launch reads (ftcore::mapLinksFrom): -Links=<folder> (a relative one under the project), else
+	// the project's own Data/Links when it is there, so a plain launch has its links. False when there is neither.
+	static bool LinksFolder(FString& OutFolder, bool& bOutProjectFolder);
 	bool HasLinks() { return !Table().empty(); }
 
 	// A scene's, gameplay beat's or step's own place (scene_places.csv: scene,beat,step,...), as the routing needs it: the

@@ -242,6 +242,17 @@ inline bool mapInfo(const MapLinkTable& t, const WorldTable& worlds, std::string
     return true;
 }
 
+// Where a launch reads the links folder from. The -Links=<folder> switch wins when it names one. With no switch (or an
+// empty one), a plain launch reads the project's own folder (kMapLinksDefaultDir, under the project; git ignores it,
+// since the places table is private) when that folder is there. Otherwise there are no links, and no world states,
+// shops, crowds or scene places either.
+enum class MapLinksFrom : std::uint8_t { Switch, ProjectFolder, None };
+inline constexpr std::string_view kMapLinksDefaultDir = "Data/Links";
+inline MapLinksFrom mapLinksFrom(bool hasSwitch, std::string_view switchValue, bool projectFolderThere) {
+    if (hasSwitch && !switchValue.empty()) return MapLinksFrom::Switch;
+    return projectFolderThere ? MapLinksFrom::ProjectFolder : MapLinksFrom::None;
+}
+
 // Reads the three tables (any may be empty text) into `out`, checked against `worlds` (its grey map names already
 // set, setGreyMap). All or nothing: on the first refused row `out` is left empty and *error names the table, the line
 // and the reason.

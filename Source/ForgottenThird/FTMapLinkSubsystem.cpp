@@ -52,6 +52,23 @@ bool ReadTable(const FString& Folder, const TCHAR* Name, std::string& Out)
 }
 } // namespace
 
+bool UFTMapLinkSubsystem::LinksFolder(FString& OutFolder, bool& bOutProjectFolder)
+{
+	FString Switch;
+	const bool bSwitch = FParse::Value(FCommandLine::Get(), TEXT("-Links="), Switch);
+	Switch = Switch.TrimQuotes();
+	const FString Own = FPaths::Combine(FPaths::ProjectDir(), FT::ToFString(ftcore::kMapLinksDefaultDir));
+	const ftcore::MapLinksFrom From = ftcore::mapLinksFrom(bSwitch, FT::ToUtf8(Switch), FPaths::DirectoryExists(Own));
+	bOutProjectFolder = From == ftcore::MapLinksFrom::ProjectFolder;
+	OutFolder.Reset();
+	if (From == ftcore::MapLinksFrom::None)
+	{
+		return false;
+	}
+	OutFolder = bOutProjectFolder ? Own : (FPaths::IsRelative(Switch) ? FPaths::Combine(FPaths::ProjectDir(), Switch) : Switch);
+	return true;
+}
+
 const ftcore::MapLinkTable& UFTMapLinkSubsystem::Table()
 {
 	if (!bLoaded)
@@ -65,14 +82,16 @@ void UFTMapLinkSubsystem::Load()
 {
 	bLoaded = true;
 	FString Folder;
-	if (!FParse::Value(FCommandLine::Get(), TEXT("-Links="), Folder))
+	bool bProjectFolder = false;
+	if (!LinksFolder(Folder, bProjectFolder))
 	{
+		UE_LOG(LogForgottenThird, Display, TEXT("Links: no -Links= and no %s folder under the project; no links, world states, shops, crowds or scene places."),
+			*FT::ToFString(ftcore::kMapLinksDefaultDir));
 		return;
 	}
-	Folder = Folder.TrimQuotes();
-	if (FPaths::IsRelative(Folder))
+	if (bProjectFolder)
 	{
-		Folder = FPaths::Combine(FPaths::ProjectDir(), Folder);
+		UE_LOG(LogForgottenThird, Display, TEXT("Links: no -Links=; reading the project's own folder %s."), *Folder);
 	}
 	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
 	if (!GI)

@@ -68,6 +68,7 @@
     {"scene": "f03", "world": "unwritten", "district": 0, "start": {"x": 450.0, "y": -320.0, "z": 0.5, "yaw": 92.0}},
     {"scene": "f04", "world": "unwritten", "district": 0, "start": {"x": 330.0, "y": -320.0, "z": 0.5, "yaw": 84.0}},
     {"scene": "f05", "world": "unwritten", "district": 0, "start": {"x": 450.0, "y": -320.0, "z": 0.5, "yaw": 92.0}},
+    {"scene": "f06", "world": "unwritten", "district": 0, "start": {"x": 455.0, "y": -320.0, "z": 0.5, "yaw": 92.0}},
     {"scene": "f07", "world": "unwritten", "district": 0, "start": {"x": 570.0, "y": -320.0, "z": 0.5, "yaw": 101.0}},
     {"scene": "f08", "world": "unwritten", "district": 0, "start": {"x": 450.0, "y": -320.0, "z": 0.5, "yaw": 92.0}},
     {"scene": "f09", "world": "unwritten", "district": 0, "start": {"x": 450.0, "y": -320.0, "z": 0.5, "yaw": 92.0}},
