@@ -112,6 +112,8 @@ TEST_CASE("swim-in: a door the swim reaches and whose sill the lead climbs passe
     CHECK(v.startY == doctest::Approx(20.0));
     CHECK(v.startFeet == doctest::Approx(-kWaterSwimDraft).epsilon(1e-6));
     CHECK(v.startYaw == doctest::Approx(0.0)); // facing +x, at the door
+    CHECK(v.startKind == SwimInStartKind::Straight);
+    CHECK(v.startBack == doctest::Approx(0.0));
 }
 
 TEST_CASE("swim-in FAILS: a sill too high to climb out") {
@@ -201,13 +203,84 @@ TEST_CASE("swim-in: the climb by the game's own rule: a step-out, a sill under t
     CHECK(v.headroom == doctest::Approx(4.0 - (1.05 + 0.02 + 1.76)));
 }
 
-TEST_CASE("swim-in: a solid on the straight line leaves the door passing but its start not open") {
+namespace {
+// The straight line from (sx, sy) to a metre out from the door's face crosses only open water cells (every 10 cm).
+bool straightClear(const SwimGrid& g, const GreyDoorOut& d, double sx, double sy) {
+    const double ex = d.x + d.nx, ey = d.y + d.ny;
+    for (int k = 0; k <= 400; ++k) {
+        const double t = k / 400.0;
+        std::size_t c = 0;
+        if (!g.cellAt(sx + (ex - sx) * t, sy + (ey - sy) * t, c) || !g.open(c)) return false;
+    }
+    return true;
+}
+} // namespace
+
+TEST_CASE("swim-in: a solid on the straight line: the start comes from the swim's route, nearer, past the solid") {
+    // A post 1 x 7 m at (30, 20) on the straight line: the swim goes round it, and the route point 20 m back sees the
+    // post on its straight line to the door, so the start is the first route point nearer whose line is clear.
+    Scene s;
+    s.solids.push_back(solid(30.0, 20.0, 1.0, 7.0, -6.0, 3.0));
+    const SwimInVerdict v = s.judge();
+    CHECK(v.pass);
+    CHECK(std::string(v.startWhy).find("crosses") != std::string::npos); // the straight point's reason, kept
+    REQUIRE(v.startOpen);
+    CHECK(v.startKind == SwimInStartKind::Route);
+    CHECK(v.startBack > 1.0);
+    CHECK(v.startBack < kSwimInStartOut);
+    CHECK(v.startX == doctest::Approx(30.0)); // beside the post's end: (30, 16), 9.66 m back (4 straight, 4 diagonal)
+    CHECK(v.startY == doctest::Approx(16.0));
+    CHECK(v.startBack == doctest::Approx(4.0 + 4.0 * std::sqrt(2.0)));
+    const SwimGrid g = s.grid();
+    std::size_t c = 0;
+    REQUIRE(g.cellAt(v.startX, v.startY, c));
+    CHECK(g.open(c));
+    CHECK(std::isfinite(g.dist[c]));
+    CHECK(straightClear(g, s.door, v.startX, v.startY));
+    CHECK(v.startFeet == doctest::Approx(-kWaterSwimDraft).epsilon(1e-6));
+}
+
+TEST_CASE("swim-in: a 1 m post on the straight line: the route steps round it, and the start is the nearest clear point") {
+    // The route: straight in from (39, 20) to (31, 20), one diagonal round the post's cell, then straight along y 19.
+    // At 20 m back its line to the door clips the post's cell; at (22, 19), 16.41 m back, it passes the post.
     Scene s;
     s.solids.push_back(solid(30.0, 20.0, 1.0, 1.0, -6.0, 3.0));
     const SwimInVerdict v = s.judge();
     CHECK(v.pass);
+    REQUIRE(v.startOpen);
+    CHECK(v.startKind == SwimInStartKind::Route);
+    CHECK(v.startX == doctest::Approx(22.0));
+    CHECK(v.startY == doctest::Approx(19.0));
+    CHECK(v.startBack == doctest::Approx(15.0 + std::sqrt(2.0)));
+    CHECK(straightClear(s.grid(), s.door, v.startX, v.startY));
+}
+
+TEST_CASE("swim-in: the straight point on a pier: the start is about 20 m back along the swim's route, facing the door") {
+    // A pier wall x 20, y 10 to 30, across the straight line; the swim comes round its end.
+    Scene s;
+    s.solids.push_back(solid(20.0, 20.0, 0.4, 20.0, -6.0, 3.0));
+    const SwimInVerdict v = s.judge();
+    CHECK(v.pass);
+    CHECK(std::string(v.startWhy) == "a solid stands there");
+    REQUIRE(v.startOpen);
+    CHECK(v.startKind == SwimInStartKind::Route);
+    CHECK(v.startBack >= kSwimInStartOut);
+    CHECK(v.startBack < kSwimInStartOut + 1.5); // the step that passed 20 m: at most a diagonal
+    CHECK(v.startX == doctest::Approx(22.0)); // (22, 10), 20.14 m back, round the pier's end
+    CHECK(v.startY == doctest::Approx(10.0));
+    CHECK(straightClear(s.grid(), s.door, v.startX, v.startY));
+    const double ex = s.door.x - 1.0, ey = s.door.y; // the face's end point, a metre out
+    CHECK(v.startYaw == doctest::Approx(std::atan2(ey - v.startY, ex - v.startX) * 180.0 / 3.14159265358979323846));
+    CHECK(std::string(swimInStartKindName(v.startKind)) == "on the swim's route");
+}
+
+TEST_CASE("swim-in: no swim to the door: no start of either kind") {
+    Scene s;
+    s.land(25, 27);
+    const SwimInVerdict v = s.judge();
     CHECK_FALSE(v.startOpen);
-    CHECK(std::string(v.startWhy).find("crosses") != std::string::npos);
+    CHECK(v.startKind == SwimInStartKind::None);
+    CHECK(std::string(swimInStartKindName(SwimInStartKind::Straight)) == "straight");
 }
 
 TEST_CASE("swim-in: the fail names") {
@@ -215,3 +288,4 @@ TEST_CASE("swim-in: the fail names") {
     CHECK(std::string(swimInFailName(SwimInFail::SillHigh)) == "the sill is too high to climb out");
     CHECK(std::string(swimInFailName(SwimInFail::FrontDry)) == "no water in front of the door");
 }
+

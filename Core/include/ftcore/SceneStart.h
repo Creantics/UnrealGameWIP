@@ -31,6 +31,31 @@ struct EngineStart {
 
 FTCORE_API EngineStart planStartToEngine(const PlanStart& start, double side);
 
+// Setting the party down at a scene start: a trace straight down from kStartFloorAbove over the start's z to
+// kStartFloorBelow under it, its first hit the floor. A start a little over its floor, or a little under it, lands on
+// it rather than dropping or standing in it. Metres.
+inline constexpr double kStartFloorAbove = 0.5;
+inline constexpr double kStartFloorBelow = 1.5;
+
+struct StartFloor {
+    bool found = false; // a floor within the trace's reach
+    double feet = 0.0;  // where the feet go: the floor found, else the start's z
+    double gap = 0.0;   // the start's z over the floor (negative: the start under it); 0 when none is found
+};
+
+// The pick from the trace's result: `hit` and its height `hitZ` (both in the start's frame). A hit outside the reach
+// counts as none. No allocation.
+inline StartFloor startFloorPick(double startZ, bool hit, double hitZ) {
+    StartFloor f;
+    f.feet = startZ;
+    if (hit && hitZ <= startZ + kStartFloorAbove && hitZ >= startZ - kStartFloorBelow) {
+        f.found = true;
+        f.feet = hitZ;
+        f.gap = startZ - hitZ;
+    }
+    return f;
+}
+
 // "x,y,z,yaw" (four numbers, spaces allowed around each) as a plan start. False, `out` untouched, on anything else
 // (a missing or extra number, a non-finite one, |yaw| over 360). No allocation.
 FTCORE_API bool parsePlanStart(std::string_view text, PlanStart& out);

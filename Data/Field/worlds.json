@@ -21,7 +21,7 @@
     {"scene": "104", "world": "lattice", "district": 0, "start": {"x": 2000.0, "y": 1946.0, "z": 21.45, "yaw": 90.0}},
     {"scene": "105", "world": "solhaven", "district": 0, "start": {"x": 284.7, "y": 504.63, "z": 77.54, "yaw": -112.9}},
     {"scene": "106", "world": "lattice", "district": 0, "start": {"x": 2060.3, "y": 2037.4, "z": 19.2, "yaw": -157.0}},
-    {"scene": "107", "world": "solhaven", "district": 0, "start": {"x": 869.2, "y": 526.25, "z": 7.06, "yaw": 15.9}},
+    {"scene": "107", "world": "solhaven", "district": 0, "start": {"x": 869.2, "y": 528.0, "z": 4.36, "yaw": 15.9}},
     {"scene": "108", "world": "lattice", "district": 0, "start": {"x": 1700.0, "y": 1480.4, "z": 0.0, "yaw": -120.0}},
     {"scene": "109", "world": "lattice", "district": 0, "start": {"x": 2060.3, "y": 2037.4, "z": 19.2, "yaw": -157.0}},
     {"scene": "110", "world": "solhaven", "district": 0, "start": {"x": 278.0, "y": 423.0, "z": 66.43, "yaw": -176.7}},

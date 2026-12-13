@@ -48,6 +48,7 @@
 #include "FTStorySubsystem.h"
 #include "FTStyleController.h"
 #include "ftcore/ArenaRewards.h"
+#include "ftcore/SceneStart.h"
 #include "ftcore/LeadWet.h"
 #include "FTText.h"
 
@@ -720,6 +721,8 @@ void AFTExploreDirector::PlaceInDistrict(const FFTStoryCarry& Carry, const TCHAR
 		WorldSpawn = Carry.StartAt;
 		WorldSpawnRotation = FRotator(0.f, Carry.StartYaw, 0.f);
 		bWorldSpawnOnFloor = true;
+		bWorldSpawnFromStart = true;
+		WorldSpawnScene = Carry.Scene;
 		bWorldSpawnPending = true;
 		UE_LOG(LogForgottenThird, Display, TEXT("World %s: the %s of %s starts at the scene's start, engine (%.0f, %.0f, %.0f) cm, yaw %.1f."), *WorldId,
 			What, *Carry.Scene, Carry.StartAt.X, Carry.StartAt.Y, Carry.StartAt.Z, Carry.StartYaw);
@@ -1081,6 +1084,7 @@ bool AFTExploreDirector::QueueDistrictSpawn(int32 District)
 	// there; on a generated world, on its pad's flat (the district's floor).
 	double Floor = 0.0;
 	bWorldSpawnOnFloor = true;
+	bWorldSpawnFromStart = false;
 	if (bDistrictsPinned && DistrictSpawns.IsValidIndex(District))
 	{
 		Floor = DistrictSpawns[District].Z;
@@ -2394,6 +2398,36 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 	if (bWorldSpawnPending)
 	{
 		bWorldSpawnPending = false;
+		if (bWorldSpawnFromStart)
+		{
+			// A scene's start: the floor under it, by a trace down from kStartFloorAbove over it to kStartFloorBelow under it
+			// (ftcore::startFloorPick), so a start over its floor sets the lead on it rather than dropping it.
+			bWorldSpawnFromStart = false;
+			FHitResult Down;
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(FTStartFloor), false, Player);
+			const FVector Under(WorldSpawn.X, WorldSpawn.Y, WorldSpawn.Z - ftcore::kStartFloorBelow * 100.0);
+			bool bHit = GetWorld()->LineTraceSingleByChannel(Down, FVector(WorldSpawn.X, WorldSpawn.Y, WorldSpawn.Z + ftcore::kStartFloorAbove * 100.0),
+				Under, ECC_Visibility, Params);
+			if (bHit && Down.bStartPenetrating)
+			{
+				// The trace began inside something over the start: from the start itself instead.
+				bHit = GetWorld()->LineTraceSingleByChannel(Down, WorldSpawn, Under, ECC_Visibility, Params) && !Down.bStartPenetrating;
+			}
+			const ftcore::StartFloor Pick = ftcore::startFloorPick(WorldSpawn.Z / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0);
+			if (Pick.found)
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start set down: its floor at %.2f m, the start %.2f m over it (trace %.1f m over to %.1f m under)."),
+					*WorldId, *WorldSpawnScene, Pick.feet, Pick.gap, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+				StartFloorCheckAt = GetWorld()->GetTimeSeconds() + 1.0;
+				StartFloorCm = Pick.feet * 100.0;
+			}
+			else
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("World %s: FAULT: scene %s's start at %.2f m has no floor from %.1f m over it to %.1f m under; set down at the start as given."),
+					*WorldId, *WorldSpawnScene, WorldSpawn.Z / 100.0, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+			}
+			WorldSpawn.Z = Pick.feet * 100.0;
+		}
 		// Set down on the district's floor on a big world's ground; on a flat map the lead keeps its height.
 		const double Z = bWorldSpawnOnFloor ? WorldSpawn.Z + Player->GetSimpleCollisionHalfHeight() + 2.0 : Player->GetActorLocation().Z;
 		const FVector At(WorldSpawn.X, WorldSpawn.Y, Z);
@@ -2407,6 +2441,14 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 		{
 			FloorLogAt = GetWorld()->GetTimeSeconds() + 1.0;
 		}
+	}
+	if (StartFloorCheckAt >= 0.0 && GetWorld()->GetTimeSeconds() >= StartFloorCheckAt)
+	{
+		// The set-down held: the feet a second later against the floor the trace found (near 0 when it lands, not drops).
+		StartFloorCheckAt = -1.0;
+		const double FeetCm = Player->GetActorLocation().Z - Player->GetSimpleCollisionHalfHeight();
+		UE_LOG(LogForgottenThird, Display, TEXT("World %s: scene %s's start: a second on, the lead's feet %.2f m over the floor found."), *WorldId,
+			*WorldSpawnScene, (FeetCm - StartFloorCm) / 100.0);
 	}
 	if (Layout && FloorLogAt >= 0.0 && GetWorld()->GetTimeSeconds() >= FloorLogAt)
 	{
@@ -3651,6 +3693,7 @@ void AFTExploreDirector::QueueStopSetDown(const FVector& At, float Yaw)
 {
 	WorldSpawn = At;
 	bWorldSpawnOnFloor = true;
+	bWorldSpawnFromStart = false;
 	WorldSpawnRotation = FRotator(0.f, Yaw, 0.f);
 	bWorldSpawnPending = true;
 }
@@ -3900,6 +3943,7 @@ void AFTExploreDirector::BeginOverworld()
 	WorldSpawn = FVector(Spawn.x * 100.0, Spawn.y * 100.0, 0.0);
 	WorldSpawnRotation = FRotator(0.f, FMath::RadiansToDegrees(Yaw), 0.f);
 	bWorldSpawnOnFloor = false;
+	bWorldSpawnFromStart = false;
 	bWorldSpawnPending = true;
 
 	bWorldTour = !bStoryStep && FParse::Param(FCommandLine::Get(), TEXT("OverworldAutoPlay"));

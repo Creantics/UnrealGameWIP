@@ -31,7 +31,13 @@
 //   width. The first taken is the climb.
 // The played proof's start stands kSwimInStartOut out from the face along its normal, the feet at the swim's draft:
 // open when its cell is open water the swim reaches and the straight line from it to the face (to a cell's spacing,
-// at least a metre, out) crosses only open water cells.
+// at least a metre, out) crosses only open water cells (SwimInStartKind::Straight). Where that point is not open (in a
+// row of rooms along a front it can stand on the next pier), the start is taken on the swim's own route to the door,
+// which is open water by construction: from the swim's end, back along the walk (each step to a neighbour a shortest
+// swim runs through, its dist plus the step's run equal to the cell's, a straight step before a diagonal) to
+// kSwimInStartOut back, or the shore if the route is shorter; then, from
+// there toward the door, the first route point whose straight swim to the face crosses only open water
+// (SwimInStartKind::Route), facing the door. None: the start is not open.
 //
 // Plan frame, metres. Allocates: build time only (the grid and the walk), never on a tick.
 
@@ -93,6 +99,10 @@ enum class SwimInFail : std::uint8_t { None, OffGrid, FrontDry, NotReached, Sill
 // dry top to climb onto".
 FTCORE_API const char* swimInFailName(SwimInFail f);
 
+enum class SwimInStartKind : std::uint8_t { None, Straight, Route };
+// "none", "straight", "on the swim's route".
+FTCORE_API const char* swimInStartKindName(SwimInStartKind k);
+
 struct SwimInVerdict {
     bool pass = false;   // reached and climbed
     SwimInFail fail = SwimInFail::None;
@@ -107,7 +117,9 @@ struct SwimInVerdict {
     bool startOpen = false;
     double startX = 0.0, startY = 0.0, startFeet = 0.0;
     double startYaw = 0.0; // degrees counter-clockwise from +x (plan): facing the door
-    const char* startWhy = ""; // why the start is not open
+    const char* startWhy = ""; // why the straight start is not open (kept when the route gives the start)
+    SwimInStartKind startKind = SwimInStartKind::None;
+    double startBack = 0.0; // Route: m back along the swim's route from its end to the start
 };
 
 // One door of a room whose floor and ceiling are given (m).

@@ -1,6 +1,7 @@
 // World story states (row 2.7): the table's rows, their conditions read through the story's callbacks (flags and
 // scenes reached, each held, not held or unknown), the boxes in force, and the box test in the engine frame.
 #include "ftcore/WorldStates.h"
+#include "ftcore/SceneStart.h"
 
 #include "AllocCounter.h"
 
@@ -195,4 +196,30 @@ TEST_CASE("world states: reading the story and testing boxes allocates nothing")
     held += worldStateBoxCovers(c, 15.0, size, p) ? 1 : 0;
     CHECK(ftcore_test::allocStats().count == before);
     CHECK(held == 300);
+}
+
+TEST_CASE("a scene start's set-down: the floor under it within reach, none in reach, a start under its floor") {
+    // Solhaven 110's shape: the start 0.70 m over its floor.
+    const ftcore::StartFloor over = ftcore::startFloorPick(7.06, true, 6.36);
+    CHECK(over.found);
+    CHECK(over.feet == doctest::Approx(6.36));
+    CHECK(over.gap == doctest::Approx(0.70));
+    // None: no hit, or a hit past the reach (2 m under): the start as given, gap 0, not found.
+    const ftcore::StartFloor none = ftcore::startFloorPick(7.06, false, 0.0);
+    CHECK_FALSE(none.found);
+    CHECK(none.feet == doctest::Approx(7.06));
+    CHECK(none.gap == doctest::Approx(0.0));
+    const ftcore::StartFloor far = ftcore::startFloorPick(7.06, true, 7.06 - ftcore::kStartFloorBelow - 0.01);
+    CHECK_FALSE(far.found);
+    CHECK(far.feet == doctest::Approx(7.06));
+    // At the reach's ends: in.
+    CHECK(ftcore::startFloorPick(7.06, true, 7.06 - ftcore::kStartFloorBelow).found);
+    CHECK(ftcore::startFloorPick(7.06, true, 7.06 + ftcore::kStartFloorAbove).found);
+    // A start 0.2 m under its floor: the feet go up onto it, the gap negative.
+    const ftcore::StartFloor under = ftcore::startFloorPick(4.16, true, 4.36);
+    CHECK(under.found);
+    CHECK(under.feet == doctest::Approx(4.36));
+    CHECK(under.gap == doctest::Approx(-0.20));
+    // On the floor: gap 0.
+    CHECK(ftcore::startFloorPick(4.36, true, 4.36).gap == doctest::Approx(0.0));
 }

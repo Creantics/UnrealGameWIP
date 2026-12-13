@@ -487,6 +487,10 @@ private:
 	FVector WorldSpawn = FVector::ZeroVector;
 	FRotator WorldSpawnRotation = FRotator::ZeroRotator;
 	bool bWorldSpawnOnFloor = false; // WorldSpawn.Z is the district's floor, so the lead is set down on it
+	bool bWorldSpawnFromStart = false; // WorldSpawn is a scene's start: set down on the floor a trace finds under it
+	FString WorldSpawnScene;           // that scene, for the set-down's lines
+	double StartFloorCheckAt = -1.0;   // game time to log the feet against the floor found; -1 when done
+	double StartFloorCm = 0.0;
 	bool bDistrictsPinned = false;   // the layout's districts stand at DistrictCentres / DistrictSpawns
 	double FloorLogAt = -1.0;        // game time to log where the lead's feet stand against the floor; -1 when done
 	bool bWorldTour = false;

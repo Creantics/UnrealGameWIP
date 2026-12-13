@@ -371,3 +371,31 @@ TEST_CASE("goal start: on the navmesh when it projects within the goal slack, ac
     CHECK_FALSE(goalStartOnMesh(100.0, 200.0, 5.0, 100.6, 200.4, 5.0, 0.6, 0.75)); // 0.72 across
     CHECK_FALSE(goalStartOnMesh(100.0, 200.0, 5.0, 100.0, 200.0, 4.0, 0.6, 0.75)); // 1 m down: a deck's start over the ground
 }
+
+TEST_CASE("the nav box's height: the ground's span, and a box round a walk that rises past it") {
+    const ftcore::MassingNavSpan span = ftcore::massingNavSpan(-33.93, 23.70);
+    CHECK(span.low == doctest::Approx(-43.93));
+    CHECK(span.high == doctest::Approx(43.70));
+    // The lead's capsule: 1.76 m. A floor at 39.9 m reaches 41.66 + 2 = 43.66, under the top 43.70: no box of its own;
+    // one at 40.0 m reaches 43.76, over it.
+    CHECK_FALSE(ftcore::massingNavPointAbove(span, 39.9, 1.76));
+    CHECK(ftcore::massingNavPointAbove(span, 40.0, 1.76));
+    CHECK(ftcore::massingNavPointAbove(span, 439.2, 1.76));
+    // A summit walk: start (2000, 2000), goal (1983, 2021), both at 439.2 m; 20 m round both.
+    const ftcore::MassingNavBox3 b = ftcore::massingNavHighBox(1983.0, 2021.0, 439.2, 2000.0, 2000.0, 439.2, 20.0, 1.76);
+    CHECK(b.x0 == doctest::Approx(1963.0));
+    CHECK(b.x1 == doctest::Approx(2020.0));
+    CHECK(b.y0 == doctest::Approx(1980.0));
+    CHECK(b.y1 == doctest::Approx(2041.0));
+    CHECK(b.z0 == doctest::Approx(429.2));
+    CHECK(b.z1 == doctest::Approx(442.96));
+    // A goal with no start: its own point twice.
+    const ftcore::MassingNavBox3 c = ftcore::massingNavHighBox(10.0, 20.0, 50.0, 10.0, 20.0, 50.0, 20.0, 1.76);
+    CHECK(c.x1 - c.x0 == doctest::Approx(40.0));
+    CHECK(c.y1 - c.y0 == doctest::Approx(40.0));
+    CHECK(c.z1 - c.z0 == doctest::Approx(13.76));
+    // Two floors: from under the lower to over the higher.
+    const ftcore::MassingNavBox3 d = ftcore::massingNavHighBox(0.0, 0.0, 60.0, 5.0, 5.0, 80.0, 20.0, 1.76);
+    CHECK(d.z0 == doctest::Approx(50.0));
+    CHECK(d.z1 == doctest::Approx(83.76));
+}

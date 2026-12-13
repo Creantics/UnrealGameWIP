@@ -212,6 +212,33 @@ void swimGridReach(SwimGrid& g) {
     }
 }
 
+const char* swimInStartKindName(SwimInStartKind k) {
+    switch (k) {
+    case SwimInStartKind::None: return "none";
+    case SwimInStartKind::Straight: return "straight";
+    case SwimInStartKind::Route: return "on the swim's route";
+    }
+    return "?";
+}
+
+namespace {
+
+// True when the straight line from (sx, sy) to the point `endOut` out from the door's face crosses only open water
+// cells, sampled every half cell.
+bool swimStraightOpen(const SwimGrid& g, const GreyDoorOut& door, double sx, double sy, double endOut) {
+    const double ex = door.x + door.nx * endOut, ey = door.y + door.ny * endOut;
+    const double run = std::hypot(ex - sx, ey - sy);
+    const int steps = std::max(1, static_cast<int>(std::ceil(run / (g.step * 0.5))));
+    for (int k = 0; k <= steps; ++k) {
+        const double t = static_cast<double>(k) / static_cast<double>(steps);
+        std::size_t c = 0;
+        if (!g.cellAt(sx + (ex - sx) * t, sy + (ey - sy) * t, c) || !g.open(c)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
 const char* swimInFailName(SwimInFail f) {
     switch (f) {
     case SwimInFail::None: return "none";
@@ -292,6 +319,66 @@ SwimInVerdict swimInJudgeDoor(const SwimGrid& g, const GreyDoorOut& door, double
                 v.startOpen = false;
                 v.startWhy = "the straight swim to the door crosses a solid or dry ground";
             }
+        }
+    }
+    if (v.startOpen) v.startKind = SwimInStartKind::Straight;
+
+    // Else the swim's own route: back from its end by the steepest fall of dist, to kSwimInStartOut back (or the shore),
+    // then forward to the first route point with a straight swim to the face.
+    if (!v.startOpen && best < kInf) {
+        const double endOut = std::max(1.0, g.step);
+        const double diag = g.step * std::sqrt(2.0);
+        std::vector<std::size_t> route{bestCell};
+        std::vector<double> back{0.0};
+        std::size_t c = bestCell;
+        while (back.back() < kSwimInStartOut && g.dist[c] > 0.0f) {
+            const long i = static_cast<long>(c % g.nx), j = static_cast<long>(c / g.nx);
+            const auto openAt = [&g](long ii, long jj) {
+                return ii >= 0 && jj >= 0 && ii < static_cast<long>(g.nx) && jj < static_cast<long>(g.ny) &&
+                       g.open(static_cast<std::size_t>(jj) * g.nx + static_cast<std::size_t>(ii));
+            };
+            // The cell the walk came from: a neighbour whose dist plus the step equals this one's (a shortest swim runs
+            // through it), a straight step before a diagonal, so the route keeps the swim's own line.
+            std::size_t next = c;
+            double stepLen = 0.0;
+            const double here = static_cast<double>(g.dist[c]);
+            const double tol = 1e-3 + 1e-6 * here;
+            for (int pass = 0; pass < 2 && next == c; ++pass) {
+                for (int dj = -1; dj <= 1 && next == c; ++dj) {
+                    for (int di = -1; di <= 1 && next == c; ++di) {
+                        if (di == 0 && dj == 0) continue;
+                        const bool diagonal = di != 0 && dj != 0;
+                        if (diagonal != (pass == 1)) continue;
+                        if (!openAt(i + di, j + dj)) continue;
+                        if (diagonal && (!openAt(i + di, j) || !openAt(i, j + dj))) continue;
+                        const std::size_t n = static_cast<std::size_t>(j + dj) * g.nx + static_cast<std::size_t>(i + di);
+                        const double run = diagonal ? diag : g.step;
+                        if (std::isfinite(g.dist[n]) && std::fabs(static_cast<double>(g.dist[n]) + run - here) <= tol) {
+                            next = n;
+                            stepLen = run;
+                        }
+                    }
+                }
+            }
+            if (next == c) break;
+            c = next;
+            route.push_back(c);
+            back.push_back(back.back() + stepLen);
+        }
+        for (std::size_t k = route.size(); k-- > 0;) {
+            const double px = g.x0 + static_cast<double>(route[k] % g.nx) * g.step;
+            const double py = g.y0 + static_cast<double>(route[k] / g.nx) * g.step;
+            const double out = (px - door.x) * nx + (py - door.y) * ny;
+            if (out <= endOut) continue;
+            if (!swimStraightOpen(g, door, px, py, endOut)) continue;
+            v.startOpen = true;
+            v.startKind = SwimInStartKind::Route;
+            v.startBack = back[k];
+            v.startX = px;
+            v.startY = py;
+            v.startFeet = static_cast<double>(g.level[route[k]]) - static_cast<double>(kWaterSwimDraft);
+            v.startYaw = std::atan2(door.y + ny * endOut - py, door.x + nx * endOut - px) * 180.0 / kPi;
+            break;
         }
     }
     if (v.fail != SwimInFail::None) return v;

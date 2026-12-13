@@ -3400,7 +3400,11 @@ FORCENOINLINE void LogSwimInDoors(const UNavigationSystemV1* Nav, const ANavigat
 		const FString DoorText = FString::Printf(TEXT("door %d of %d at (%.2f, %.2f) facing (%.2f, %.2f), %.2f m wide, sill %.2f, head %.2f, passage %.2f m"),
 			static_cast<int32>(Best + 1), static_cast<int32>(Plan->doorsOut.size()), Door.x, Door.y, Door.nx, Door.ny, Door.width, Door.sill, Door.head,
 			Door.depth);
-		const FString StartText = Verdict.startOpen
+		const FString StartText = Verdict.startKind == ftcore::SwimInStartKind::Route
+			? FString::Printf(TEXT("the proof's start %s, %.1f m back from the swim's end: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches, straight to the door from there; the straight point %.0f m out is not open: %s)"),
+				ANSI_TO_TCHAR(ftcore::swimInStartKindName(Verdict.startKind)), Verdict.startBack, Verdict.startX, Verdict.startY, Verdict.startFeet,
+				ftcore::massingEngineYaw(Verdict.startYaw), ftcore::kSwimInStartOut, ANSI_TO_TCHAR(Verdict.startWhy))
+			: Verdict.startOpen
 			? FString::Printf(TEXT("the proof's start %.0f m out: -WorldStartAt=%.2f,%.2f,%.2f,%.1f (open water the swim reaches, straight to the door)"),
 				ftcore::kSwimInStartOut, Verdict.startX, Verdict.startY, Verdict.startFeet, ftcore::massingEngineYaw(Verdict.startYaw))
 			: FString::Printf(TEXT("the proof's start %.0f m out at (%.2f, %.2f) is not open: %s"), ftcore::kSwimInStartOut, Verdict.startX,
@@ -3424,6 +3428,41 @@ FORCENOINLINE void LogSwimInDoors(const UNavigationSystemV1* Nav, const ANavigat
 	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: swim-in: %d rooms marked swim-in, %d of them with their goal row, one line each: %d "
 		"reached by swim and climbed, %d fail; the marked set and the goal rows %s."), Marked.Num(), WithGoal, Passed, Marked.Num() - Passed,
 		WithGoal == Marked.Num() ? TEXT("agree") : TEXT("DIFFER"));
+}
+
+// A goal, a start or a place above the nav box's top (on a roof) gets a box of its own round its walk, so the navmesh is
+// built under it (ftcore::massingNavHighBox): a goal with its own start, a place with its spawn. None above: no box, and the
+// build is the one box it was before. Each box is printed, then the count and the highest top.
+void HighNavBounds(UWorld* World, const FActorSpawnParameters& Spawn, double Side, const ftcore::MassingNavSpan& Span,
+	const TArray<FGoal>& Goals, const TArray<FDistrictPlace>& Places, TArray<ANavMeshBoundsVolume*, TInlineAllocator<8>>& Out)
+{
+	const double CapsuleM = 2.0 * AFTExploreCharacter::CapsuleHalfHeight / 100.0;
+	double Top = Span.high;
+	auto Add = [&](double AX, double AY, double AZ, double BX, double BY, double BZ)
+	{
+		if (!ftcore::massingNavPointAbove(Span, AZ, CapsuleM) && !ftcore::massingNavPointAbove(Span, BZ, CapsuleM))
+		{
+			return;
+		}
+		const ftcore::MassingNavBox3 B = ftcore::massingNavHighBox(AX, AY, AZ, BX, BY, BZ, ftcore::kMassingNavWallMargin, CapsuleM);
+		const ftcore::MassingVec Centre =
+			ftcore::massingEnginePoint(Side, (B.x0 + B.x1) * 0.5, (B.y0 + B.y1) * 0.5, (B.z0 + B.z1) * 0.5);
+		Out.Add(NavBounds(World, Spawn, Cm(Centre), FVector(B.x1 - B.x0, B.y1 - B.y0, B.z1 - B.z0) * 100.0));
+		Top = FMath::Max(Top, B.z1);
+		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: nav bounds above the top (%.1f m): plan x %.1f to %.1f, y %.1f to %.1f, z %.1f to %.1f."),
+			Span.high, B.x0, B.x1, B.y0, B.y1, B.z0, B.z1);
+	};
+	for (const FGoal& Goal : Goals)
+	{
+		Add(Goal.X, Goal.Y, Goal.Z, Goal.bStart ? Goal.StartX : Goal.X, Goal.bStart ? Goal.StartY : Goal.Y,
+			Goal.bStart ? Goal.StartZ : Goal.Z);
+	}
+	for (const FDistrictPlace& Place : Places)
+	{
+		Add(Place.CentreX, Place.CentreY, Place.Floor, Place.SpawnX, Place.SpawnY, Place.SpawnFloor);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: nav bounds height %.1f to %.1f m; %d boxes above the top, up to %.1f m."),
+		Span.low, Span.high, Out.Num(), Top);
 }
 
 } // namespace
@@ -6690,14 +6729,18 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 	int32 BlockerNavFails = 0; // CheckBlockerNav's: fails the run with or without -Strict
 	if (bNav && (Goals.Num() > 0 || Places.Num() > 0))
 	{
-		const double Low = ftcore::massingHeightFromValue(Lowest) - 10.0;
-		const double High = ftcore::massingHeightFromValue(Highest) + 20.0;
+		const ftcore::MassingNavSpan NavSpan =
+			ftcore::massingNavSpan(ftcore::massingHeightFromValue(Lowest), ftcore::massingHeightFromValue(Highest));
+		const double Low = NavSpan.low;
+		const double High = NavSpan.high;
 		const ftcore::MassingVec Centre =
 			ftcore::massingEnginePoint(Side, (NavMinX + NavMaxX) * 0.5, (NavMinY + NavMaxY) * 0.5, (Low + High) * 0.5);
 		ANavMeshBoundsVolume* Bounds =
 			NavBounds(World, Spawn, Cm(Centre), FVector(NavMaxX - NavMinX, NavMaxY - NavMinY, High - Low) * 100.0);
 		UE_LOG(LogForgottenThird, Display, TEXT("FTBuildMassingWorld: nav bounds plan x %.1f to %.1f, y %.1f to %.1f (%d walls, %.0f m past their faces)."),
 			NavMinX, NavMaxX, NavMinY, NavMaxY, static_cast<int32>(Walls.size()), ftcore::kMassingNavWallMargin);
+		TArray<ANavMeshBoundsVolume*, TInlineAllocator<8>> HighBounds;
+		HighNavBounds(World, Spawn, Side, NavSpan, Goals, Places, HighBounds);
 		FNavigationSystem::AddNavigationSystemToWorld(*World, FNavigationSystemRunMode::EditorMode);
 		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 		if (!Nav)
@@ -6709,6 +6752,10 @@ int32 UFTBuildMassingWorldCommandlet::Main(const FString& Params)
 		// A commandlet's editor world keeps the async-load lock, and the bounds wait for a tick.
 		Nav->RemoveNavigationBuildLock(ENavigationBuildLock::AsyncLoadLock, UNavigationSystemV1::ELockRemovalRebuildAction::NoRebuild);
 		Nav->OnNavigationBoundsUpdated(Bounds);
+		for (ANavMeshBoundsVolume* HighBox : HighBounds)
+		{
+			Nav->OnNavigationBoundsUpdated(HighBox);
+		}
 		Nav->Tick(0.f);
 		const double BuildStart = FPlatformTime::Seconds();
 		Nav->Build();

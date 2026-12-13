@@ -118,6 +118,48 @@ inline void massingNavBoundsTakeIn(MassingNavBounds& b, double x, double y, doub
     b.y1 = std::fmax(b.y1, y + margin);
 }
 
+// The nav box's height. The ground's span sets it: kMassingNavBelowGround under the lowest ground and kMassingNavAboveGround
+// over the highest. A goal, a start or a place can stand higher than that, on a roof, so a point whose floor plus the
+// lead's capsule plus kMassingNavHeadroom rises past the top gets a box of its own (massingNavHighBox). The engine gives
+// every tile the height of all the boxes together, so the towers' tops are rasterised either way. Outside every box their
+// spans are marked unwalkable, so only the high boxes' few tiles gain navmesh. With no point above the top there is no
+// extra box, and the build is the one box it was before. No allocation.
+inline constexpr double kMassingNavBelowGround = 10.0;
+inline constexpr double kMassingNavAboveGround = 20.0;
+inline constexpr double kMassingNavHeadroom = 2.0;
+
+struct MassingNavSpan {
+    double low = 0.0, high = 0.0;
+};
+
+inline MassingNavSpan massingNavSpan(double lowestGround, double highestGround) {
+    return MassingNavSpan{lowestGround - kMassingNavBelowGround, highestGround + kMassingNavAboveGround};
+}
+
+// True when a floor at `z` (plan m), with a capsule `capsuleHeight` m tall and kMassingNavHeadroom over it, rises past the top.
+inline bool massingNavPointAbove(const MassingNavSpan& span, double z, double capsuleHeight) {
+    return z + capsuleHeight + kMassingNavHeadroom > span.high;
+}
+
+struct MassingNavBox3 {
+    double x0 = 0.0, x1 = 0.0, y0 = 0.0, y1 = 0.0, z0 = 0.0, z1 = 0.0;
+};
+
+// The box for a walk whose goal (a) or start (b) rises past the top: both points, `margin` m round them in x and y, from
+// kMassingNavBelowGround under the lower floor to the higher floor plus the capsule and kMassingNavHeadroom. A goal with no
+// start passes its own point twice. One box holds the walk, so the start and the goal stand on one piece of navmesh.
+inline MassingNavBox3 massingNavHighBox(double ax, double ay, double az, double bx, double by, double bz, double margin,
+                                        double capsuleHeight) {
+    MassingNavBox3 b;
+    b.x0 = std::fmin(ax, bx) - margin;
+    b.x1 = std::fmax(ax, bx) + margin;
+    b.y0 = std::fmin(ay, by) - margin;
+    b.y1 = std::fmax(ay, by) + margin;
+    b.z0 = std::fmin(az, bz) - kMassingNavBelowGround;
+    b.z1 = std::fmax(az, bz) + capsuleHeight + kMassingNavHeadroom;
+    return b;
+}
+
 // -ReachNodes=<n>: the reach check's path search budget, in search nodes. Not given: kReachSearchNodesDefault, the budget
 // every run before this switch used, so an old run reads the same. The engine's ceiling is kReachSearchNodesMax: Detour's
 // node pool indexes its nodes with an unsigned short whose all-ones value (65535) is its null, so the 65536th node of a
