@@ -69,8 +69,10 @@ void AFTExploreGameMode::SpawnStoryDirector()
 		GI->GetWorlds().findWorld(FT::ToUtf8(Carry.World)), FT::ToUtf8(UGameplayStatics::GetCurrentLevelName(World, true)));
 	Director->PlanSide = static_cast<float>(StepSide.side);
 	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
-	UE_LOG(LogForgottenThird, Display, TEXT("World %s: this map has no explore director; one was spawned for the step at %s beat %d (plan side %.0f m, %s)."),
-		*Carry.World, *Carry.Scene, Carry.Beat, StepSide.side, UTF8_TO_TCHAR(StepSide.source));
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: this map has no explore director; one was spawned for the step at %s beat %d."), *Carry.World,
+		*Carry.Scene, Carry.Beat);
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: the spawned director's plan side: %.0f m (%s)."), *Carry.World, StepSide.side,
+		UTF8_TO_TCHAR(StepSide.source));
 }
 
 void AFTExploreGameMode::SpawnBareMapDirector(bool bStepLive, int32 Directors)
@@ -110,6 +112,7 @@ void AFTExploreGameMode::SpawnBareMapDirector(bool bStepLive, int32 Directors)
 	const ftcore::SpawnedPlanSide BareSide = ftcore::spawnedDirectorPlanSide(Worlds, Index, FT::ToUtf8(MapName));
 	Director->PlanSide = static_cast<float>(BareSide.side);
 	Director->FinishSpawning(FTransform(FVector(0.0, 0.0, 200.0)));
-	UE_LOG(LogForgottenThird, Display, TEXT("World %s: a bare grey map (%s); a director was spawned for its world boot switches (plan side %.0f m, %s)."),
-		*WorldId, *MapName, BareSide.side, UTF8_TO_TCHAR(BareSide.source));
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: a bare grey map (%s); a director was spawned for its world boot switches."), *WorldId, *MapName);
+	UE_LOG(LogForgottenThird, Display, TEXT("World %s: the spawned director's plan side: %.0f m (%s)."), *WorldId, BareSide.side,
+		UTF8_TO_TCHAR(BareSide.source));
 }

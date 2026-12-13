@@ -3698,7 +3698,8 @@ void UFTArenaRunner::StepFight()
 				PilotHeavySlot = I;
 			}
 		}
-		else if (!StoneBearer.IsActive() && !In.release && !In.dodge && !(StoryBossSlot >= 0 && bStoryBossHold))
+		else if (!StoneBearer.IsActive() && !In.release && !In.dodge && !(StoryBossSlot >= 0 && bStoryBossHold)
+			&& !(In.guard && Fight.autopilotHolds())) // a buffered heavy starts before the guard: it would take a block's place
 		{
 			ftcore::PilotHeavyFoe Foes[MaxEnemies];
 			const size_t N = FMath::Min(Fight.enemyCount(), static_cast<size_t>(MaxEnemies));
