@@ -914,6 +914,19 @@ TEST_CASE("arena hold: autoplay waits for the last knockout to settle, up to its
     CHECK_FALSE(arenaHostHoldDone(std::numeric_limits<double>::quiet_NaN(), true, false));
 }
 
+TEST_CASE("arena quit hold: the exit at the result waits for knockout bodies to settle, up to the settle cap plus its margin") {
+    CHECK(arenaQuitHoldDone(0.0, false, 10.0));        // none settling: the exit goes at the result
+    CHECK_FALSE(arenaQuitHoldDone(0.0, true, 10.0));   // the last kill's body still falling
+    CHECK_FALSE(arenaQuitHoldDone(10.99, true, 10.0));
+    CHECK(arenaQuitHoldDone(11.0, true, 10.0));        // the cap plus the margin
+    CHECK(arenaQuitHoldDone(1.84, false, 10.0));       // settled at 1.84 s
+    CHECK(kArenaQuitSettleMargin == 1.0);
+    CHECK_FALSE(arenaQuitHoldDone(-0.01, false, 10.0));
+    CHECK_FALSE(arenaQuitHoldDone(std::numeric_limits<double>::quiet_NaN(), false, 10.0));
+    CHECK(arenaQuitHoldDone(0.0, true, std::numeric_limits<double>::quiet_NaN())); // a bad cap never holds the exit
+    CHECK(arenaQuitHoldDone(0.0, true, -1.0));
+}
+
 TEST_CASE("boss scripts: a weak point is opened by some move unless the boss says noWeakPoint, and then none may open one") {
     const std::string head = R"J({"version": 1, "id": "w", "hp": 1000, "restSeconds": 0.5, "lock": {"keys": ["shared_blow"], "openSeconds": 3}, )J";
     const std::string tail = R"J(

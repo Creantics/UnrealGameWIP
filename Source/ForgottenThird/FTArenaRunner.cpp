@@ -885,6 +885,10 @@ void UFTArenaRunner::TickFight(float DeltaSeconds, bool bHold)
 		{
 			Finish();
 		}
+		else if (bResultExitDue)
+		{
+			TickResultExit(); // the knockout bodies tick in PlaceFigures above
+		}
 		else if (DefeatAsk.open)
 		{
 			TickDefeatAsk(DeltaSeconds); // the step waits for Retry or Quit to Title
@@ -1515,14 +1519,33 @@ void UFTArenaRunner::TickEnemyKo(float DeltaSeconds)
 
 bool UFTArenaRunner::IsKoSettling() const
 {
+	return KoSettlingCount() > 0;
+}
+
+int32 UFTArenaRunner::KoSettlingCount() const
+{
+	int32 Open = 0;
 	for (int32 I = 0; I < MaxEnemies; ++I)
 	{
 		if (bEnemyKoOpen[I])
 		{
-			return true;
+			++Open;
 		}
 	}
-	return false;
+	return Open;
+}
+
+void UFTArenaRunner::TickResultExit()
+{
+	const int32 Open = KoSettlingCount();
+	if (!bResultExitDue || !ftcore::arenaQuitHoldDone(GetResultAge(), Open > 0, static_cast<double>(kArenaKoSettleCap)))
+	{
+		return;
+	}
+	bResultExitDue = false;
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: the exit at the result waited %.2f s for %d knockout bodies to settle (%d still settling)."),
+		GetResultAge(), ResultExitBodies, Open);
+	FPlatformMisc::RequestExitWithStatus(false, ResultExitStatus, TEXT("Arena"));
 }
 
 void UFTArenaRunner::EndEnemyKo(int32 I, const TCHAR* Why)
@@ -6994,7 +7017,11 @@ void UFTArenaRunner::Finish()
 	}
 	if (bQuitOnFinish && !bShots)
 	{
-		FPlatformMisc::RequestExitWithStatus(false, static_cast<uint8>(bWon ? 0 : 1), TEXT("Arena"));
+		// The exit waits for each knockout body's settled or not-settled line (a last kill's body is still falling here).
+		bResultExitDue = true;
+		ResultExitStatus = static_cast<uint8>(bWon ? 0 : 1);
+		ResultExitBodies = KoSettlingCount();
+		TickResultExit(); // none settling: it goes now
 	}
 	// The autopilot's wait before it fights again: long enough for the bosses' defeat clips (all dead on a victory) to play out.
 	float LongestDefeat = 0.f;

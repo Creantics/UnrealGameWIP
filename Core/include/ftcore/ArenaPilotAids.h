@@ -4,6 +4,8 @@
 // allocation:
 //   - arenaHostHoldDone: how long a finished fight's result stays up before the field comes back; under autoplay it
 //     also waits for the last knockout's ragdoll to settle, up to kArenaAutoKoSettleCap from the result;
+//   - arenaQuitHoldDone: when an unattended run's exit at the result may go: once no knockout body is still settling,
+//     or the game's own settle cap plus kArenaQuitSettleMargin after the result;
 //   - pilotHeavyPick: the foe the autopilot presses heavy at (the arena's own autopilot never presses heavy, so a
 //     heavy's knock-back is never thrown): the nearest living, non-boss, hurtable foe in the heavy's reach, at most
 //     once every kPilotHeavyEvery seconds;
@@ -31,6 +33,19 @@ inline bool arenaHostHoldDone(double age, bool autoplay, bool koSettling) {
     if (!autoplay) return age >= kArenaHostHoldSeconds;
     if (age < kArenaAutoHoldSeconds) return false;
     return !koSettling || age >= kArenaAutoKoSettleCap;
+}
+
+// The exit at the result of a run that quits on finish waits past the game's settle cap (`settleCap`, s) by this much at
+// most, so each knockout body has printed its settled or not-settled line before the run ends.
+inline constexpr double kArenaQuitSettleMargin = 1.0;
+
+// Whether that exit may go, `age` seconds after the result: at once when no knockout body is settling, else when none is
+// left or at `settleCap` + kArenaQuitSettleMargin. A bad age waits; a bad cap never holds the exit.
+inline bool arenaQuitHoldDone(double age, bool koSettling, double settleCap) {
+    if (!(age >= 0.0)) return false;
+    if (!koSettling) return true;
+    if (!(settleCap >= 0.0)) return true;
+    return age >= settleCap + kArenaQuitSettleMargin;
 }
 
 // The autopilot's heavy: at most this often (s).

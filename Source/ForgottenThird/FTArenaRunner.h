@@ -244,6 +244,8 @@ public:
 	bool IsAutoPlay() const { return bAutoPlay; }
 	// A knockout's ragdoll still settling (its settle line owed): the autoplay hold waits on it (ftcore::arenaHostHoldDone).
 	bool IsKoSettling() const;
+	// How many knockout bodies still owe their settle line.
+	int32 KoSettlingCount() const;
 	// How long after the result the autopilot fights again: covers the longest defeat clip (s).
 	double GetAutoAgainWait() const { return AutoAgainWait; }
 	bool IsIdle() const { return bIdle; }
@@ -776,6 +778,9 @@ private:
 	void TickAim(float DeltaSeconds);
 	void ApplyAimCamera();
 	void Finish();
+	// -ArenaQuitOnFinish: the exit at the result, once every knockout body has its settle line or at the settle cap plus
+	// a margin (ftcore::arenaQuitHoldDone); one line with the wait and the bodies it waited for.
+	void TickResultExit();
 	// The one result line per fight (VICTORY, DEFEAT, or TIMEOUT as a warning while it still runs).
 	void LogResult() const;
 	// One "Arena check:" line per combat feature (Core's arenaFeatureChecks over the fight's stats), for the headless
@@ -1445,6 +1450,9 @@ private:
 	bool bQuitOnFinish = false;
 	bool bShots = false;
 	bool bFightAgain = true;
+	bool bResultExitDue = false; // TickResultExit: the exit owed at the result
+	uint8 ResultExitStatus = 0;
+	int32 ResultExitBodies = 0;
 	bool bReplacePawn = true;
 	bool bFieldFight = false;
 	bool bHoldLoad = false;
