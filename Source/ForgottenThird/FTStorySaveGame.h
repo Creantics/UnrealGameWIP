@@ -32,6 +32,11 @@ public:
 	UPROPERTY(SaveGame)
 	TArray<uint8> StoryBlock;
 
+	// The optional fights beaten, their ids joined by commas (ftcore::optionalMarkBeaten). Empty: none, or a save from
+	// before them.
+	UPROPERTY(SaveGame)
+	FString OptionalBeaten;
+
 	// Stores the subsystem's current story progress, the story state's block when its subsystem is there,
 	// and the NPC memory when the NPC tables are loaded (else NpcSaveJson keeps what it held: a fresh object
 	// needs the slot's block copied in first, as UFTStorySubsystem::Autosave does). False

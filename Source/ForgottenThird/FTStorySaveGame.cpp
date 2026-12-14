@@ -90,6 +90,7 @@ bool UFTStorySaveGame::CaptureFrom(const UFTStorySubsystem* Story)
 	{
 		StoryBlock = MoveTemp(Block);
 	}
+	OptionalBeaten = Story->GetOptionalBeaten();
 	return true;
 }
 
@@ -185,5 +186,6 @@ bool UFTStorySaveGame::ApplyTo(UFTStorySubsystem* Story, FString& OutError, TArr
 			UE_LOG(LogForgottenThird, Log, TEXT("NPC memory loaded from the save: %d chars."), NpcSaveJson.Len());
 		}
 	}
+	Story->SetOptionalBeaten(OptionalBeaten); // a save from before them: none beaten
 	return true;
 }

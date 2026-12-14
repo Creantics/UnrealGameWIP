@@ -178,6 +178,8 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 		// Named by its fight, sized to its arena (a hall's walls or a square's edge); 0 sizes it by its foes.
 		Spec.id = FT::ToUtf8(OptionalId);
 		Spec.ring = OptionalRing;
+		// On the arena's floor, not about the lead: a lead who walked in stands at the ring's edge.
+		Spec.at = ftcore::Vec2{static_cast<float>(OptionalCentreCm.X / 100.0), static_cast<float>(OptionalCentreCm.Y / 100.0)};
 	}
 
 	// The lead's own kit (its attacks and its blocks), as the arena demo picks it.
@@ -291,7 +293,8 @@ const std::vector<std::string>* AFTArenaHost::ArenaKinds()
 	return LoadTables() ? &Table.enemyIds : nullptr;
 }
 
-void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& Boss, const FString& World, float RingM, double FloorCm)
+void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& Boss, const FString& World, float RingM, double FloorCm,
+	const FVector2D& CentreCm)
 {
 	if (bFighting)
 	{
@@ -309,6 +312,7 @@ void AFTArenaHost::StartOptionalFight(const FString& FightId, const FString& Lin
 	OptionalWorld = World;
 	OptionalRing = RingM;
 	OptionalFloorCm = FloorCm;
+	OptionalCentreCm = CentreCm;
 	FieldLineup = Lineup;
 	StartStepHere();
 	if (!bFighting && bOptionalFight)

@@ -357,6 +357,7 @@ void AFTExploreDirector::BeginPlay()
 		else if (!Step && FParse::Param(FCommandLine::Get(), TEXT("OptionalFights")))
 		{
 			bOptionalRun = true;
+			bOptionalMarkRun = FParse::Param(FCommandLine::Get(), TEXT("OptionalInPlay")); // each fight begun at its mark, as in play
 			OptionalWait = 2.f; // the map settles before the first arena
 		}
 	}
@@ -801,7 +802,23 @@ void AFTExploreDirector::SpawnFieldGoal()
 
 void AFTExploreDirector::TickFollowers(AFTExploreCharacter& Player, float DeltaSeconds)
 {
-	if (!bFollowersSpawned)
+	const ftcore::FollowerMode Mode = ftcore::followerMode(Player.IsRiding(), bPartyHeld);
+	if (Mode == ftcore::FollowerMode::Riding)
+	{
+		// In a vehicle: hidden and not walked. The ride counts any follower left showing (the frame before this one was
+		// drawn with it), then hides it; they are spawned or set down again when the lead gets out.
+		int32 Shown = 0;
+		for (AFTPartyFollower* Follower : Followers)
+		{
+			if (Follower && !Follower->IsHidden())
+			{
+				++Shown;
+				Follower->SetActorHiddenInGame(true);
+			}
+		}
+		Ride.frame(Shown);
+	}
+	else if (!bFollowersSpawned)
 	{
 		SpawnFollowers(Player);
 		if (bPartyHeld)
@@ -811,12 +828,12 @@ void AFTExploreDirector::TickFollowers(AFTExploreCharacter& Player, float DeltaS
 				if (Follower)
 				{
 					Follower->SetHeld(true);
-					Follower->SetActorHiddenInGame(Player.IsPartyHidden());
+					Follower->SetActorHiddenInGame(Player.IsPartyHidden() || Player.IsRiding());
 				}
 			}
 		}
 	}
-	else if (!bPartyHeld)
+	else if (ftcore::followersWalked(Mode))
 	{
 		PlaceFollowers(Player, DeltaSeconds);
 	}
@@ -890,7 +907,7 @@ void AFTExploreDirector::SpawnFollowers(AFTExploreCharacter& Player)
 		}
 		if (Follower->Setup(*Look, &Player))
 		{
-			Follower->SetActorHiddenInGame(Player.IsPartyHidden());
+			Follower->SetActorHiddenInGame(Player.IsPartyHidden() || Player.IsRiding());
 		}
 		else
 		{
@@ -955,6 +972,28 @@ void AFTExploreDirector::RespawnFollowers(AFTExploreCharacter& Player)
 	}
 	ClearFollowers();
 	TickFollowers(Player, 0.f); // spawns them, and holds them if the party is held
+}
+
+void AFTExploreDirector::OnLeadBoarded()
+{
+	Ride.begin();
+	UE_LOG(LogForgottenThird, Display, TEXT("Ride %d: the lead is aboard; %d followers hidden and not walked until it gets out."), Ride.tally().rides,
+		Followers.Num());
+}
+
+void AFTExploreDirector::OnLeadLeftRide(AFTExploreCharacter& Player)
+{
+	const ftcore::RideTally T = Ride.end();
+	const FVector At = Player.GetActorLocation();
+	UE_LOG(LogForgottenThird, Display, TEXT("Ride %d: the lead got out after %d frames aboard, %d follower frames shown; the party is set down at its slots beside it at (%.2f, %.2f) m."),
+		T.rides, T.frames, T.shownFrames, At.X / 100.0, At.Y / 100.0);
+	if (T.shownFrames > 0)
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("Ride %d: FAULT: %d follower frames were shown while the lead rode."), T.rides, T.shownFrames);
+	}
+	// The scene start's own set-down: spawned at the lead, each slot taken from a fresh trail behind its facing, and
+	// placed once (the slot's solid test and floor trace). Not spawned yet: the next tick spawns them the same way.
+	RespawnFollowers(Player);
 }
 
 void AFTExploreDirector::OnLeadChanged(const FString& Lead, int32 OldLead, int32 NewLead)
@@ -1028,7 +1067,7 @@ void AFTExploreDirector::SetPartyHeld(bool bHold)
 			Follower->SetHeld(bHold);
 			if (bHold)
 			{
-				Follower->SetActorHiddenInGame(Player && Player->IsPartyHidden());
+				Follower->SetActorHiddenInGame(Player && (Player->IsPartyHidden() || Player->IsRiding()));
 			}
 		}
 	}
@@ -1201,7 +1240,7 @@ void AFTExploreDirector::PlaceFollowers(AFTExploreCharacter& Player, float Delta
 				&& FVector::Dist2D(Camera->GetCameraLocation(), Follower->GetActorLocation())
 					< kFollowerCameraShare * FVector::Dist2D(Camera->GetCameraLocation(), Player.GetActorLocation());
 			// Hidden too while the party is (P or LB), walking the trail all the same.
-			Follower->SetActorHiddenInGame(bInLens || Player.IsPartyHidden());
+			Follower->SetActorHiddenInGame(ftcore::followerHidden(ftcore::followerMode(Player.IsRiding(), false), Player.IsPartyHidden(), bInLens));
 			if (bLogGap && I == 0 && DeltaSeconds > 0.f)
 			{
 				NearestGap = FMath::Min(NearestGap, static_cast<float>(FVector::Dist2D(Player.GetActorLocation(), Follower->GetActorLocation())));
@@ -1791,9 +1830,11 @@ constexpr float kOptionalBetween = 2.f;
 constexpr double kOptionalFloorSlackCm = 50.0;
 // On a world map the arena's ground may not be there the moment the lead is set on it: set again, up to this many times.
 constexpr int32 kOptionalPlacings = 5;
+// -OptionalFights -OptionalInPlay: seconds the lead walks into a ring before its press at the mark (nothing may start).
+constexpr float kOptionalWalkInSeconds = 4.f;
 } // namespace
 
-bool AFTExploreDirector::LoadOptionalRun()
+bool AFTExploreDirector::LoadOptionalTables(bool bForRun)
 {
 	UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
 	UFTMapLinkSubsystem* MapLinks = GI ? GI->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;
@@ -1801,6 +1842,18 @@ bool AFTExploreDirector::LoadOptionalRun()
 	if (!GI || !MapLinks || !Kinds)
 	{
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: no arena host or no arena.json; no optional fight is run."));
+		return false;
+	}
+	// The arenas sit beside the map links, which name maps and places: the same folder the links load from
+	// (UFTMapLinkSubsystem::LinksFolder: -Links=<folder>, else the project's own Data/Links).
+	FString Folder;
+	bool bProjectFolder = false;
+	const bool bFolder = UFTMapLinkSubsystem::LinksFolder(Folder, bProjectFolder);
+	const FString ArenasFile = bFolder ? FPaths::Combine(Folder, TEXT("optional_arenas.csv")) : FString();
+	if (!bForRun && (!bFolder || !FPaths::FileExists(ArenasFile)))
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: no optional_arenas.csv beside the links%s; no optional fight starts in play."),
+			bFolder ? *FString::Printf(TEXT(" (%s)"), *Folder) : TEXT(""));
 		return false;
 	}
 	TArray<uint8> Bytes;
@@ -1811,25 +1864,38 @@ bool AFTExploreDirector::LoadOptionalRun()
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: Data/Battle/optional_fights.json can't be read or is refused: %s"), *FT::ToFString(Error));
 		return false;
 	}
-	// The arenas sit beside the map links, which name maps and places: the same folder the links load from
-	// (UFTMapLinkSubsystem::LinksFolder: -Links=<folder>, else the project's own Data/Links).
-	FString Folder;
-	bool bProjectFolder = false;
-	if (!UFTMapLinkSubsystem::LinksFolder(Folder, bProjectFolder))
+	if (!bFolder)
 	{
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: -OptionalFights needs a links folder (-Links=<folder> or the project's Data/Links) for its optional_arenas.csv; no optional fight is run."));
 		return false;
 	}
 	FString ArenasText;
-	const FString ArenasFile = FPaths::Combine(Folder, TEXT("optional_arenas.csv"));
 	if (!FFileHelper::LoadFileToString(ArenasText, *ArenasFile)
 		|| !ftcore::importOptionalArenas(FT::ToUtf8(ArenasText), OptionalFights, MapLinks->Table(), GI->GetWorlds(), OptionalArenas, &Error))
 	{
 		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: %s can't be read or is refused: %s"), *ArenasFile, *FT::ToFString(Error));
 		return false;
 	}
+	return true;
+}
+
+bool AFTExploreDirector::LoadOptionalRun()
+{
+	if (!LoadOptionalTables(true))
+	{
+		return false;
+	}
 	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
 	ftcore::optionalArenasOn(OptionalArenas, FT::ToUtf8(Map), OptionalOrder);
+	// The marks the -OptionalInPlay run presses: this map's, none beaten yet (the run keeps its own list, not the save's).
+	OptionalHere = OptionalOrder;
+	OptionalBeatenHere.clear();
+	if (bOptionalMarkRun)
+	{
+		bOptionalInPlayOn = true;
+		bOptionalInPlayLoaded = true;
+		ShowOptionalMarks();
+	}
 	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: %d optional fights, %d arenas; %d on %s, fought in turn."),
 		static_cast<int32>(OptionalFights.fights.size()), static_cast<int32>(OptionalArenas.size()), static_cast<int32>(OptionalOrder.size()), *Map);
 	if (OptionalOrder.empty())
@@ -1838,6 +1904,181 @@ bool AFTExploreDirector::LoadOptionalRun()
 		return false;
 	}
 	return true;
+}
+
+void AFTExploreDirector::TickOptionalInPlay(AFTExploreCharacter& Player)
+{
+	if (!bOptionalInPlayLoaded)
+	{
+		// Once per map.
+		bOptionalInPlayLoaded = true;
+		static const bool bForced = FParse::Param(FCommandLine::Get(), TEXT("OptionalInPlay"));
+		if (bAutoPlay && !bForced)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: in play off: the story's autopilot drives the lead and never uses a mark (-OptionalInPlay shows them)."));
+			return;
+		}
+		if (!LoadOptionalTables(false))
+		{
+			return;
+		}
+		const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
+		ftcore::optionalArenasOn(OptionalArenas, FT::ToUtf8(Map), OptionalHere);
+		const UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+		OptionalBeatenHere = Story ? FT::ToUtf8(Story->GetOptionalBeaten()) : std::string();
+		bOptionalInPlayOn = !OptionalHere.empty();
+		ShowOptionalMarks();
+	}
+	if (!bOptionalInPlayOn || bOptionalInPlayFighting || !ArenaHost || ArenaHost->IsFighting())
+	{
+		return;
+	}
+	if (bOptionalSetBackDue)
+	{
+		bOptionalSetBackDue = false;
+		SetBackFromOptional(Player);
+		return;
+	}
+	// The hint while a mark is in reach, as the shop's.
+	const FVector At = Player.GetActorLocation();
+	const bool bIn = !Player.IsRiding() && !bPartyHeld
+		&& ftcore::optionalMarkAt(OptionalArenas, OptionalHere, OptionalBeatenHere, At.X, At.Y, At.Z - Player.GetSimpleCollisionHalfHeight()) >= 0;
+	if (bIn != bOptionalHint)
+	{
+		bOptionalHint = bIn;
+		SetNotice(bIn ? FString(TEXT("Optional fight: Interact to begin")) : FString());
+	}
+}
+
+int32 AFTExploreDirector::TryOptionalInteract(const AFTExploreCharacter& Player)
+{
+	if (!bOptionalInPlayOn || bOptionalInPlayFighting || !ArenaHost || ArenaHost->IsFighting() || Player.IsRiding() || bPartyHeld)
+	{
+		return -1;
+	}
+	const FVector At = Player.GetActorLocation();
+	const double Feet = At.Z - Player.GetSimpleCollisionHalfHeight();
+	const int InReach = ftcore::optionalMarkAt(OptionalArenas, OptionalHere, OptionalBeatenHere, At.X, At.Y, Feet);
+	if (InReach < 0)
+	{
+		return -1;
+	}
+	BeginOptionalAt(static_cast<size_t>(InReach), At, Feet, TEXT("in play"));
+	return InReach;
+}
+
+void AFTExploreDirector::MarkOptionalBeaten(const ftcore::OptionalArena& A)
+{
+	// On the beaten list, here and in the story (the save keeps it: UFTStorySaveGame::OptionalBeaten); its mark goes.
+	ftcore::optionalMarkBeaten(OptionalBeatenHere, A.fight);
+	UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	if (Story)
+	{
+		Story->SetOptionalBeaten(FT::ToFString(OptionalBeatenHere));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s on the beaten list: here (%s), the story's (%s)."), UTF8_TO_TCHAR(A.fight.c_str()),
+		UTF8_TO_TCHAR(OptionalBeatenHere.c_str()), Story ? *Story->GetOptionalBeaten() : TEXT("no story"));
+	ShowOptionalMarks();
+}
+
+void AFTExploreDirector::BeginOptionalAt(size_t Arena, const FVector& At, double Feet, const TCHAR* How)
+{
+	const ftcore::OptionalArena& A = OptionalArenas[Arena];
+	const ftcore::OptionalFight& F = OptionalFights.fights[static_cast<size_t>(A.fightIndex)];
+	const ftcore::EngineStart E = ftcore::planStartToEngine(A.at, A.side);
+	bOptionalInPlayFighting = !bOptionalRun; // the run counts its own fights (OptionalFightEnded)
+	OptionalInPlayArena = static_cast<int32>(Arena);
+	bOptionalHint = false;
+	SetNotice(FString());
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s begins %s: Interact at its mark, the lead at (%.2f, %.2f) m, feet %.2f m; its floor at %.2f m, boss %s, %s."),
+		UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), How, At.X / 100.0, At.Y / 100.0, Feet / 100.0, E.z / 100.0,
+		UTF8_TO_TCHAR(F.boss.c_str()), UTF8_TO_TCHAR(F.lineup.c_str()));
+	if (ArenaHost)
+	{
+		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.boss), FT::ToFString(F.world), static_cast<float>(A.ring), E.z,
+			FVector2D(E.x, E.y));
+	}
+	else
+	{
+		OptionalFightEnded(false, true, false);
+	}
+}
+
+void AFTExploreDirector::ShowOptionalMarks()
+{
+	// One small block head-high over each unbeaten fight's mark, no collision (as the shop's marker); a won fight's goes.
+	UWorld* World = GetWorld();
+	const FString Map = UGameplayStatics::GetCurrentLevelName(this, true);
+	int32 Shown = 0;
+	int32 Beaten = 0;
+	for (const TWeakObjectPtr<AStaticMeshActor>& Old : OptionalMarks)
+	{
+		if (AStaticMeshActor* Gone = Old.Get())
+		{
+			Gone->Destroy();
+		}
+	}
+	OptionalMarks.Reset();
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	for (const size_t I : OptionalHere)
+	{
+		const ftcore::OptionalArena& A = OptionalArenas[I];
+		if (ftcore::optionalBeaten(OptionalBeatenHere, A.fight))
+		{
+			++Beaten;
+			continue;
+		}
+		const ftcore::EngineStart M = ftcore::optionalMarkPoint(A);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AStaticMeshActor* Marker = World ? World->SpawnActor<AStaticMeshActor>(FVector(M.x, M.y, M.z + 220.0), FRotator(0.0, M.yaw, 0.0), Params) : nullptr;
+		if (Marker && Cube)
+		{
+			UStaticMeshComponent* Mesh = Marker->GetStaticMeshComponent();
+			Mesh->SetMobility(EComponentMobility::Movable);
+			Mesh->SetStaticMesh(Cube);
+			Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Marker->SetActorScale3D(FVector(0.3, 0.3, 0.3)); // the cube is 1 m
+			Marker->Tags.Add(FName(TEXT("FTOptionalMark")));
+			OptionalMarks.Add(Marker);
+		}
+		++Shown;
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s's mark on %s at (%.2f, %.2f) m, %.1f m inside arena %s's %.1f m ring."),
+			UTF8_TO_TCHAR(A.fight.c_str()), *Map, M.x / 100.0, M.y / 100.0, ftcore::kOptionalMarkInsideM, UTF8_TO_TCHAR(A.arena.c_str()), ftcore::optionalMarkRing(A));
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: in play on %s: %d arenas, %d marks shown, %d beaten; Interact at a mark begins its fight, walking in starts nothing."),
+		*Map, static_cast<int32>(OptionalHere.size()), Shown, Beaten);
+}
+
+void AFTExploreDirector::SetBackFromOptional(AFTExploreCharacter& Player)
+{
+	if (OptionalInPlayArena < 0 || static_cast<size_t>(OptionalInPlayArena) >= OptionalArenas.size())
+	{
+		return;
+	}
+	const ftcore::OptionalArena& A = OptionalArenas[static_cast<size_t>(OptionalInPlayArena)];
+	const ftcore::EngineStart S = ftcore::optionalMarkPoint(A);
+	// At its mark, on the ground found there; none found: the arena floor's height.
+	const double Half = Player.GetSimpleCollisionHalfHeight();
+	FVector To(S.x, S.y, S.z + Half + 2.0);
+	FHitResult Hit;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(OptionalSetBack), false, &Player);
+	const bool bGround = GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.x, S.y, S.z + 300.0), FVector(S.x, S.y, S.z - 500.0), ECC_Visibility, Params)
+		&& !Hit.bStartPenetrating;
+	if (bGround)
+	{
+		To.Z = Hit.ImpactPoint.Z + Half + 2.0;
+	}
+	const FRotator Facing(0.f, static_cast<float>(S.yaw), 0.f);
+	Player.SetActorLocationAndRotation(To, Facing, false, nullptr, ETeleportType::TeleportPhysics);
+	SnapExploreBoomLag(Player);
+	if (AController* Controller = Player.GetController())
+	{
+		Controller->SetControlRotation(Facing);
+	}
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: the lead is set at its mark (%.2f, %.2f) m, feet %.2f m%s."),
+		UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), To.X / 100.0, To.Y / 100.0, (To.Z - Half) / 100.0,
+		bGround ? TEXT("") : TEXT(" (no ground found there: the floor's height)"));
 }
 
 void AFTExploreDirector::TickOptionalClock(float DeltaSeconds)
@@ -1885,6 +2126,11 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 	}
 	const ftcore::OptionalArena& A = OptionalArenas[OptionalOrder[static_cast<size_t>(OptionalNext)]];
 	const ftcore::EngineStart E = ftcore::planStartToEngine(A.at, A.side);
+	if (bOptionalMarkRun)
+	{
+		TickOptionalMarkRun(Player, DeltaSeconds, A, E);
+		return;
+	}
 	if (!bOptionalPlaced)
 	{
 		// On the arena's floor, facing the way the table gives; the fight begins once the lead has stood there a moment.
@@ -1935,7 +2181,7 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 		UTF8_TO_TCHAR(F.boss.c_str()), UTF8_TO_TCHAR(F.lineup.c_str()));
 	if (ArenaHost)
 	{
-		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.boss), FT::ToFString(F.world), static_cast<float>(A.ring), E.z);
+		ArenaHost->StartOptionalFight(FT::ToFString(F.id), FT::ToFString(F.lineup), FT::ToFString(F.boss), FT::ToFString(F.world), static_cast<float>(A.ring), E.z, FVector2D(E.x, E.y));
 	}
 	else
 	{
@@ -1943,8 +2189,115 @@ void AFTExploreDirector::TickOptionalRun(AFTExploreCharacter& Player, float Delt
 	}
 }
 
+void AFTExploreDirector::TickOptionalMarkRun(AFTExploreCharacter& Player, float DeltaSeconds, const ftcore::OptionalArena& A, const ftcore::EngineStart& E)
+{
+	// Each arena in turn as a player meets it: set at its mark; walk into the ring a while (nothing may begin); set at the
+	// mark again and press Interact (the fight begins in play); after the win, at the mark again, a press begins nothing.
+	const size_t Index = OptionalOrder[static_cast<size_t>(OptionalNext)];
+	OptionalInPlayArena = static_cast<int32>(Index);
+	if (!bOptionalPlaced)
+	{
+		SetBackFromOptional(Player);
+		bOptionalPlaced = true;
+		OptionalWait = kOptionalSettle;
+		OptionalWalkClock = 0.f;
+		return;
+	}
+	const FVector At = Player.GetActorLocation();
+	const double Feet = At.Z - Player.GetSimpleCollisionHalfHeight();
+	if (OptionalMarkPhase == 0)
+	{
+		// Walking into the ring alone begins nothing.
+		OptionalWalkClock += DeltaSeconds;
+		const FVector2D Dir = FVector2D(E.x - At.X, E.y - At.Y).GetSafeNormal();
+		Player.AddMovementInput(FVector(Dir.X, Dir.Y, 0.0), 1.f);
+		if (OptionalWalkClock >= kOptionalWalkInSeconds)
+		{
+			const double In = FVector2D::Distance(FVector2D(E.x, E.y), FVector2D(At.X, At.Y)) / 100.0;
+			UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: walked in %.1f s, to %.1f m of the middle (ring %.1f m), with no press: %s."),
+				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalWalkClock, In, ftcore::optionalMarkRing(A),
+				ArenaHost && ArenaHost->IsFighting() ? TEXT("a fight BEGAN (fault)") : TEXT("nothing began"));
+			OptionalMarkPhase = 1;
+			bOptionalPlaced = false;
+		}
+		return;
+	}
+	// The press is the player's own (TryOptionalInteract, which Interact calls after the doors).
+	if (OptionalMarkPhase == 2)
+	{
+		// After the win: its mark is gone, and a press there begins nothing.
+		const int32 Again = TryOptionalInteract(Player);
+		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: Interact at its mark after the win: %s."),
+			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), Again >= 0 ? TEXT("a fight BEGAN (fault)") : TEXT("no mark, nothing began (beaten)"));
+		if (Again >= 0)
+		{
+			++OptionalFailed; // that fight plays out uncounted (bOptionalFighting stays false), and the run goes on
+		}
+		OptionalMarkPhase = 0;
+		bOptionalPlaced = false;
+		OptionalTry = 0;
+		++OptionalNext;
+		OptionalWait = kOptionalBetween;
+		return;
+	}
+	const int InReach = ftcore::optionalMarkAt(OptionalArenas, OptionalHere, OptionalBeatenHere, At.X, At.Y, Feet);
+	if (InReach != static_cast<int>(Index))
+	{
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s: set at its mark, the lead at (%.2f, %.2f) m, feet %.2f m, finds %s; it is NOT pressed."),
+			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), At.X / 100.0, At.Y / 100.0, Feet / 100.0,
+			InReach < 0 ? TEXT("no mark in reach") : TEXT("another arena's mark"));
+		++OptionalFailed;
+		OptionalMarkPhase = 0;
+		bOptionalPlaced = false;
+		OptionalTry = 0;
+		++OptionalNext;
+		return;
+	}
+	++OptionalTry;
+	bOptionalFighting = true;
+	OptionalClock = 0.f;
+	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: Interact at its mark, try %d of %d."), UTF8_TO_TCHAR(A.fight.c_str()),
+		UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries);
+	if (TryOptionalInteract(Player) != static_cast<int32>(Index))
+	{
+		bOptionalFighting = false;
+		++OptionalFailed;
+		UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: fight %s in arena %s: the press began nothing."), UTF8_TO_TCHAR(A.fight.c_str()),
+			UTF8_TO_TCHAR(A.arena.c_str()));
+		OptionalMarkPhase = 0;
+		bOptionalPlaced = false;
+		OptionalTry = 0;
+		++OptionalNext;
+	}
+}
+
 void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused, bool bBossScripted)
 {
+	if (bOptionalInPlayFighting)
+	{
+		// A fight begun at its mark (TryOptionalInteract).
+		bOptionalInPlayFighting = false;
+		if (OptionalInPlayArena < 0 || static_cast<size_t>(OptionalInPlayArena) >= OptionalArenas.size())
+		{
+			return;
+		}
+		const ftcore::OptionalArena& A = OptionalArenas[static_cast<size_t>(OptionalInPlayArena)];
+		const ftcore::OptionalFight& F = OptionalFights.fights[static_cast<size_t>(A.fightIndex)];
+		const ftcore::OptionalEnd End = ftcore::optionalFightEnd(!bRefused, bBossScripted, bWon);
+		if (End == ftcore::OptionalEnd::Beaten)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: boss %s BEATEN in play; its mark goes and it never begins again."),
+				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), UTF8_TO_TCHAR(F.boss.c_str()));
+			MarkOptionalBeaten(A);
+		}
+		else
+		{
+			bOptionalSetBackDue = true;
+			UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s: boss %s %s in play; the lead is set back at its mark."),
+				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), UTF8_TO_TCHAR(F.boss.c_str()), UTF8_TO_TCHAR(ftcore::optionalEndName(End)));
+		}
+		return;
+	}
 	if (!bOptionalRun || !bOptionalFighting || OptionalNext >= static_cast<int32>(OptionalOrder.size()))
 	{
 		return;
@@ -1960,10 +2313,20 @@ void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused, bool bBoss
 		UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s in arena %s: boss %s BEATEN on try %d (%d of %d on this map)."),
 			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), UTF8_TO_TCHAR(F.boss.c_str()), OptionalTry, OptionalNext + 1,
 			static_cast<int32>(OptionalOrder.size()));
+		if (bOptionalMarkRun)
+		{
+			// In play it is now on the beaten list: its mark goes, and a press there must begin nothing.
+			MarkOptionalBeaten(A);
+			OptionalMarkPhase = 2;
+			bOptionalPlaced = false;
+			return;
+		}
 	}
 	else if (End == ftcore::OptionalEnd::Lost && OptionalTry < kOptionalTries)
 	{
 		// Fought again from the arena floor's middle: the lead comes back where its figure fell, which may be the ring's edge.
+		// In the mark run: set at the mark and pressed again.
+		OptionalMarkPhase = bOptionalMarkRun ? 1 : OptionalMarkPhase;
 		UE_LOG(LogForgottenThird, Warning, TEXT("OptionalFight: fight %s in arena %s lost on try %d of %d; it is fought again."),
 			UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), OptionalTry, kOptionalTries);
 		bOptionalPlaced = false;
@@ -1978,6 +2341,7 @@ void AFTExploreDirector::OptionalFightEnded(bool bWon, bool bRefused, bool bBoss
 	}
 	++OptionalNext;
 	OptionalTry = 0;
+	OptionalMarkPhase = 0;
 	bOptionalPlaced = false;
 }
 
@@ -2328,6 +2692,11 @@ void AFTExploreDirector::Interact()
 		{
 			return;
 		}
+		// Then an optional fight's mark in reach (TickOptionalInPlay shows them).
+		if (Player && TryOptionalInteract(*Player) >= 0)
+		{
+			return;
+		}
 		if (ftcore::demo::fieldStepUsable(bFieldReached, FieldElapsed))
 		{
 			ReturnToStory();
@@ -2656,6 +3025,7 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 				return;
 			}
 		}
+		TickOptionalInPlay(*Player);
 		TickStoryWalk(*Player, DeltaSeconds);
 		return;
 	}

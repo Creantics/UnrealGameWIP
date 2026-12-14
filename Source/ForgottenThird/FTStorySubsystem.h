@@ -114,6 +114,11 @@ public:
 	// Resets the flags and starts at SceneId (empty: the story's start scene).
 	UFUNCTION(BlueprintCallable, Category = "Story")
 	bool StartStory(const FString& SceneId);
+
+	// The optional fights beaten (ids joined by commas, ftcore::optionalMarkBeaten): kept in the save beside the
+	// story, emptied by StartStory.
+	const FString& GetOptionalBeaten() const { return OptionalBeaten; }
+	void SetOptionalBeaten(const FString& List) { OptionalBeaten = List; }
 	UFUNCTION(BlueprintCallable, Category = "Story")
 	bool Advance();
 	UFUNCTION(BlueprintCallable, Category = "Story")
@@ -327,6 +332,7 @@ private:
 
 	TUniquePtr<ftcore::StoryDatabase> Database;
 	TUniquePtr<ftcore::StoryRunner> Runner;
+	FString OptionalBeaten;
 	TArray<FQueuedCue> PendingCues;
 	ftcore::DialogueBacklog Backlog;
 	ftcore::SeenLines Seen;

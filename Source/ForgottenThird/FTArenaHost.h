@@ -48,12 +48,15 @@ public:
 	void StartStepHere();
 	// Begins a field patrol's fight around the lead: `Lineup` is its arena kinds, comma-separated.
 	void StartFieldFight(const FString& Lineup);
-	// Begins an optional fight (row 3.3, ftcore/OptionalFight.h) around the lead, who stands on its arena's floor: `Lineup`
+	// Begins an optional fight (row 3.3, ftcore/OptionalFight.h) on its arena's floor (the run sets the lead there; in play
+	// the lead walked in at its ring's edge): `Lineup`
 	// is its arena kinds, comma-separated; the ring is RingM metres across its middle (0: sized by its foes) and the figures
 	// stand at FloorCm, the arena floor's height (a deck's or a hall's, which the ground under it is not). World: its world's
 	// id, for the zone's look. Boss: its boss script's id, played on the first foe. The director hears how it went
 	// (AFTExploreDirector::OptionalFightEnded).
-	void StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& Boss, const FString& World, float RingM, double FloorCm);
+	// CentreCm: the arena floor's middle (engine cm, across the ground), where the zone stands, wherever the lead is.
+	void StartOptionalFight(const FString& FightId, const FString& Lineup, const FString& Boss, const FString& World, float RingM, double FloorCm,
+		const FVector2D& CentreCm);
 
 	// The arena kinds arena.json names (read on the first ask); null when it can't be read.
 	const std::vector<std::string>* ArenaKinds();
@@ -109,4 +112,5 @@ private:
 	FString OptionalWorld;
 	float OptionalRing = 0.f;
 	double OptionalFloorCm = 0.0;
+	FVector2D OptionalCentreCm = FVector2D::ZeroVector;
 };

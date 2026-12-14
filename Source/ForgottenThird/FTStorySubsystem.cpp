@@ -170,6 +170,7 @@ bool UFTStorySubsystem::StartStory(const FString& SceneId)
 	Party = ftcore::PartyProgress();
 	Licence = ftcore::LicenceRating();
 	LicenceBrief = ftcore::BriefId::Count;
+	OptionalBeaten.Reset(); // a new game: no optional boss beaten
 	if (UFTStoryStateSubsystem* StoryState = GetGameInstance()->GetSubsystem<UFTStoryStateSubsystem>())
 	{
 		StoryState->NewGame(); // the story state starts over with the story

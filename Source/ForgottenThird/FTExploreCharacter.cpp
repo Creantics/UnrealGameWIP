@@ -3465,6 +3465,7 @@ void AFTExploreCharacter::BoardVan(AFTPartyVan* InVan)
 	if (AFTExploreDirector* D = GetDirector())
 	{
 		D->SetPartyHidden(true);
+		D->OnLeadBoarded();
 	}
 	if (APlayerController* PC = Cast<APlayerController>(Controller))
 	{
@@ -3483,6 +3484,8 @@ void AFTExploreCharacter::LeaveVan(const FVector& At, double Yaw)
 	GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 	if (AFTExploreDirector* D = GetDirector())
 	{
+		// Set down at their slots beside the vehicle as at a scene start, then the follow goes on (ftcore::PartyRide).
+		D->OnLeadLeftRide(*this);
 		D->SetPartyHidden(bPartyHiddenBeforeVan);
 	}
 	if (APlayerController* PC = Cast<APlayerController>(Controller))

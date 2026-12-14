@@ -196,6 +196,8 @@ public:
 	// The PartyLooks entry the pawn wears (-1 when PartyLooks is empty), and whether the followers are hidden.
 	int32 GetLeadIndex() const { return LeadIndex; }
 	bool IsPartyHidden() const { return bPartyHidden; }
+	// In a vehicle (BoardVan to LeaveVan): the followers are hidden and not walked (ftcore::PartyRide).
+	bool IsRiding() const { return Van.IsValid(); }
 	// The party screen under the new UI (FT::NewUiEnabled; its explore layer draws it while open) and its rows'
 	// PartyLooks entries (-1: none), found at begin play and after every lead change: the partner is the first other
 	// playable look, the Third the first look the player may not play.

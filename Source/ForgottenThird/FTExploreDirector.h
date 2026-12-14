@@ -58,6 +58,7 @@
 #include "ftcore/LeadWet.h"
 #include "ftcore/OptionalFight.h"
 #include "ftcore/Overworld.h"
+#include "ftcore/PartyRide.h"
 #include "ftcore/PartyTrail.h"
 #include "ftcore/SceneStart.h" // StartFloorCheck
 #include "ftcore/FieldPatrols.h"
@@ -195,6 +196,10 @@ public:
 	// The followers spawned again now, about the lead where it is (AFTExploreCharacter::StartInWater); nothing if they
 	// are not spawned yet (the first tick spawns them). A held party stays held.
 	void RespawnFollowers(AFTExploreCharacter& Player);
+	// The lead got into a vehicle: the ride is counted from here. Out of it: the ride's line, and the followers set down
+	// at their slots beside the lead as at a scene start (ftcore::PartyRide).
+	void OnLeadBoarded();
+	void OnLeadLeftRide(AFTExploreCharacter& Player);
 	void SetPartyHidden(bool bHide);
 	// For a scene played in place: held, the followers stand where they are and nothing here moves them, so the
 	// scene can (AFTPartyFollower::Place walks one to a mark); none hides for being in the camera's way, only while
@@ -429,6 +434,35 @@ private:
 	int32 OptionalTry = 0;             // the attempts at the fight under way, from 1
 	int32 OptionalWon = 0;
 	int32 OptionalFailed = 0;
+	// The two optional tables (fights, and this links folder's arenas), for the run and for play. bForRun: a missing
+	// arenas table is a fault; in play it only means no optional fight starts here.
+	bool LoadOptionalTables(bool bForRun);
+
+	// Optional fights in play (ftcore/OptionalFight.h, In play): in a field step, each unbeaten fight of this map shows a mark
+	// outside its arena's ring; Interact there (after the doors) begins it. Walking into a ring starts nothing. Won, it goes
+	// on the story save's beaten list and its mark goes; lost, the lead is set back at the mark. Off while the story's
+	// autopilot drives the lead, unless -OptionalInPlay.
+	void TickOptionalInPlay(AFTExploreCharacter& Player);
+	int32 TryOptionalInteract(const AFTExploreCharacter& Player); // the arena begun, else -1
+	void MarkOptionalBeaten(const ftcore::OptionalArena& A);
+	void BeginOptionalAt(size_t Arena, const FVector& At, double Feet, const TCHAR* How);
+	void ShowOptionalMarks();
+	void SetBackFromOptional(AFTExploreCharacter& Player);
+	bool bOptionalInPlayLoaded = false;
+	bool bOptionalInPlayOn = false;
+	bool bOptionalInPlayFighting = false;
+	bool bOptionalSetBackDue = false;
+	bool bOptionalHint = false;
+	int32 OptionalInPlayArena = -1;             // into OptionalArenas
+	std::vector<size_t> OptionalHere;           // this map's arenas, indices into OptionalArenas
+	std::string OptionalBeatenHere;             // the story save's beaten list, as loaded and as fights are won
+	TArray<TWeakObjectPtr<AStaticMeshActor>> OptionalMarks;
+	// -OptionalFights -OptionalInPlay: each fight of the run met as a player meets it (TickOptionalMarkRun): a walk into its
+	// ring (nothing begins), Interact at its mark (it begins), and after the win Interact there again (nothing begins).
+	void TickOptionalMarkRun(AFTExploreCharacter& Player, float DeltaSeconds, const ftcore::OptionalArena& A, const ftcore::EngineStart& E);
+	bool bOptionalMarkRun = false;
+	int32 OptionalMarkPhase = 0;                // 0 walk in, 1 press at the mark, 2 press after the win
+	float OptionalWalkClock = 0.f;
 	float OptionalWait = 0.f;          // seconds before the next placing or start
 	float OptionalClock = 0.f;         // seconds of the fight under way
 
@@ -446,6 +480,7 @@ private:
 	ftcore::leadwet::FollowerRoster Roster; // each follower's walk place (ft.PartyWet's slot) and party member, beside Followers
 	ftcore::leadwet::PartyWet PartyWetness; // every member's soak, stored when the followers are cleared
 	ftcore::PartyTrail Trail;
+	ftcore::RideWatch Ride;
 	TArray<ftcore::PartySlot> Slots; // each follower's place: behind, to one side, a beat late
 	uint32 LeadTurns = 0;       // the lead's turns begun, last seen
 	TArray<uint32> TurnCursors; // each follower's place in the trail's turns
