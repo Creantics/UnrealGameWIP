@@ -1939,6 +1939,37 @@ void AFTExploreDirector::TickOptionalInPlay(AFTExploreCharacter& Player)
 		SetBackFromOptional(Player);
 		return;
 	}
+#if !UE_BUILD_SHIPPING
+	// -OptionalPressTest (a test flag, with -OptionalInPlay): at the first field step on a map with an unbeaten mark, the
+	// lead is set at that mark and the player's own Interact is pressed, once in the run: the press goes through the
+	// doors first, then the marks, as a player's does. The fight plays, its end marks it beaten in the story, and the field
+	// step goes on from the mark.
+	static const bool bPressTest = FParse::Param(FCommandLine::Get(), TEXT("OptionalPressTest"));
+	if (bPressTest && !bOptionalPressTested && !Player.IsRiding() && !bPartyHeld)
+	{
+		for (const size_t I : OptionalHere)
+		{
+			if (ftcore::optionalBeaten(OptionalBeatenHere, OptionalArenas[I].fight))
+			{
+				continue;
+			}
+			bOptionalPressTested = true;
+			const ftcore::OptionalArena& A = OptionalArenas[I];
+			OptionalInPlayArena = static_cast<int32>(I);
+			SetBackFromOptional(Player);
+			const bool bWasFighting = ArenaHost->IsFighting();
+			Interact();
+			const bool bBegan = !bWasFighting && ArenaHost->IsFighting() && bOptionalInPlayFighting && OptionalInPlayArena == static_cast<int32>(I);
+			UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: press test: Interact at fight %s's mark in arena %s, in a field step: %s."),
+				UTF8_TO_TCHAR(A.fight.c_str()), UTF8_TO_TCHAR(A.arena.c_str()), bBegan ? TEXT("its fight began") : TEXT("it did NOT begin (fault)"));
+			if (!bBegan)
+			{
+				UE_LOG(LogForgottenThird, Error, TEXT("OptionalFight: press test FAULT: the press at fight %s's mark began nothing."), UTF8_TO_TCHAR(A.fight.c_str()));
+			}
+			return;
+		}
+	}
+#endif
 	// The hint while a mark is in reach, as the shop's.
 	const FVector At = Player.GetActorLocation();
 	const bool bIn = !Player.IsRiding() && !bPartyHeld

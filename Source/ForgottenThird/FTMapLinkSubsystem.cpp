@@ -463,10 +463,11 @@ bool UFTMapLinkSubsystem::PlanPoint(const FString& Map, const FVector& At, doubl
 	return true;
 }
 
-bool UFTMapLinkSubsystem::PlaceFor(const FString& Scene, int32 Beat, int32 Step, FString& OutMap, FVector& OutAt, float& OutYaw, FString& OutWorld)
+bool UFTMapLinkSubsystem::PlaceFor(const FString& Scene, int32 Beat, int32 Step, FString& OutMap, FVector& OutAt, float& OutYaw, FString& OutWorld, float& OutRing)
 {
 	const UFTGameInstance* GI = Cast<UFTGameInstance>(GetGameInstance());
-	const ftcore::MapPlace* Place = GI ? ftcore::mapScenePlace(Table(), FT::ToUtf8(Scene), Beat, Step) : nullptr;
+	const ftcore::MapScenePlace* Row = GI ? ftcore::mapScenePlaceRow(Table(), FT::ToUtf8(Scene), Beat, Step) : nullptr;
+	const ftcore::MapPlace* Place = Row ? &Row->place : nullptr;
 	ftcore::MapInfo Info;
 	if (!Place || !ftcore::mapInfo(Links, GI->GetWorlds(), Place->map, Info) || Info.world < 0)
 	{
@@ -482,6 +483,7 @@ bool UFTMapLinkSubsystem::PlaceFor(const FString& Scene, int32 Beat, int32 Step,
 	OutAt = FVector(E.x, E.y, E.z);
 	OutYaw = static_cast<float>(E.yaw);
 	OutWorld = FT::ToFString(GI->GetWorlds().worlds[static_cast<size_t>(Info.world)].id);
+	OutRing = static_cast<float>(Row->ring);
 	return true;
 }
 
@@ -550,6 +552,7 @@ void UFTMapLinkSubsystem::Hop(int32 LinkIndex, const ftcore::MapPlace& To, const
 	Carry.bHasStart = true;
 	Carry.StartAt = FVector(E.x, E.y, E.z);
 	Carry.StartYaw = static_cast<float>(E.yaw);
+	Carry.StartRing = 0.f; // a door's far side is no places row
 	Carry.World = FT::ToFString(GI->GetWorlds().worlds[static_cast<size_t>(Info.world)].id);
 	GI->LastWorld = Carry.World;
 	Arriving = LinkIndex;

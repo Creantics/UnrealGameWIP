@@ -14,10 +14,12 @@
 //   maps:   map,world,side,station
 //           a map that is not a world's own map (worlds.json `map` or `grey`): its parent world's id, the plan side
 //           (m) a start on it converts with, and the station id when it is a station's lower map.
-//   places: scene,beat,step,map,x,y,z,yaw
+//   places: scene,beat,step,map,x,y,z,yaw  or  scene,beat,step,map,x,y,z,yaw,ring
 //           where a scene (beat and step empty), one gameplay beat of it (beat = the beat's index in the scene, step
 //           empty) or one step of that beat (step = its 0-based index in the beat's plan) starts, in any map; it wins
-//           over worlds.json's start. A step needs its beat.
+//           over worlds.json's start. A step needs its beat. ring (the header names it only when the table has it):
+//           the fight ring in m a room's fit gave the row (kMapPlaceRingMin..kMapPlaceRingMax), empty for a row with
+//           none; a fight placed at a row with a ring plays that ring, centred on the row's point, on the row's floor.
 // Each table: a header line exactly as above, then rows; '#' lines and blank lines skipped; no quoting.
 //
 //   ftcore::MapLinkTable t;
@@ -92,11 +94,15 @@ struct MapLinkMap {
     std::string station; // empty: not a station's map
 };
 
+inline constexpr double kMapPlaceRingMin = 6.0;  // m, the least ring a pinned fight plays
+inline constexpr double kMapPlaceRingMax = 80.0; // m, the most
+
 struct MapScenePlace {
     std::string scene;
     int beat = -1; // -1: the scene's start
     int step = -1; // -1: the beat's (or, with no beat, the scene's) start
     MapPlace place;
+    double ring = 0.0; // m, the ring its room holds (the places table's ring column); 0: none
 };
 
 struct MapLinkTable {
@@ -355,9 +361,26 @@ inline bool importMapLinks(std::string_view linksCsv, std::string_view mapsCsv, 
         k.backIndex = b;
     }
 
-    const bool placesOk = eachRow(placesCsv, "places table", "scene,beat,step,map,x,y,z,yaw",
+    // The ring column is there only when the header names it.
+    constexpr std::string_view kPlacesHead = "scene,beat,step,map,x,y,z,yaw";
+    constexpr std::string_view kPlacesRingHead = "scene,beat,step,map,x,y,z,yaw,ring";
+    bool withRing = false;
+    {
+        std::size_t at = placesCsv.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0;
+        while (at < placesCsv.size()) {
+            std::size_t end = placesCsv.find('\n', at);
+            if (end == std::string_view::npos) end = placesCsv.size();
+            const std::string_view raw = trim(placesCsv.substr(at, end - at));
+            at = end + 1;
+            if (raw.empty() || raw.front() == '#') continue;
+            withRing = raw == kPlacesRingHead;
+            break;
+        }
+    }
+    const std::size_t placeColumns = withRing ? 9 : 8;
+    const bool placesOk = eachRow(placesCsv, "places table", withRing ? kPlacesRingHead : kPlacesHead,
         [&](int, const std::vector<std::string_view>& f) -> std::string {
-            if (f.size() != 8) return "want 8 columns, got " + std::to_string(f.size());
+            if (f.size() != placeColumns) return "want " + std::to_string(placeColumns) + " columns, got " + std::to_string(f.size());
             MapScenePlace p;
             if (!word(f[0])) return "scene '" + std::string(f[0]) + "' is not a scene id";
             p.scene = std::string(f[0]);
@@ -378,6 +401,10 @@ inline bool importMapLinks(std::string_view linksCsv, std::string_view mapsCsv, 
                            (p.step < 0 ? "" : " step " + std::to_string(p.step)) + " given twice";
             const std::string bad = readPlace(f, 3, p.place);
             if (!bad.empty()) return bad;
+            if (withRing && !f[8].empty()) {
+                if (!number(f[8], p.ring) || p.ring < kMapPlaceRingMin || p.ring > kMapPlaceRingMax)
+                    return "ring '" + std::string(f[8]) + "' is not 6 to 80";
+            }
             t.places.push_back(std::move(p));
             return {};
         },
@@ -420,17 +447,22 @@ inline int mapLinkAt(const MapLinkTable& t, std::string_view map, double x, doub
 }
 
 // Where a scene, one gameplay beat of it or one step of that beat starts by the places table: the step's own row, else
-// the beat's, else the scene's; null when the table has none (worlds.json's start, if any, then holds). No allocation.
-inline const MapPlace* mapScenePlace(const MapLinkTable& t, std::string_view scene, int beat, int step) {
-    const MapPlace* beatRow = nullptr;
-    const MapPlace* sceneRow = nullptr;
+// the beat's, else the scene's; null when the table has none (worlds.json's start, if any, then holds). The row (its
+// ring too), or mapScenePlace's its place. No allocation.
+inline const MapScenePlace* mapScenePlaceRow(const MapLinkTable& t, std::string_view scene, int beat, int step) {
+    const MapScenePlace* beatRow = nullptr;
+    const MapScenePlace* sceneRow = nullptr;
     for (const MapScenePlace& p : t.places) {
         if (p.scene != scene) continue;
-        if (p.beat < 0) sceneRow = &p.place;
-        else if (p.beat == beat && p.step < 0) beatRow = &p.place;
-        else if (p.beat == beat && p.step == step && step >= 0) return &p.place;
+        if (p.beat < 0) sceneRow = &p;
+        else if (p.beat == beat && p.step < 0) beatRow = &p;
+        else if (p.beat == beat && p.step == step && step >= 0) return &p;
     }
     return beatRow ? beatRow : sceneRow;
+}
+inline const MapPlace* mapScenePlace(const MapLinkTable& t, std::string_view scene, int beat, int step) {
+    const MapScenePlace* row = mapScenePlaceRow(t, scene, beat, step);
+    return row ? &row->place : nullptr;
 }
 
 // The scene's next place after a step (the where-next marker, row 2.13): of the scene's rows on `map` that come after

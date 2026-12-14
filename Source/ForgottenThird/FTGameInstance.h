@@ -84,6 +84,8 @@ struct FFTStoryCarry
 	bool bHasStart = false;
 	FVector StartAt = FVector::ZeroVector;
 	float StartYaw = 0.f;
+	// The ring its places row's room holds (m; 0: none): a fight there plays it, centred on StartAt, on StartAt's floor.
+	float StartRing = 0.f;
 	bool bAutoPlay = false; // the screen plays itself (a headless hand-off run)
 	// The beat's `lose` param is "never" (a spar): a lost fight counts as won (ftcore::judgeStep). A
 	// screen may keep the lead standing instead; either way the story never retries it.

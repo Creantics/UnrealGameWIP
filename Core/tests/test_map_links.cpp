@@ -309,6 +309,35 @@ TEST_CASE("map links: a bad row is refused with its line and reason") {
     CHECK(t.empty());
 }
 
+TEST_CASE("map links: the places table's ring column is read when its header names it, and old tables read as before") {
+    MapLinkTable t;
+    std::string error;
+    const std::string rh = "# a comment first\nscene,beat,step,map,x,y,z,yaw,ring\n";
+    REQUIRE(importMapLinks("", kMaps, rh + "s01,2,0,Room_A1,1,1,0.5,0,11.5\ns01,3,0,Room_A1,2,2,0,0,\n", twoWorlds(), t, &error));
+    const MapScenePlace* sized = mapScenePlaceRow(t, "s01", 2, 0);
+    REQUIRE(sized);
+    CHECK(sized->ring == doctest::Approx(11.5));
+    CHECK(sized->place.at.z == doctest::Approx(0.5));
+    CHECK(mapScenePlace(t, "s01", 2, 0) == &sized->place);
+    const MapScenePlace* unsized = mapScenePlaceRow(t, "s01", 3, 0);
+    REQUIRE(unsized);
+    CHECK(unsized->ring == doctest::Approx(0.0)); // an empty cell: no ring
+    CHECK(mapScenePlaceRow(t, "s01", 4, 0) == nullptr);
+    // The old 8-column table: every row without a ring.
+    const MapLinkTable old = load();
+    for (const MapScenePlace& p : old.places) CHECK(p.ring == doctest::Approx(0.0));
+    // Refused: a ring under 6 or over 80, one that is not a number, a 9-column row under the old header, an 8-column row
+    // under the new.
+    CHECK_FALSE(importMapLinks("", kMaps, rh + "s01,2,0,Room_A1,1,1,0,0,5.9\n", twoWorlds(), t, &error));
+    CHECK(error.find("ring '5.9' is not 6 to 80") != std::string::npos);
+    CHECK_FALSE(importMapLinks("", kMaps, rh + "s01,2,0,Room_A1,1,1,0,0,80.5\n", twoWorlds(), t, &error));
+    CHECK_FALSE(importMapLinks("", kMaps, rh + "s01,2,0,Room_A1,1,1,0,0,wide\n", twoWorlds(), t, &error));
+    CHECK_FALSE(importMapLinks("", kMaps, "scene,beat,step,map,x,y,z,yaw\ns01,2,0,Room_A1,1,1,0,0,11\n", twoWorlds(), t, &error));
+    CHECK(error.find("want 8 columns, got 9") != std::string::npos);
+    CHECK_FALSE(importMapLinks("", kMaps, rh + "s01,2,0,Room_A1,1,1,0,0\n", twoWorlds(), t, &error));
+    CHECK(error.find("want 9 columns, got 8") != std::string::npos);
+}
+
 TEST_CASE("map links: a step's next place is the scene's next row on the same map") {
     MapLinkTable t;
     const auto row = [&t](const char* scene, int beat, int step, const char* map, double x) {

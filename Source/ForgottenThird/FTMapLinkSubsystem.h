@@ -65,8 +65,9 @@ public:
 	bool HasLinks() { return !Table().empty(); }
 
 	// A scene's, gameplay beat's or step's own place (scene_places.csv: scene,beat,step,...), as the routing needs it: the
-	// map, the engine start, the map's world id. False when the table has none or its map is not built.
-	bool PlaceFor(const FString& Scene, int32 Beat, int32 Step, FString& OutMap, FVector& OutAt, float& OutYaw, FString& OutWorld);
+	// map, the engine start, the map's world id, and the ring its room holds in m (0: none). False when the table has none
+	// or its map is not built.
+	bool PlaceFor(const FString& Scene, int32 Beat, int32 Step, FString& OutMap, FVector& OutAt, float& OutYaw, FString& OutWorld, float& OutRing);
 	// The scene's next place after this step on the map shown (ftcore::mapNextScenePlace), in engine cm: the field step's
 	// goal (row 2.13). False when the scene has no later row on this map.
 	bool NextPlaceFor(const FString& Scene, int32 Beat, int32 Step, FVector& OutAt);

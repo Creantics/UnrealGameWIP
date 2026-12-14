@@ -178,8 +178,15 @@ bool AFTArenaHost::BuildFight(const AFTExploreCharacter& Body, int32 District, c
 		// Named by its fight, sized to its arena (a hall's walls or a square's edge); 0 sizes it by its foes.
 		Spec.id = FT::ToUtf8(OptionalId);
 		Spec.ring = OptionalRing;
-		// On the arena's floor, not about the lead: a lead who walked in stands at the ring's edge.
+		// On the arena's floor, not about the lead: the lead pressed Interact at its mark, near the ring's edge.
 		Spec.at = ftcore::Vec2{static_cast<float>(OptionalCentreCm.X / 100.0), static_cast<float>(OptionalCentreCm.Y / 100.0)};
+	}
+	// A story fight at a places row its room's fit sized (the ring column): that ring, centred on the row's point.
+	const bool bRoomRing = !bFieldFight && !bOptionalFight && Carry && Carry->bHasStart && Carry->StartRing > 0.f;
+	if (bRoomRing)
+	{
+		Spec.ring = Carry->StartRing;
+		Spec.at = ftcore::Vec2{static_cast<float>(Carry->StartAt.X / 100.0), static_cast<float>(Carry->StartAt.Y / 100.0)};
 	}
 
 	// The lead's own kit (its attacks and its blocks), as the arena demo picks it.
@@ -385,8 +392,11 @@ void AFTArenaHost::StartStepHere()
 	}
 	Setup.Table = bTablesLoaded ? &Table : nullptr;
 	Setup.ZoneId = ZoneId;
-	// An optional fight stands on its arena's floor (a deck or a hall over the ground); the others on the ground found under the zone.
-	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm : UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
+	// An optional fight stands on its arena's floor (a deck or a hall over the ground), and a fight at a sized places row on
+	// the row's floor (a room under a roof, where the ground found could be the roof); the others on the ground found under
+	// the zone.
+	const bool bRowFloor = !bFieldFight && !bOptionalFight && Carry && Carry->bHasStart && Carry->StartRing > 0.f;
+	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm : (bRowFloor ? Carry->StartAt.Z : UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre));
 	Setup.ZoneStyle = WorldName == TEXT("solhaven") ? 1 : (WorldName == TEXT("lattice") ? 2 : (WorldName == TEXT("unwritten") ? 3 : 0));
 	const int32 LeadIndex = Body->GetLeadIndex();
 	Setup.Lead = Body->PartyLooks.IsValidIndex(LeadIndex) ? &Body->PartyLooks[LeadIndex] : nullptr;
@@ -423,6 +433,9 @@ void AFTArenaHost::StartStepHere()
 		*UGameplayStatics::GetCurrentLevelName(this, true), District, *FT::ToFString(ZoneId), *Setup.KitId, static_cast<int32>(Setup.Def.enemyCount),
 		Fit.ring.radius, Fit.askedRing, Setup.ZoneZ / 100.0, UFTArenaRunner::PilotName(Setup.bAutoPlay, Setup.bIdle),
 		bFieldFight ? TEXT(", a field patrol's fight") : (bOptionalFight ? TEXT(", an optional fight") : TEXT("")));
+	// Where it stands, for the room checks (engine metres): a fight moved into a room must stand at the room's fitted centre.
+	UE_LOG(LogForgottenThird, Display, TEXT("Arena: its zone's centre at (%.2f, %.2f) m, its floor at %.2f m%s."), Fit.zone.centre.x, Fit.zone.centre.y,
+		Setup.ZoneZ / 100.0, bRowFloor ? TEXT(" (its places row's ring and floor)") : TEXT(""));
 	if (bFieldFight)
 	{
 		// Each kind the patrol puts up, as fought (the run's check that every kind is met).

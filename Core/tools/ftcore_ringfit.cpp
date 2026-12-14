@@ -6,8 +6,11 @@
 // P.csv: place,kind,cx,cy,w,d,yaw   one row per piece (m, degrees); kind floor (its union is the floor) or solid (a wall,
 //        pillar, run or lining the ring may not cover). Pieces are matched to fits by place.
 // F.csv: place,x,y,ring,body        the fight's point (m), the ring it asks (m) and its biggest body radius (m).
-// O.csv: place,asked,least,ring,scale,cx,cy,result   result fits, shrunk or no_fit (ring 0).
-// Both inputs have a header line. Exit 0 when every fight has a ring, 1 when any has none, 2 on an error.
+// O.csv: place,asked,least,ring,scale,cx,cy,result   result fits, shrunk, moved or no_fit (ring 0). moved: the ring fits
+//        only at a centre off the fight's point (cx, cy); the host centres a placed fight on its row's point, so the row's
+//        x, y must move there first (then run again).
+// Both inputs have a header line. Exit 0 when every fight has a ring at its own point, 1 when any is moved or has none,
+// 2 on an error.
 
 #if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
@@ -15,6 +18,7 @@
 
 #include "ftcore/RingFit.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -157,7 +161,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::fprintf(out, "place,asked,least,ring,scale,cx,cy,result\n");
-    int fits = 0, shrunk = 0, none = 0;
+    int fits = 0, shrunk = 0, moved = 0, none = 0;
     std::vector<FitRect> floors, solids;
     for (const Ask& a : asks) {
         floors.clear();
@@ -167,14 +171,17 @@ int main(int argc, char** argv) {
             (p.floor ? floors : solids).push_back(p.rect);
         }
         const RingFit f = fitRingInFootprint(floors, solids, a.x, a.y, a.ring, a.body);
-        std::fprintf(out, "%s,%.2f,%.2f,%.2f,%.3f,%.2f,%.2f,%s\n", a.place.c_str(), a.ring, f.least, f.ring, f.scale, f.cx + 0.0, f.cy + 0.0, ringFitResultName(f.result));
-        if (f.result == RingFitResult::Fits) ++fits;
+        const bool off = f.result != RingFitResult::NoFit && (std::fabs(f.cx - a.x) > 0.01 || std::fabs(f.cy - a.y) > 0.01);
+        std::fprintf(out, "%s,%.2f,%.2f,%.2f,%.3f,%.2f,%.2f,%s\n", a.place.c_str(), a.ring, f.least, f.ring, f.scale, f.cx + 0.0, f.cy + 0.0,
+                     off ? "moved" : ringFitResultName(f.result));
+        if (off) ++moved;
+        else if (f.result == RingFitResult::Fits) ++fits;
         else if (f.result == RingFitResult::Shrunk) ++shrunk;
         else ++none;
         if (floors.empty()) std::fprintf(stderr, "ftcore_ringfit: %s has no floor pieces\n", a.place.c_str());
     }
     if (out != stdout) std::fclose(out);
-    std::printf("ftcore_ringfit: %zu fights: %d fit as asked, %d shrunk, %d with no ring. %s\n", asks.size(), fits, shrunk, none,
-                none == 0 ? "RINGFIT OK" : "RINGFIT FAIL");
-    return none == 0 ? 0 : 1;
+    std::printf("ftcore_ringfit: %zu fights: %d fit as asked, %d shrunk, %d only at a moved centre, %d with no ring. %s\n", asks.size(), fits, shrunk,
+                moved, none, none == 0 && moved == 0 ? "RINGFIT OK" : "RINGFIT FAIL");
+    return none == 0 && moved == 0 ? 0 : 1;
 }

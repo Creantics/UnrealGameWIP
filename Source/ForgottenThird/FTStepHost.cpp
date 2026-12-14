@@ -70,6 +70,7 @@ struct FStepRoute
 	bool bHasStart = false;
 	FVector StartAt = FVector::ZeroVector;
 	float StartYaw = 0.f;
+	float StartRing = 0.f; // the places row's ring (m; 0: none)
 };
 
 // What a step names of its own place: the beat's `world` and `start` params (ftcore::stepPlace).
@@ -126,7 +127,8 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 			FString Map, WorldId;
 			FVector At = FVector::ZeroVector;
 			float Yaw = 0.f;
-			if (Links->PlaceFor(FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), Map, At, Yaw, WorldId)
+			float Ring = 0.f;
+			if (Links->PlaceFor(FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), Map, At, Yaw, WorldId, Ring)
 				&& (Own.World.empty() || WorldId == FT::ToFString(Own.World)))
 			{
 				const int W = Worlds.findWorld(FT::ToUtf8(WorldId));
@@ -137,6 +139,7 @@ EPlaced PlaceInWorld(const UFTGameInstance& GI, std::string_view Scene, uint32 B
 				Route.bHasStart = true;
 				Route.StartAt = At;
 				Route.StartYaw = Yaw;
+				Route.StartRing = Ring;
 				UE_LOG(LogForgottenThird, Display, TEXT("Story: %s beat %d step %d opens at its place on %s."), *FT::ToFString(Scene), static_cast<int32>(Beat), static_cast<int32>(StepIndex), *Map);
 				return EPlaced::Placed;
 			}
@@ -392,6 +395,7 @@ FString FTStep::Prepare(UFTGameInstance& GI, const StoryRunner& Runner, const FS
 	Carry.bHasStart = Route.bHasStart;
 	Carry.StartAt = Route.StartAt;
 	Carry.StartYaw = Route.StartYaw;
+	Carry.StartRing = Route.StartRing;
 	Carry.bAutoPlay = bAutoPlay;
 	ftcore::LossRule Rule = ftcore::LossRule::Retry;
 	const bool bRule = ftcore::lossRuleFromName(Runner.param("lose"), Rule);
