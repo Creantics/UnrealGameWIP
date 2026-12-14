@@ -90,6 +90,14 @@ FTCORE_API bool storyDirectorNeeded(bool stepCarried, bool stepDone, std::string
 // given (-WorldStartAt, -WorldDistrict or -WorldAutoPlay: only these read the world), and the map holds no director of
 // its own. Any other bare launch (a map screen, a standalone arena, a still) stays as it is. No allocation.
 FTCORE_API bool bareMapDirectorNeeded(bool stepLive, int mapWorld, bool worldSwitch, int directorsOnMap);
+// The world a bare map's runtime director plays for, or -1 when it gets none. Two cases spawn one, each only with no live
+// story step and no director of the map's own:
+// - bareMapDirectorNeeded's: a world's map with a world boot switch (`mapWorld`);
+// - an optional-fight sweep (-OptionalFights): the map's world is `mapWorld` when the map is a world's, else `linkWorld`,
+//   the world its row in the links' maps table names (mapInfo; -1 when it has none), so a small arena map gets one too.
+// A live step keeps its own rule (storyDirectorNeeded), so play's door route is unchanged. No allocation.
+FTCORE_API int bareMapDirectorWorld(bool stepLive, int mapWorld, int linkWorld, bool worldSwitch, bool optionalFights,
+                                    int directorsOnMap);
 
 // The story's launch switches, over the game's config when given (so a launch file can point the game at a story folder
 // and its grey maps without editing a settings file):

@@ -98,4 +98,13 @@ bool bareMapDirectorNeeded(bool stepLive, int mapWorld, bool worldSwitch, int di
     return !stepLive && mapWorld >= 0 && worldSwitch && directorsOnMap == 0;
 }
 
+int bareMapDirectorWorld(bool stepLive, int mapWorld, int linkWorld, bool worldSwitch, bool optionalFights,
+                         int directorsOnMap) {
+    if (stepLive || directorsOnMap != 0) return -1;
+    if (bareMapDirectorNeeded(stepLive, mapWorld, worldSwitch, directorsOnMap)) return mapWorld;
+    if (!optionalFights) return -1;
+    if (mapWorld >= 0) return mapWorld;
+    return linkWorld >= 0 ? linkWorld : -1;
+}
+
 } // namespace ftcore

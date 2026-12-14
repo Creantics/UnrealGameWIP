@@ -721,6 +721,27 @@ TEST_CASE("worlds: a bare world map gets a director only for a world boot switch
     CHECK_FALSE(bareMapDirectorNeeded(false, 2, true, 1));  // the map's own director stays the only one
     CHECK_FALSE(bareMapDirectorNeeded(true, 2, true, 0));   // a live story step has its own rule
 }
+TEST_CASE("worlds: a bare map's director world: the boot-switch case as before, and an optional-fight sweep on any linked map") {
+    // bareMapDirectorNeeded's cases, unchanged without -OptionalFights: its world when it spawns, else none.
+    CHECK(bareMapDirectorWorld(false, 2, -1, true, false, 0) == 2);   // a grey world map opened bare with a world start
+    CHECK(bareMapDirectorWorld(false, 2, 2, false, false, 0) == -1);  // no world switch: a map screen, a still
+    CHECK(bareMapDirectorWorld(false, -1, 1, false, false, 0) == -1); // a small arena map opened bare: none, as before
+    CHECK(bareMapDirectorWorld(false, -1, 1, true, false, 0) == -1);  // a switch does not reach a map that is no world's
+    // A live story step: never this rule, with or without -OptionalFights (the door route spawns for the step).
+    CHECK(bareMapDirectorWorld(true, 2, -1, true, false, 0) == -1);
+    CHECK(bareMapDirectorWorld(true, -1, 1, false, true, 0) == -1);
+    CHECK(bareMapDirectorWorld(true, 2, 2, false, true, 0) == -1);
+    // A map with its own director keeps it alone, with or without -OptionalFights.
+    CHECK(bareMapDirectorWorld(false, 2, -1, true, false, 1) == -1);
+    CHECK(bareMapDirectorWorld(false, -1, 1, false, true, 1) == -1);
+    CHECK(bareMapDirectorWorld(false, 2, 2, false, true, 2) == -1);
+    // The new case: -OptionalFights, no live step, no own director.
+    CHECK(bareMapDirectorWorld(false, -1, 1, false, true, 0) == 1);   // a small arena map: the links' maps row's world
+    CHECK(bareMapDirectorWorld(false, 2, 2, false, true, 0) == 2);    // a world's grey map: its own world, no switch needed
+    CHECK(bareMapDirectorWorld(false, 2, 0, false, true, 0) == 2);    // a world's map wins over a links row
+    CHECK(bareMapDirectorWorld(false, 2, -1, true, true, 0) == 2);    // with a world switch too: the same world
+    CHECK(bareMapDirectorWorld(false, -1, -1, false, true, 0) == -1); // a map in no world and no links row: none
+}
 TEST_CASE("worlds: a director spawned on a grey map carries its plan side; on any other map engine metres") {
     WorldTable t;
     WorldSpec a;
