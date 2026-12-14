@@ -56,29 +56,21 @@ inline StartFloor startFloorPick(double startZ, bool hit, double hitZ) {
     return f;
 }
 
-// A field fight stands on the floor the lead stands on when it opens: the set-down's trace, from kStartFloorAbove
-// over the lead's feet to kStartFloorBelow under them, its first hit the floor. With none in reach it takes
-// `groundZ`, the ground found under its zone. Metres. No allocation.
-enum class FieldFloorFrom { LeadFloor, Ground };
-
-struct FieldFightFloor {
-    FieldFloorFrom from = FieldFloorFrom::Ground;
-    double z = 0.0; // the floor the fight's figures stand on
+// A field patrol's catch: where the lead stood when the patrol's fight opened. The fight itself stands on the ground
+// found under its zone; after it the lead goes back to the catch point, on the floor the set-down's trace finds under
+// its feet there (from kStartFloorAbove over them to kStartFloorBelow under them, the first hit), or at the feet's own
+// height when no floor is in reach, so a lead caught on a deck goes back onto the deck. Metres. No allocation.
+struct PatrolCatchFloor {
+    bool found = false; // a floor within the trace's reach under the lead's feet
+    double z = 0.0;     // where the lead's feet go back to
 };
 
-inline FieldFightFloor fieldFightFloorPick(double feetZ, bool hit, double hitZ, double groundZ) {
+inline PatrolCatchFloor patrolCatchFloorPick(double feetZ, bool hit, double hitZ) {
     const StartFloor f = startFloorPick(feetZ, hit, hitZ);
-    FieldFightFloor out;
-    out.from = f.found ? FieldFloorFrom::LeadFloor : FieldFloorFrom::Ground;
-    out.z = f.found ? f.feet : groundZ;
+    PatrolCatchFloor out;
+    out.found = f.found;
+    out.z = f.feet;
     return out;
-}
-
-// After a field fight the lead goes back where its figure stood only when the fight's floor lies under that point
-// (a trace there with the same reach about `floorZ`); otherwise where the fight opened, so a figure that ended past
-// a deck's edge does not drop off it. No allocation.
-inline bool fieldHandBackOnFloor(double floorZ, bool hit, double hitZ) {
-    return startFloorPick(floorZ, hit, hitZ).found;
 }
 
 // The set-down's after-tick check: from the set-down it waits for one movement update of the lead (counted by

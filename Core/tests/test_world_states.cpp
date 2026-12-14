@@ -257,28 +257,27 @@ TEST_CASE("a scene start's set-down: the floor under it within reach, none in re
     CHECK(ftcore::startFloorPick(4.36, true, 4.36).gap == doctest::Approx(0.0));
 }
 
-TEST_CASE("a field fight's floor: the lead's floor in reach, else the ground; the hand-back needs the fight's floor") {
+TEST_CASE("a field patrol's catch floor: the floor in reach under the lead's feet, else the feet's own height") {
     const auto before = ftcore_test::allocStats().count;
-    // A lead on a deck 12 m over the street: the deck under its feet is the fight's floor, not the street.
-    const ftcore::FieldFightFloor deck = ftcore::fieldFightFloorPick(42.02, true, 42.0, 30.0);
-    CHECK(deck.from == ftcore::FieldFloorFrom::LeadFloor);
+    // A lead caught on a deck 12 m over the street: it goes back onto the deck, not the street the fight stood on.
+    const ftcore::PatrolCatchFloor deck = ftcore::patrolCatchFloorPick(42.02, true, 42.0);
+    CHECK(deck.found);
     CHECK(deck.z == doctest::Approx(42.0));
-    // On the street the lead's floor is the street.
-    const ftcore::FieldFightFloor street = ftcore::fieldFightFloorPick(30.0, true, 30.0, 30.0);
-    CHECK(street.from == ftcore::FieldFloorFrom::LeadFloor);
+    // Caught on the street: the street.
+    const ftcore::PatrolCatchFloor street = ftcore::patrolCatchFloorPick(30.0, true, 30.0);
+    CHECK(street.found);
     CHECK(street.z == doctest::Approx(30.0));
-    // No floor in reach under the feet (no hit, or one past the reach): the ground under the zone.
-    const ftcore::FieldFightFloor none = ftcore::fieldFightFloorPick(42.02, false, 0.0, 30.0);
-    CHECK(none.from == ftcore::FieldFloorFrom::Ground);
-    CHECK(none.z == doctest::Approx(30.0));
-    const ftcore::FieldFightFloor far = ftcore::fieldFightFloorPick(42.02, true, 42.02 - ftcore::kStartFloorBelow - 0.01, 30.0);
-    CHECK(far.from == ftcore::FieldFloorFrom::Ground);
-    CHECK(far.z == doctest::Approx(30.0));
-    // The hand-back: on the deck, in; past its edge (the street 12 m under), out; nothing under, out.
-    CHECK(ftcore::fieldHandBackOnFloor(42.0, true, 42.0));
-    CHECK(ftcore::fieldHandBackOnFloor(42.0, true, 42.0 - ftcore::kStartFloorBelow));
-    CHECK_FALSE(ftcore::fieldHandBackOnFloor(42.0, true, 30.0));
-    CHECK_FALSE(ftcore::fieldHandBackOnFloor(42.0, false, 0.0));
+    // The trace's reach both ways is the set-down's: a floor just inside it counts, one just past it does not.
+    CHECK(ftcore::patrolCatchFloorPick(42.0, true, 42.0 - ftcore::kStartFloorBelow).found);
+    CHECK(ftcore::patrolCatchFloorPick(42.0, true, 42.0 + ftcore::kStartFloorAbove).found);
+    // No floor in reach (no hit, the street 12 m under, or one over the reach): the feet's own height.
+    const ftcore::PatrolCatchFloor none = ftcore::patrolCatchFloorPick(42.02, false, 0.0);
+    CHECK_FALSE(none.found);
+    CHECK(none.z == doctest::Approx(42.02));
+    const ftcore::PatrolCatchFloor under = ftcore::patrolCatchFloorPick(42.02, true, 30.0);
+    CHECK_FALSE(under.found);
+    CHECK(under.z == doctest::Approx(42.02));
+    CHECK_FALSE(ftcore::patrolCatchFloorPick(42.0, true, 42.0 + ftcore::kStartFloorAbove + 0.01).found);
     CHECK(ftcore_test::allocStats().count == before);
 }
 TEST_CASE("world states: a hide row hides a piece whose centre is in it, keeps a larger one, and passes the rest") {

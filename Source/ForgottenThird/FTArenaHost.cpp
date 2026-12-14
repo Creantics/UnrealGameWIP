@@ -10,6 +10,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "TimerManager.h"
 #include "UnrealClient.h"
 
 #include "ForgottenThird.h"
@@ -395,14 +396,13 @@ void AFTArenaHost::StartStepHere()
 	Setup.ZoneId = ZoneId;
 	// An optional fight stands on its arena's floor (a deck or a hall over the ground), and a fight at a sized places row on
 	// its room's floor (under a roof, where the ground found could be the roof): the floor the scene-start set-down measured
-	// under the row's point, else the row's own z. A field patrol's fight stands on the floor under the lead's feet as it
-	// opens (a deck, a roof or the street), by the set-down's trace and reach (ftcore::fieldFightFloorPick), and on the
-	// ground under the zone only when no floor is in reach there. The others on the ground found under the zone.
+	// under the row's point, else the row's own z. The others, a field patrol's fight among them, on the ground found under
+	// the zone; a patrol keeps its catch (the lead's point and the floor under its feet, the partners' spots) for the
+	// hand-back.
 	const bool bRowFloor = !bFieldFight && !bOptionalFight && Carry && Carry->bHasStart && Carry->StartRing > 0.f;
 	double MeasuredCm = 0.0;
 	const AFTExploreDirector* SetDown = ExploreDirector.Get();
 	const bool bMeasuredFloor = bRowFloor && SetDown && SetDown->MeasuredStartFloor(Carry->StartAt, MeasuredCm);
-	ftcore::FieldFightFloor FieldFloor;
 	if (bFieldFight)
 	{
 		const FVector At = Body->GetActorLocation();
@@ -416,16 +416,25 @@ void AFTArenaHost::StartStepHere()
 			// The trace began inside something over the feet: from the feet instead, as the set-down does.
 			bHit = World->LineTraceSingleByChannel(Down, FVector(At.X, At.Y, FeetCm), Under, ECC_Visibility, Params) && !Down.bStartPenetrating;
 		}
-		const double GroundCm = UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
-		FieldFloor = ftcore::fieldFightFloorPick(FeetCm / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0, GroundCm / 100.0);
-		bFieldFloorFromLead = FieldFloor.from == ftcore::FieldFloorFrom::LeadFloor;
-		FieldOpenAt = At;
-		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the field fight's floor: %s at %.2f m (the lead's feet at %.2f m; the ground under the zone at %.2f m)."),
-			bFieldFloorFromLead ? TEXT("the lead's floor") : TEXT("the ground under the zone, no floor in reach under the lead"), FieldFloor.z, FeetCm / 100.0,
-			GroundCm / 100.0);
+		CatchFloor = ftcore::patrolCatchFloorPick(FeetCm / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0);
+		CatchAt = At;
+		CatchYaw = Body->GetActorRotation().Yaw;
+		CatchPartners = 0;
+		if (const AFTExploreDirector* Party = ExploreDirector.Get())
+		{
+			for (AFTPartyFollower* Partner : Party->GetFollowers())
+			{
+				if (Partner && CatchPartners < kCatchPartners)
+				{
+					CatchPartner[CatchPartners] = Partner;
+					CatchPartnerAt[CatchPartners] = Partner->GetActorLocation();
+					CatchPartnerRot[CatchPartners] = Partner->GetActorRotation();
+					++CatchPartners;
+				}
+			}
+		}
 	}
 	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm
-		: bFieldFight ? FieldFloor.z * 100.0
 		: bMeasuredFloor ? MeasuredCm
 		: bRowFloor ? Carry->StartAt.Z
 		: UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
@@ -600,23 +609,12 @@ void AFTArenaHost::EndInPlace()
 			const ftcore::Vec2 P = Runner->GetPlayerPosition();
 			At = FVector(P.x * 100.0, P.y * 100.0, Runner->GetZoneZ() + Body->GetSimpleCollisionHalfHeight() + 2.0);
 			Yaw = PC ? static_cast<float>(PC->GetControlRotation().Yaw) : Yaw;
-			if (bFieldFight && World)
+			if (bFieldFight)
 			{
-				// A field fight: back on the fight's floor only where it lies under the figure's end point, else where the fight
-				// opened (ftcore::fieldHandBackOnFloor), so a figure that ended past a deck's edge does not drop off it.
-				const double FloorCm = Runner->GetZoneZ();
-				FHitResult Down;
-				FCollisionQueryParams Params(SCENE_QUERY_STAT(FTFieldHandBack), false, Body);
-				const bool bHit = World->LineTraceSingleByChannel(Down, FVector(At.X, At.Y, FloorCm + ftcore::kStartFloorAbove * 100.0),
-					FVector(At.X, At.Y, FloorCm - ftcore::kStartFloorBelow * 100.0), ECC_Visibility, Params) && !Down.bStartPenetrating;
-				const bool bOnFloor = ftcore::fieldHandBackOnFloor(FloorCm / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0);
-				UE_LOG(LogForgottenThird, Display, TEXT("Arena: the field fight's hand-back: %s (the figure's end (%.2f, %.2f) m, the fight's floor %.2f m, %s)."),
-					bOnFloor ? TEXT("where the figure stood") : TEXT("where the fight opened, no floor of the fight's under the figure's end"), At.X / 100.0,
-					At.Y / 100.0, FloorCm / 100.0, bFieldFloorFromLead ? TEXT("the lead's floor") : TEXT("the ground under the zone"));
-				if (!bOnFloor)
-				{
-					At = FieldOpenAt;
-				}
+				// A field patrol's fight stood on the ground under its zone (inside a building, when that is where the ground
+				// lies): the lead goes back to its catch point, on the floor found under its feet there, facing as it did.
+				At = FVector(CatchAt.X, CatchAt.Y, CatchFloor.z * 100.0 + Body->GetSimpleCollisionHalfHeight() + 2.0);
+				Yaw = CatchYaw;
 			}
 		}
 		Body->SetActorLocationAndRotation(At, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
@@ -641,6 +639,43 @@ void AFTArenaHost::EndInPlace()
 	if (PC && ExploreHUD)
 	{
 		PC->ClientSetHUD(ExploreHUD);
+	}
+	if (bFieldFight && Body)
+	{
+		// The partners go back where each stood at the catch (they were parked on the ground for the fight), before the
+		// party is let go, so the trail starts again from there. One line: the catch floor and where each of the party is put.
+		FString Partners;
+		for (int32 I = 0; I < CatchPartners; ++I)
+		{
+			if (AFTPartyFollower* Partner = CatchPartner[I].Get())
+			{
+				Partner->SetActorLocationAndRotation(CatchPartnerAt[I], CatchPartnerRot[I], false, nullptr, ETeleportType::TeleportPhysics);
+				Partners += FString::Printf(TEXT("; partner %d at (%.2f, %.2f, %.2f) m, its feet at %.2f m"), I, CatchPartnerAt[I].X / 100.0,
+					CatchPartnerAt[I].Y / 100.0, CatchPartnerAt[I].Z / 100.0, (CatchPartnerAt[I].Z - Partner->GetSimpleCollisionHalfHeight()) / 100.0);
+			}
+		}
+		const FVector LeadAt = Body->GetActorLocation();
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's hand-back to its catch: the catch floor %.2f m (%s); the lead at (%.2f, %.2f, %.2f) m, its feet at %.2f m%s."),
+			CatchFloor.z, CatchFloor.found ? TEXT("found under the lead's feet") : TEXT("none in reach: the feet's own height"), LeadAt.X / 100.0, LeadAt.Y / 100.0,
+			LeadAt.Z / 100.0, (LeadAt.Z - Body->GetSimpleCollisionHalfHeight()) / 100.0, CatchPartners > 0 ? *Partners : TEXT("; no partners"));
+		// One frame on, after CharacterMovement has run on the put-back: the lead's movement mode and its floor result.
+		const uint64 PutBackFrame = GFrameCounter;
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, PutBackFrame]()
+		{
+			const AFTExploreCharacter* After = Lead.Get();
+			const UCharacterMovementComponent* AfterMove = After ? After->GetCharacterMovement() : nullptr;
+			if (!AfterMove)
+			{
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's hand-back, a frame on: no lead to read."));
+				return;
+			}
+			const FFindFloorResult& Floor = AfterMove->CurrentFloor;
+			const FVector AfterAt = After->GetActorLocation();
+			UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's hand-back, %llu frame(s) on: the lead's mode %s, at (%.2f, %.2f, %.2f) m, its feet at %.2f m; its floor: blocking hit %d, floor dist %.2f cm, walkable %d, start penetrating %d."),
+				GFrameCounter - PutBackFrame, *AfterMove->GetMovementName(), AfterAt.X / 100.0, AfterAt.Y / 100.0, AfterAt.Z / 100.0,
+				(AfterAt.Z - After->GetSimpleCollisionHalfHeight()) / 100.0, Floor.bBlockingHit ? 1 : 0, Floor.FloorDist, Floor.IsWalkableFloor() ? 1 : 0,
+				Floor.HitResult.bStartPenetrating ? 1 : 0);
+		}));
 	}
 	if (AFTExploreDirector* Explore = ExploreDirector.Get())
 	{

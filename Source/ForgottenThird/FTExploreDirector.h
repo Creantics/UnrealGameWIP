@@ -510,8 +510,6 @@ private:
 	bool bGuardsSpawned = false;
 	bool bFieldReached = false;
 	float FieldElapsed = 0.f;
-	// The autopilot's press at the fallback time (the marker not reached) was said for this step.
-	bool bFallbackPressSaid = false;
 	FString FieldObjective;
 	// The set piece (FindSetPiece): its row, the course laid on the first tick, the play, the vehicle.
 	bool bPiece = false;

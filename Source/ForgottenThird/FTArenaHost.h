@@ -24,6 +24,7 @@
 
 #include "ftcore/ArenaFight.h"
 #include "ftcore/ArenaZone.h"
+#include "ftcore/SceneStart.h"
 
 #include <string>
 
@@ -31,6 +32,7 @@
 
 class AFTExploreCharacter;
 class AFTExploreDirector;
+class AFTPartyFollower;
 class AHUD;
 class UFTArenaRunner;
 
@@ -105,10 +107,16 @@ private:
 	// The fight under way is a field patrol's (StartFieldFight), with this line-up.
 	bool bFieldFight = false;
 	FString FieldLineup;
-	// A field fight's floor came from under the lead's feet (ftcore::fieldFightFloorPick), and where the lead stood when
-	// it opened: the hand-back goes there when the figure's end point has not the fight's floor under it.
-	bool bFieldFloorFromLead = false;
-	FVector FieldOpenAt = FVector::ZeroVector;
+	// A field patrol's catch, kept as its fight opens: the lead's point and facing, the floor under its feet
+	// (ftcore::patrolCatchFloorPick) and where each partner stood. After the fight the party goes back there.
+	FVector CatchAt = FVector::ZeroVector;
+	float CatchYaw = 0.f;
+	ftcore::PatrolCatchFloor CatchFloor;
+	static constexpr int32 kCatchPartners = 4;
+	TWeakObjectPtr<AFTPartyFollower> CatchPartner[kCatchPartners];
+	FVector CatchPartnerAt[kCatchPartners];
+	FRotator CatchPartnerRot[kCatchPartners];
+	int32 CatchPartners = 0;
 	// The fight under way is an optional one (StartOptionalFight), with FieldLineup as its line-up.
 	bool bOptionalFight = false;
 	FString OptionalId;
