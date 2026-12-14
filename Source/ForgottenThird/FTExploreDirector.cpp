@@ -1339,9 +1339,10 @@ int32 AFTExploreDirector::TickGuards(AFTExploreCharacter& Player, float DeltaSec
 
 void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaSeconds)
 {
-	if (bPatrolFighting)
+	if (bPatrolFighting || bOptionalInPlayFighting)
 	{
-		// The patrol's fight plays in place: the walk, its clock and the party wait for it (FieldFightEnded).
+		// The patrol's fight, or an optional fight begun at its mark, plays in place: the walk, its clock and the party wait
+		// for it (FieldFightEnded, OptionalFightEnded).
 		return;
 	}
 	FieldElapsed += DeltaSeconds;
@@ -1945,7 +1946,8 @@ void AFTExploreDirector::TickOptionalInPlay(AFTExploreCharacter& Player)
 	// doors first, then the marks, as a player's does. The fight plays, its end marks it beaten in the story, and the field
 	// step goes on from the mark.
 	static const bool bPressTest = FParse::Param(FCommandLine::Get(), TEXT("OptionalPressTest"));
-	if (bPressTest && !bOptionalPressTested && !Player.IsRiding() && !bPartyHeld)
+	static bool bPressTested = false; // once in the process, whatever map loads after (a director is per map)
+	if (bPressTest && !bPressTested && !Player.IsRiding() && !bPartyHeld)
 	{
 		for (const size_t I : OptionalHere)
 		{
@@ -1953,7 +1955,7 @@ void AFTExploreDirector::TickOptionalInPlay(AFTExploreCharacter& Player)
 			{
 				continue;
 			}
-			bOptionalPressTested = true;
+			bPressTested = true;
 			const ftcore::OptionalArena& A = OptionalArenas[I];
 			OptionalInPlayArena = static_cast<int32>(I);
 			SetBackFromOptional(Player);
@@ -2712,9 +2714,9 @@ void AFTExploreDirector::Interact()
 	}
 	if (bStoryWalk)
 	{
-		if (bPatrolFighting)
+		if (bPatrolFighting || bOptionalInPlayFighting)
 		{
-			return; // the press is the patrol's fight's
+			return; // the press is the fight's (a patrol's, or an optional one begun at its mark)
 		}
 		// A door, stair or platform of the -Links tables in reach (or the open stop list) takes the press first.
 		UFTMapLinkSubsystem* MapLinks = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTMapLinkSubsystem>() : nullptr;

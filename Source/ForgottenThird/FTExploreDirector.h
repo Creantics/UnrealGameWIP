@@ -453,7 +453,6 @@ private:
 	bool bOptionalInPlayFighting = false;
 	bool bOptionalSetBackDue = false;
 	bool bOptionalHint = false;
-	bool bOptionalPressTested = false;          // -OptionalPressTest: its one press is made
 	int32 OptionalInPlayArena = -1;             // into OptionalArenas
 	std::vector<size_t> OptionalHere;           // this map's arenas, indices into OptionalArenas
 	std::string OptionalBeatenHere;             // the story save's beaten list, as loaded and as fights are won
