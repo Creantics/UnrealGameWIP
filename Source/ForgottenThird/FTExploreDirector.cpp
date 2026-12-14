@@ -4263,7 +4263,7 @@ void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
 		FFTStepFollowNote& Note = StepFollowNotes[I];
 		const FVector Them = Follower->GetActorLocation();
 		const double GapCm = FVector::Dist2D(At, Them);
-		const bool bHidden = Follower->IsHidden();
+		const bool bFollowerHidden = Follower->IsHidden();
 		++Note.Frames;
 		if (GapCm > Note.RawMaxCm)
 		{
@@ -4272,13 +4272,13 @@ void AFTExploreDirector::NoteStepWalk(AFTExploreCharacter& Player)
 			Note.RawLead = At;
 			Note.RawFollower = Them;
 			Note.bRawHeld = bPartyHeld;
-			Note.bRawHidden = bHidden;
+			Note.bRawHidden = bFollowerHidden;
 		}
 		if (bPartyHeld)
 		{
 			++Note.SkippedHeld;
 		}
-		else if (bHidden)
+		else if (bFollowerHidden)
 		{
 			++Note.SkippedHidden;
 		}
