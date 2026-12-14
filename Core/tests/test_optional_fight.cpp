@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -322,4 +323,87 @@ TEST_CASE("optional fights: autoplay takes every shipped optional boss through i
     }
     CHECK(bosses == 32);
     MESSAGE("optional bosses ", bosses, "; longest script under autoplay: ", longest, " s; the autopilot held at most ", heldMost, " s, ", heldAll, " s in all");
+}
+
+
+namespace {
+OptionalArena inPlayArena(const char* arena, const char* fight, const char* map, double x, double y, double z, double ring, double yaw = 0.0) {
+    OptionalArena a;
+    a.arena = arena;
+    a.fight = fight;
+    a.map = map;
+    a.at.x = x;
+    a.at.y = y;
+    a.at.z = z;
+    a.at.yaw = yaw;
+    a.side = 1000.0;
+    a.ring = ring;
+    return a;
+}
+double dist2d(const EngineStart& a, const EngineStart& b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
+} // namespace
+
+TEST_CASE("optional fights in play: the beaten list holds each id once, and only whole ids") {
+    std::string list;
+    CHECK_FALSE(optionalBeaten(list, "opt_01"));
+    CHECK(optionalMarkBeaten(list, "opt_01"));
+    CHECK(optionalMarkBeaten(list, "opt_10"));
+    CHECK(list == "opt_01,opt_10");
+    CHECK(optionalBeaten(list, "opt_01"));
+    CHECK(optionalBeaten(list, "opt_10"));
+    CHECK_FALSE(optionalBeaten(list, "opt_1"));   // a part of an id is not the id
+    CHECK_FALSE(optionalBeaten(list, "opt_010"));
+    CHECK_FALSE(optionalBeaten(list, ""));
+    CHECK_FALSE(optionalMarkBeaten(list, "opt_01")); // once
+    CHECK_FALSE(optionalMarkBeaten(list, ""));
+    CHECK_FALSE(optionalMarkBeaten(list, "a,b"));
+    CHECK(list == "opt_01,opt_10");
+}
+
+TEST_CASE("optional fights in play: the mark stands just inside the ring's edge, behind the way the arena faces, facing in") {
+    const OptionalArena a = inPlayArena("BA-A", "opt_a", "Test_Map_One", 100.0, 200.0, 5.0, 10.0);
+    const EngineStart c = planStartToEngine(a.at, a.side);
+    const EngineStart m = optionalMarkPoint(a);
+    CHECK(dist2d(m, c) / 100.0 == doctest::Approx(10.0 - kOptionalMarkInsideM)); // inside the ring, at its edge
+    CHECK(m.z == doctest::Approx(c.z));
+    // Behind the facing: the way from the mark to the middle is the arena's own facing, and the lead faces it.
+    const double toMiddle = std::atan2(c.y - m.y, c.x - m.x) * 180.0 / 3.14159265358979323846;
+    CHECK(std::cos((toMiddle - c.yaw) * 3.14159265358979323846 / 180.0) == doctest::Approx(1.0));
+    CHECK(std::cos((m.yaw - c.yaw) * 3.14159265358979323846 / 180.0) == doctest::Approx(1.0));
+    // Another facing turns the mark with it.
+    const OptionalArena r = inPlayArena("BA-R", "opt_r", "Test_Map_One", 100.0, 200.0, 5.0, 10.0, 90.0);
+    const EngineStart cr = planStartToEngine(r.at, r.side);
+    const EngineStart mr = optionalMarkPoint(r);
+    const double toMiddleR = std::atan2(cr.y - mr.y, cr.x - mr.x) * 180.0 / 3.14159265358979323846;
+    CHECK(std::cos((toMiddleR - cr.yaw) * 3.14159265358979323846 / 180.0) == doctest::Approx(1.0));
+    CHECK(dist2d(mr, cr) / 100.0 == doctest::Approx(10.0 - kOptionalMarkInsideM));
+    // A ring of 0 has its mark by the smallest ring.
+    const OptionalArena z = inPlayArena("BA-Z", "opt_z", "Test_Map_One", 300.0, 200.0, 0.0, 0.0);
+    CHECK(dist2d(optionalMarkPoint(z), planStartToEngine(z.at, z.side)) / 100.0 == doctest::Approx(kOptionalRingMin - kOptionalMarkInsideM));
+}
+
+TEST_CASE("optional fights in play: a mark is in reach only near it, on this map, while its fight is not beaten; inside the ring is not at the mark") {
+    std::vector<OptionalArena> arenas;
+    arenas.push_back(inPlayArena("BA-A", "opt_a", "Test_Map_One", 100.0, 200.0, 5.0, 10.0));
+    arenas.push_back(inPlayArena("BA-B", "opt_b", "Test_Map_Two", 100.0, 200.0, 5.0, 10.0));
+    arenas.push_back(inPlayArena("BA-C", "opt_c", "Test_Map_One", 300.0, 200.0, 0.0, 12.0, 90.0));
+    std::vector<std::size_t> onMap;
+    REQUIRE(optionalArenasOn(arenas, "Test_Map_One", onMap) == 2);
+    const EngineStart ma = optionalMarkPoint(arenas[0]);
+    const EngineStart mc = optionalMarkPoint(arenas[2]);
+    const EngineStart ca = planStartToEngine(arenas[0].at, arenas[0].side);
+
+    CHECK(optionalMarkAt(arenas, onMap, "", ma.x, ma.y, ma.z) == 0);
+    CHECK(optionalMarkAt(arenas, onMap, "", mc.x, mc.y, mc.z) == 2);
+    CHECK(optionalMarkAt(arenas, onMap, "", ma.x + 150.0, ma.y, ma.z) == 0);   // 1.5 m off: in reach
+    CHECK(optionalMarkAt(arenas, onMap, "", ma.x + 250.0, ma.y, ma.z) == -1);  // 2.5 m off: not
+    CHECK(optionalMarkAt(arenas, onMap, "", ma.x, ma.y, ma.z + 250.0) == 0);   // 2.5 m up
+    CHECK(optionalMarkAt(arenas, onMap, "", ma.x, ma.y, ma.z + 400.0) == -1);  // 4 m up
+    CHECK(optionalMarkAt(arenas, onMap, "", ca.x, ca.y, ca.z) == -1);          // the ring's middle: no mark there
+    CHECK(optionalMarkAt(arenas, onMap, "opt_a", ma.x, ma.y, ma.z) == -1);     // beaten: no mark
+    CHECK(optionalMarkAt(arenas, onMap, "opt_c", ma.x, ma.y, ma.z) == 0);      // another's win leaves it
+    std::vector<std::size_t> onTwo;
+    REQUIRE(optionalArenasOn(arenas, "Test_Map_Two", onTwo) == 1);
+    CHECK(optionalMarkAt(arenas, onTwo, "", ma.x, ma.y, ma.z) == 1);           // the other map's arena, same plan point
+    CHECK(optionalMarkAt(arenas, {}, "", ma.x, ma.y, ma.z) == -1);
 }

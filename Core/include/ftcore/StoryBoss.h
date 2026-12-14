@@ -149,6 +149,7 @@ public:
             const bool weak = script_.exposed() || script_.unlocked();
             script_.hit(rules_.damageAllowed(amount), weak, in.t);
         }
+        rules_.blowsLanded(in.blows); // the unhurt rule refused them: seen, with no hp lost
 
         // The script's own clock.
         const BossEvents& ev = script_.update(in.t);

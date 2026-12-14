@@ -289,6 +289,26 @@ else()
     target_compile_options(ftcore_blockgen PRIVATE -fno-exceptions -fno-rtti)
 endif()
 
+# ftcore_ringfit: fits each place fight's ring in its room's floor pieces, for the places table's ring column (offline).
+add_executable(ftcore_ringfit tools/ftcore_ringfit.cpp)
+target_link_libraries(ftcore_ringfit PRIVATE ftcore ftcore_warnings)
+if(MSVC)
+    target_compile_options(ftcore_ringfit PRIVATE /EHs-c- /GR-)
+    target_compile_definitions(ftcore_ringfit PRIVATE _HAS_EXCEPTIONS=0)
+else()
+    target_compile_options(ftcore_ringfit PRIVATE -fno-exceptions -fno-rtti)
+endif()
+
+# ftcore_placeclass: the places verdict, each places row classed by what its steps do with it (offline).
+add_executable(ftcore_placeclass tools/ftcore_placeclass.cpp)
+target_link_libraries(ftcore_placeclass PRIVATE ftcore ftcore_warnings)
+if(MSVC)
+    target_compile_options(ftcore_placeclass PRIVATE /EHs-c- /GR-)
+    target_compile_definitions(ftcore_placeclass PRIVATE _HAS_EXCEPTIONS=0)
+else()
+    target_compile_options(ftcore_placeclass PRIVATE -fno-exceptions -fno-rtti)
+endif()
+
 # ftcore_pocketcheck: finds stuck pockets on a box table and its height field, before and after the plinths (offline).
 add_executable(ftcore_pocketcheck tools/ftcore_pocketcheck.cpp)
 target_link_libraries(ftcore_pocketcheck PRIVATE ftcore ftcore_warnings)
@@ -544,6 +564,9 @@ if(FTCORE_BUILD_TESTS)
         tests/test_mini.cpp
         tests/test_music_loop.cpp
         tests/test_party_trail.cpp
+        tests/test_party_ride.cpp
+        tests/test_ring_fit.cpp
+        tests/test_place_class.cpp
         tests/test_party_shore.cpp
         tests/test_crowd.cpp
         tests/test_crowd_v2.cpp

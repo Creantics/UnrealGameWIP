@@ -120,6 +120,13 @@ public:
         return 0;
     }
 
+    // Blows that landed on the boss's body while Unhurt stands are blows it refused, and the rule is seen. The arena's
+    // hp floor holds the boss at its full hp while the rule stands, so no hp is lost for damageAllowed to refuse: the
+    // blows themselves tell. Nothing once the clock has lifted the rule, nor for a boss without it.
+    void blowsLanded(int blows) {
+        if (blows > 0 && has(BossRule::Unhurt) && !survived_) mark(BossRule::Unhurt);
+    }
+
     // Time passes (dt seconds; a bad dt is no time). True on the one tick the SurvivalClock runs out: the party lasted.
     bool tickClock(float dt) {
         if (!(dt > 0.0f) || !std::isfinite(dt)) return false;

@@ -431,6 +431,58 @@ TEST_CASE("story boss: an unhurt boss holds its whole hp until its clock runs ou
     CHECK(run.tick(in).hpFloor == 0);
 }
 
+TEST_CASE("story boss: an unhurt boss whose floor holds its hp sees the rule at the first blow that lands") {
+    const BossScriptDef def = storyDef(R"J(, "rules": {"unhurt": true, "survivalSeconds": 20})J");
+    StoryBossRun run;
+    REQUIRE(run.reset(def, 0.0, 400));
+    StoryBossTick in;
+    in.bossHp = 400; // the floor holds it: no hp is ever lost
+    int unhurtLines = 0;
+    for (int i = 0; i < 100; ++i) { // two seconds with no blow: not seen
+        in.t = i * 0.02;
+        if ((run.tick(in).newlySeen & bossRuleBit(BossRule::Unhurt)) != 0) ++unhurtLines;
+    }
+    CHECK(unhurtLines == 0);
+    CHECK_FALSE(run.rules().seen(BossRule::Unhurt));
+    for (int i = 100; i < 200; ++i) { // a blow every tenth tick: seen once, at the first
+        in.t = i * 0.02;
+        in.blows = i % 10 == 0 ? 1 : 0;
+        const StoryBossOut& o = run.tick(in);
+        if ((o.newlySeen & bossRuleBit(BossRule::Unhurt)) != 0) {
+            ++unhurtLines;
+            CHECK(i == 100);
+        }
+        CHECK(o.hpFloor == 400);
+    }
+    CHECK(unhurtLines == 1);
+    CHECK(run.rules().seen(BossRule::Unhurt));
+
+    // Blows after the clock has lifted the rule are not refusals: a run with none before then never sees it.
+    StoryBossRun late;
+    REQUIRE(late.reset(def, 0.0, 400));
+    StoryBossTick quiet;
+    quiet.bossHp = 400;
+    for (int i = 0; i <= 1010 && !late.rules().survived(); ++i) {
+        quiet.t = i * 0.02;
+        late.tick(quiet);
+    }
+    REQUIRE(late.rules().survived());
+    quiet.t += 0.02;
+    quiet.blows = 3;
+    CHECK((late.tick(quiet).newlySeen & bossRuleBit(BossRule::Unhurt)) == 0);
+    CHECK_FALSE(late.rules().seen(BossRule::Unhurt));
+
+    // A boss without the rule never sees it, blows or not.
+    const BossScriptDef plainDef = storyDef(R"J(, "rules": {"survivalSeconds": 20})J");
+    StoryBossRun plain;
+    REQUIRE(plain.reset(plainDef, 0.0, 400));
+    StoryBossTick hit;
+    hit.bossHp = 400;
+    hit.blows = 2;
+    hit.t = 0.5;
+    CHECK((plain.tick(hit).newlySeen & bossRuleBit(BossRule::Unhurt)) == 0);
+}
+
 TEST_CASE("story boss: a boss on a clock that is not unhurt is over when its clock runs out") {
     const BossScriptDef def = storyDef(R"J(, "rules": {"survivalSeconds": 20})J");
     StoryBossRun run;

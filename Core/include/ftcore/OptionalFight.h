@@ -34,6 +34,7 @@
 #include "ftcore/SceneStart.h"
 #include "ftcore/WorldLayout.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -238,6 +239,75 @@ inline std::size_t optionalArenasOn(const std::vector<OptionalArena>& arenas, st
     for (std::size_t i = 0; i < arenas.size(); ++i)
         if (arenas[i].map == map) out.push_back(i);
     return out.size();
+}
+
+// ---- In play ----
+// A player starts an optional fight at its mark: a point just inside the arena's ring at its edge (kOptionalMarkInsideM in,
+// behind the way the arena faces, so it stands on the arena's own floor whenever the ring does), shown only while the fight
+// is not beaten, used with the door feature's Interact. Walking into a ring starts nothing. Won, the fight goes on the
+// beaten list (kept in the save) and its mark is gone for good; lost, the lead is set back at the mark. The story's
+// autopilot never uses a mark.
+inline constexpr double kOptionalMarkInsideM = 1.0; // the mark stands this far inside the ring's edge
+inline constexpr double kOptionalMarkReach = 2.0;   // m across, as a door's reach
+inline constexpr double kOptionalMarkRise = 3.0;    // m up or down from the arena floor's height
+
+// The ring the mark is set by, m: the table's, else the smallest a fight is given.
+inline double optionalMarkRing(const OptionalArena& a) { return a.ring > 0.0 ? a.ring : kOptionalRingMin; }
+
+// The beaten list: fight ids joined by commas, in the order beaten (the save keeps it as text).
+inline bool optionalBeaten(std::string_view list, std::string_view id) {
+    if (id.empty()) return false;
+    std::size_t from = 0;
+    while (from <= list.size()) {
+        std::size_t to = list.find(',', from);
+        if (to == std::string_view::npos) to = list.size();
+        if (list.substr(from, to - from) == id) return true;
+        from = to + 1;
+    }
+    return false;
+}
+
+// Adds `id` to the list; false (the list untouched) for an id already there or one a list can't hold (empty, or with a
+// comma). Allocates when the list grows: once per boss beaten.
+inline bool optionalMarkBeaten(std::string& list, std::string_view id) {
+    if (id.empty() || id.find(',') != std::string_view::npos || optionalBeaten(list, id)) return false;
+    if (!list.empty()) list.push_back(',');
+    list.append(id);
+    return true;
+}
+
+// The arena's mark (engine cm; z the arena floor's height; yaw facing the floor's middle): kOptionalMarkInsideM inside its
+// ring's edge, behind the way the arena faces.
+inline EngineStart optionalMarkPoint(const OptionalArena& a) {
+    const EngineStart c = planStartToEngine(a.at, a.side);
+    const double back = (c.yaw + 180.0) * 3.14159265358979323846 / 180.0;
+    const double out = (optionalMarkRing(a) - kOptionalMarkInsideM) * 100.0;
+    EngineStart m;
+    m.x = c.x + std::cos(back) * out;
+    m.y = c.y + std::sin(back) * out;
+    m.z = c.z;
+    m.yaw = c.yaw;
+    return m;
+}
+
+// The arena whose mark is in reach of the lead (engine cm): an index into `arenas` from `onMap` (optionalArenasOn), its
+// fight not on `beaten`, within kOptionalMarkReach across and kOptionalMarkRise up or down of its mark; the nearest such,
+// else -1. No allocation.
+inline int optionalMarkAt(const std::vector<OptionalArena>& arenas, const std::vector<std::size_t>& onMap, std::string_view beaten,
+                          double xCm, double yCm, double zCm) {
+    int best = -1;
+    double bestD = 0.0;
+    for (const std::size_t i : onMap) {
+        if (i >= arenas.size()) continue;
+        const OptionalArena& a = arenas[i];
+        if (optionalBeaten(beaten, a.fight)) continue;
+        const EngineStart m = optionalMarkPoint(a);
+        const double d = std::hypot(xCm - m.x, yCm - m.y) / 100.0;
+        if (d > kOptionalMarkReach || std::fabs(zCm - m.z) / 100.0 > kOptionalMarkRise || (best >= 0 && d >= bestD)) continue;
+        best = static_cast<int>(i);
+        bestD = d;
+    }
+    return best;
 }
 
 } // namespace ftcore
