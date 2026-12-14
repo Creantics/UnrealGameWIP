@@ -611,6 +611,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	}
 	FieldElapsed = 0.f;
 	bFieldReached = false;
+	bFallbackPressSaid = false;
 	StepLeadWalkedCm = 0.0;
 	StepFollowMaxCm = 0.0;
 	StepFollowFrames = 0;
@@ -1374,6 +1375,22 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	}
 	if (bFieldReached)
 	{
+		Interact();
+		return;
+	}
+	if (ftcore::demo::fieldPressIsFallback(bFieldReached, FieldElapsed))
+	{
+		// As a player could, once the fallback time has passed: the step ends with the marker not reached. Said as an error,
+		// so the run's judge still counts it (the walk's own lines stay as they were).
+		if (!bFallbackPressSaid)
+		{
+			bFallbackPressSaid = true;
+			const UFTGameInstance* PressGI = GetGameInstance<UFTGameInstance>();
+			UE_LOG(LogForgottenThird, Error, TEXT("ExploreDemo: the autopilot pressed at the fallback (%.0f s) at %s beat %d step %d after %.1f s: the goal at (%.1f, %.1f) m NOT reached, %.1f m away across."),
+				ftcore::demo::kFieldFallbackSeconds, PressGI ? *PressGI->StoryCarry.Scene : TEXT("?"), PressGI ? PressGI->StoryCarry.Beat : -1,
+				PressGI ? PressGI->StoryCarry.Step : -1, FieldElapsed, FieldGoal.x, FieldGoal.y,
+				FMath::Sqrt((FieldGoal.x - Pos.x) * (FieldGoal.x - Pos.x) + (FieldGoal.y - Pos.y) * (FieldGoal.y - Pos.y)));
+		}
 		Interact();
 		return;
 	}

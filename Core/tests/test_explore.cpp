@@ -201,3 +201,13 @@ TEST_CASE("field step: use needs the marker in reach and facing, or the fallback
     CHECK(demo::fieldStepUsable(false, demo::kFieldFallbackSeconds));
     CHECK(demo::fieldStepUsable(true, 0.f));
 }
+
+TEST_CASE("field step: the autopilot presses when a player could; a press with the marker not in reach is the fallback's") {
+    CHECK(demo::fieldPilotPresses(true, 0.f));
+    CHECK_FALSE(demo::fieldPilotPresses(false, demo::kFieldFallbackSeconds - 1.f));
+    CHECK(demo::fieldPilotPresses(false, demo::kFieldFallbackSeconds));
+    CHECK_FALSE(demo::fieldPressIsFallback(true, 0.f));
+    CHECK_FALSE(demo::fieldPressIsFallback(true, demo::kFieldFallbackSeconds + 5.f));
+    CHECK_FALSE(demo::fieldPressIsFallback(false, demo::kFieldFallbackSeconds - 1.f));
+    CHECK(demo::fieldPressIsFallback(false, demo::kFieldFallbackSeconds));
+}

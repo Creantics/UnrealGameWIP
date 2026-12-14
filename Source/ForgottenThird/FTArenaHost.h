@@ -105,6 +105,10 @@ private:
 	// The fight under way is a field patrol's (StartFieldFight), with this line-up.
 	bool bFieldFight = false;
 	FString FieldLineup;
+	// A field fight's floor came from under the lead's feet (ftcore::fieldFightFloorPick), and where the lead stood when
+	// it opened: the hand-back goes there when the figure's end point has not the fight's floor under it.
+	bool bFieldFloorFromLead = false;
+	FVector FieldOpenAt = FVector::ZeroVector;
 	// The fight under way is an optional one (StartOptionalFight), with FieldLineup as its line-up.
 	bool bOptionalFight = false;
 	FString OptionalId;

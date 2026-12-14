@@ -24,6 +24,7 @@
 #include "FTText.h"
 
 #include "ftcore/ArenaLineup.h"
+#include "ftcore/SceneStart.h"
 #include "ftcore/WorldLayout.h"
 
 #include <cmath>
@@ -394,12 +395,37 @@ void AFTArenaHost::StartStepHere()
 	Setup.ZoneId = ZoneId;
 	// An optional fight stands on its arena's floor (a deck or a hall over the ground), and a fight at a sized places row on
 	// its room's floor (under a roof, where the ground found could be the roof): the floor the scene-start set-down measured
-	// under the row's point, else the row's own z; the others on the ground found under the zone.
+	// under the row's point, else the row's own z. A field patrol's fight stands on the floor under the lead's feet as it
+	// opens (a deck, a roof or the street), by the set-down's trace and reach (ftcore::fieldFightFloorPick), and on the
+	// ground under the zone only when no floor is in reach there. The others on the ground found under the zone.
 	const bool bRowFloor = !bFieldFight && !bOptionalFight && Carry && Carry->bHasStart && Carry->StartRing > 0.f;
 	double MeasuredCm = 0.0;
 	const AFTExploreDirector* SetDown = ExploreDirector.Get();
 	const bool bMeasuredFloor = bRowFloor && SetDown && SetDown->MeasuredStartFloor(Carry->StartAt, MeasuredCm);
+	ftcore::FieldFightFloor FieldFloor;
+	if (bFieldFight)
+	{
+		const FVector At = Body->GetActorLocation();
+		const double FeetCm = At.Z - Body->GetSimpleCollisionHalfHeight();
+		const FVector Under(At.X, At.Y, FeetCm - ftcore::kStartFloorBelow * 100.0);
+		FHitResult Down;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(FTFieldFightFloor), false, Body);
+		bool bHit = World->LineTraceSingleByChannel(Down, FVector(At.X, At.Y, FeetCm + ftcore::kStartFloorAbove * 100.0), Under, ECC_Visibility, Params);
+		if (bHit && Down.bStartPenetrating)
+		{
+			// The trace began inside something over the feet: from the feet instead, as the set-down does.
+			bHit = World->LineTraceSingleByChannel(Down, FVector(At.X, At.Y, FeetCm), Under, ECC_Visibility, Params) && !Down.bStartPenetrating;
+		}
+		const double GroundCm = UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
+		FieldFloor = ftcore::fieldFightFloorPick(FeetCm / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0, GroundCm / 100.0);
+		bFieldFloorFromLead = FieldFloor.from == ftcore::FieldFloorFrom::LeadFloor;
+		FieldOpenAt = At;
+		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the field fight's floor: %s at %.2f m (the lead's feet at %.2f m; the ground under the zone at %.2f m)."),
+			bFieldFloorFromLead ? TEXT("the lead's floor") : TEXT("the ground under the zone, no floor in reach under the lead"), FieldFloor.z, FeetCm / 100.0,
+			GroundCm / 100.0);
+	}
 	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm
+		: bFieldFight ? FieldFloor.z * 100.0
 		: bMeasuredFloor ? MeasuredCm
 		: bRowFloor ? Carry->StartAt.Z
 		: UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
@@ -574,6 +600,24 @@ void AFTArenaHost::EndInPlace()
 			const ftcore::Vec2 P = Runner->GetPlayerPosition();
 			At = FVector(P.x * 100.0, P.y * 100.0, Runner->GetZoneZ() + Body->GetSimpleCollisionHalfHeight() + 2.0);
 			Yaw = PC ? static_cast<float>(PC->GetControlRotation().Yaw) : Yaw;
+			if (bFieldFight && World)
+			{
+				// A field fight: back on the fight's floor only where it lies under the figure's end point, else where the fight
+				// opened (ftcore::fieldHandBackOnFloor), so a figure that ended past a deck's edge does not drop off it.
+				const double FloorCm = Runner->GetZoneZ();
+				FHitResult Down;
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(FTFieldHandBack), false, Body);
+				const bool bHit = World->LineTraceSingleByChannel(Down, FVector(At.X, At.Y, FloorCm + ftcore::kStartFloorAbove * 100.0),
+					FVector(At.X, At.Y, FloorCm - ftcore::kStartFloorBelow * 100.0), ECC_Visibility, Params) && !Down.bStartPenetrating;
+				const bool bOnFloor = ftcore::fieldHandBackOnFloor(FloorCm / 100.0, bHit, bHit ? Down.ImpactPoint.Z / 100.0 : 0.0);
+				UE_LOG(LogForgottenThird, Display, TEXT("Arena: the field fight's hand-back: %s (the figure's end (%.2f, %.2f) m, the fight's floor %.2f m, %s)."),
+					bOnFloor ? TEXT("where the figure stood") : TEXT("where the fight opened, no floor of the fight's under the figure's end"), At.X / 100.0,
+					At.Y / 100.0, FloorCm / 100.0, bFieldFloorFromLead ? TEXT("the lead's floor") : TEXT("the ground under the zone"));
+				if (!bOnFloor)
+				{
+					At = FieldOpenAt;
+				}
+			}
 		}
 		Body->SetActorLocationAndRotation(At, FRotator(0.f, Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 		Body->SetActorHiddenInGame(false);

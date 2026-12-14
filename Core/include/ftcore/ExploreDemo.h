@@ -207,6 +207,15 @@ inline bool fieldStepUsable(bool reached, float elapsedSeconds) {
     return reached || elapsedSeconds >= kFieldFallbackSeconds;
 }
 
+// The autopilot presses Use when a player could (fieldStepUsable). A press with the marker not in reach is the
+// fallback's: the step ends, and the caller says so as an error, so a run that never reached its goal still fails.
+inline bool fieldPilotPresses(bool reached, float elapsedSeconds) {
+    return fieldStepUsable(reached, elapsedSeconds);
+}
+inline bool fieldPressIsFallback(bool reached, float elapsedSeconds) {
+    return !reached && fieldStepUsable(reached, elapsedSeconds);
+}
+
 // One pilot step toward the marker; true once it is in reach (the caller then uses it).
 inline bool fieldPilotStep(Vec2& pos, Vec2& facing, Vec2 goal, float speed, float dt) {
     const float dx = goal.x - pos.x;

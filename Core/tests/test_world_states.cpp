@@ -256,6 +256,31 @@ TEST_CASE("a scene start's set-down: the floor under it within reach, none in re
     // On the floor: gap 0.
     CHECK(ftcore::startFloorPick(4.36, true, 4.36).gap == doctest::Approx(0.0));
 }
+
+TEST_CASE("a field fight's floor: the lead's floor in reach, else the ground; the hand-back needs the fight's floor") {
+    const auto before = ftcore_test::allocStats().count;
+    // A lead on a deck 12 m over the street: the deck under its feet is the fight's floor, not the street.
+    const ftcore::FieldFightFloor deck = ftcore::fieldFightFloorPick(42.02, true, 42.0, 30.0);
+    CHECK(deck.from == ftcore::FieldFloorFrom::LeadFloor);
+    CHECK(deck.z == doctest::Approx(42.0));
+    // On the street the lead's floor is the street.
+    const ftcore::FieldFightFloor street = ftcore::fieldFightFloorPick(30.0, true, 30.0, 30.0);
+    CHECK(street.from == ftcore::FieldFloorFrom::LeadFloor);
+    CHECK(street.z == doctest::Approx(30.0));
+    // No floor in reach under the feet (no hit, or one past the reach): the ground under the zone.
+    const ftcore::FieldFightFloor none = ftcore::fieldFightFloorPick(42.02, false, 0.0, 30.0);
+    CHECK(none.from == ftcore::FieldFloorFrom::Ground);
+    CHECK(none.z == doctest::Approx(30.0));
+    const ftcore::FieldFightFloor far = ftcore::fieldFightFloorPick(42.02, true, 42.02 - ftcore::kStartFloorBelow - 0.01, 30.0);
+    CHECK(far.from == ftcore::FieldFloorFrom::Ground);
+    CHECK(far.z == doctest::Approx(30.0));
+    // The hand-back: on the deck, in; past its edge (the street 12 m under), out; nothing under, out.
+    CHECK(ftcore::fieldHandBackOnFloor(42.0, true, 42.0));
+    CHECK(ftcore::fieldHandBackOnFloor(42.0, true, 42.0 - ftcore::kStartFloorBelow));
+    CHECK_FALSE(ftcore::fieldHandBackOnFloor(42.0, true, 30.0));
+    CHECK_FALSE(ftcore::fieldHandBackOnFloor(42.0, false, 0.0));
+    CHECK(ftcore_test::allocStats().count == before);
+}
 TEST_CASE("world states: a hide row hides a piece whose centre is in it, keeps a larger one, and passes the rest") {
     // A 4 x 4 x 6 m volume, as a ruin's hide row; pieces as cm centres and their largest half-extent.
     const double size[3] = {4.0, 4.0, 6.0};
