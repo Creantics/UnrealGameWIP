@@ -393,10 +393,16 @@ void AFTArenaHost::StartStepHere()
 	Setup.Table = bTablesLoaded ? &Table : nullptr;
 	Setup.ZoneId = ZoneId;
 	// An optional fight stands on its arena's floor (a deck or a hall over the ground), and a fight at a sized places row on
-	// the row's floor (a room under a roof, where the ground found could be the roof); the others on the ground found under
-	// the zone.
+	// its room's floor (under a roof, where the ground found could be the roof): the floor the scene-start set-down measured
+	// under the row's point, else the row's own z; the others on the ground found under the zone.
 	const bool bRowFloor = !bFieldFight && !bOptionalFight && Carry && Carry->bHasStart && Carry->StartRing > 0.f;
-	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm : (bRowFloor ? Carry->StartAt.Z : UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre));
+	double MeasuredCm = 0.0;
+	const AFTExploreDirector* SetDown = ExploreDirector.Get();
+	const bool bMeasuredFloor = bRowFloor && SetDown && SetDown->MeasuredStartFloor(Carry->StartAt, MeasuredCm);
+	Setup.ZoneZ = bOptionalFight ? OptionalFloorCm
+		: bMeasuredFloor ? MeasuredCm
+		: bRowFloor ? Carry->StartAt.Z
+		: UFTArenaRunner::SampleGround(World, Setup.Fit.zone.centre);
 	Setup.ZoneStyle = WorldName == TEXT("solhaven") ? 1 : (WorldName == TEXT("lattice") ? 2 : (WorldName == TEXT("unwritten") ? 3 : 0));
 	const int32 LeadIndex = Body->GetLeadIndex();
 	Setup.Lead = Body->PartyLooks.IsValidIndex(LeadIndex) ? &Body->PartyLooks[LeadIndex] : nullptr;
@@ -435,7 +441,9 @@ void AFTArenaHost::StartStepHere()
 		bFieldFight ? TEXT(", a field patrol's fight") : (bOptionalFight ? TEXT(", an optional fight") : TEXT("")));
 	// Where it stands, for the room checks (engine metres): a fight moved into a room must stand at the room's fitted centre.
 	UE_LOG(LogForgottenThird, Display, TEXT("Arena: its zone's centre at (%.2f, %.2f) m, its floor at %.2f m%s."), Fit.zone.centre.x, Fit.zone.centre.y,
-		Setup.ZoneZ / 100.0, bRowFloor ? TEXT(" (its places row's ring and floor)") : TEXT(""));
+		Setup.ZoneZ / 100.0,
+		bMeasuredFloor ? TEXT(" (its places row's ring, the floor the set-down measured)")
+		: bRowFloor ? TEXT(" (its places row's ring and floor)") : TEXT(""));
 	if (bFieldFight)
 	{
 		// Each kind the patrol puts up, as fought (the run's check that every kind is met).

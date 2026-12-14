@@ -67,6 +67,25 @@ TEST_CASE("ring fit: abutting floor pieces join with no seam; a gap between them
     CHECK_FALSE(ringFitsAt(turned, {}, 0.0, 0.0, 9.5));
 }
 
+TEST_CASE("ring fit: a 0.5 m gap in the floor is found however big the ring") {
+    // Two floors 80 m across with a 0.5 m strip between them, 10 m north of the point: every circle over 10 m crosses it.
+    const std::vector<FitRect> floors{rect(0.0, -15.0, 80.0, 50.0), rect(0.0, 25.25, 80.0, 29.5)};
+    const std::vector<FitRect> none;
+    CHECK_FALSE(ringFitsAt(floors, none, 0.0, 0.0, 20.0));
+    CHECK_FALSE(ringFitsAt(floors, none, 0.0, 0.0, 28.9));
+    CHECK_FALSE(ringFitsAt(floors, none, 0.0, 0.0, 10.0)); // 10.6 with the margin: over the gap's near edge
+    CHECK(ringFitsAt(floors, none, 0.0, 0.0, 9.3));        // 9.9: short of it
+    // A 0.5 m square hole inside an unbroken floor, 7 m out on a diagonal.
+    std::vector<FitRect> holed;
+    holed.push_back(rect(0.0, -20.0, 60.0, 39.0 + 0.0));     // y -39.5 .. -0.5
+    holed.push_back(rect(0.0, 20.0, 60.0, 39.0 + 0.0));      // y 0.5 .. 39.5
+    holed.push_back(rect(-15.125, 0.0, 29.75, 1.0));         // x -30 .. -0.25 across the strip
+    holed.push_back(rect(15.125, 0.0, 29.75, 1.0));          // x 0.25 .. 30
+    // The hole is x -0.25 .. 0.25, y -0.5 .. 0.5 at (0, 0); a ring centred 7 m off it must find it.
+    CHECK_FALSE(ringFitsAt(holed, none, 5.0, 5.0, 12.0));
+    CHECK(ringFitsAt(holed, none, 20.0, 20.0, 6.0));          // well away from the hole
+}
+
 TEST_CASE("ring fit: a solid inside the floor keeps the ring off it, by the margin") {
     const std::vector<FitRect> floor{rect(0.0, 0.0, 40.0, 40.0)};
     const std::vector<FitRect> pillar{rect(8.0, 0.0, 1.0, 1.0)};

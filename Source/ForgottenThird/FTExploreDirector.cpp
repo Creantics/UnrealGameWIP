@@ -1976,10 +1976,18 @@ void AFTExploreDirector::TickOptionalInPlay(AFTExploreCharacter& Player)
 	const FVector At = Player.GetActorLocation();
 	const bool bIn = !Player.IsRiding() && !bPartyHeld
 		&& ftcore::optionalMarkAt(OptionalArenas, OptionalHere, OptionalBeatenHere, At.X, At.Y, At.Z - Player.GetSimpleCollisionHalfHeight()) >= 0;
+	static const FString HintText(TEXT("Optional fight: Interact to begin"));
 	if (bIn != bOptionalHint)
 	{
 		bOptionalHint = bIn;
-		SetNotice(bIn ? FString(TEXT("Optional fight: Interact to begin")) : FString());
+		if (bIn)
+		{
+			SetNotice(HintText);
+		}
+		else if (Notice == HintText)
+		{
+			SetNotice(FString()); // another notice shown since stays
+		}
 	}
 }
 
@@ -2004,13 +2012,14 @@ void AFTExploreDirector::MarkOptionalBeaten(const ftcore::OptionalArena& A)
 {
 	// On the beaten list, here and in the story (the save keeps it: UFTStorySaveGame::OptionalBeaten); its mark goes.
 	ftcore::optionalMarkBeaten(OptionalBeatenHere, A.fight);
-	UFTStorySubsystem* Story = GetGameInstance() ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
+	// The -OptionalFights run keeps its own list (LoadOptionalRun) and leaves the story's alone.
+	UFTStorySubsystem* Story = (GetGameInstance() && !bOptionalRun) ? GetGameInstance()->GetSubsystem<UFTStorySubsystem>() : nullptr;
 	if (Story)
 	{
 		Story->SetOptionalBeaten(FT::ToFString(OptionalBeatenHere));
 	}
 	UE_LOG(LogForgottenThird, Display, TEXT("OptionalFight: fight %s on the beaten list: here (%s), the story's (%s)."), UTF8_TO_TCHAR(A.fight.c_str()),
-		UTF8_TO_TCHAR(OptionalBeatenHere.c_str()), Story ? *Story->GetOptionalBeaten() : TEXT("no story"));
+		UTF8_TO_TCHAR(OptionalBeatenHere.c_str()), Story ? *Story->GetOptionalBeaten() : (bOptionalRun ? TEXT("left alone: the run's own list") : TEXT("no story")));
 	ShowOptionalMarks();
 }
 
@@ -2091,17 +2100,21 @@ void AFTExploreDirector::SetBackFromOptional(AFTExploreCharacter& Player)
 	}
 	const ftcore::OptionalArena& A = OptionalArenas[static_cast<size_t>(OptionalInPlayArena)];
 	const ftcore::EngineStart S = ftcore::optionalMarkPoint(A);
-	// At its mark, on the ground found there; none found: the arena floor's height.
+	// At its mark, on the floor under it as a scene's start is set down (ftcore::startFloorPick: a trace from kStartFloorAbove
+	// over the arena floor to kStartFloorBelow under it, so a ceiling or an upper floor over the hall is never taken); none
+	// found: the arena floor's height.
 	const double Half = Player.GetSimpleCollisionHalfHeight();
-	FVector To(S.x, S.y, S.z + Half + 2.0);
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(OptionalSetBack), false, &Player);
-	const bool bGround = GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.x, S.y, S.z + 300.0), FVector(S.x, S.y, S.z - 500.0), ECC_Visibility, Params)
-		&& !Hit.bStartPenetrating;
-	if (bGround)
+	const FVector Under(S.x, S.y, S.z - ftcore::kStartFloorBelow * 100.0);
+	bool bHit = GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.x, S.y, S.z + ftcore::kStartFloorAbove * 100.0), Under, ECC_Visibility, Params);
+	if (bHit && Hit.bStartPenetrating)
 	{
-		To.Z = Hit.ImpactPoint.Z + Half + 2.0;
+		bHit = GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.x, S.y, S.z), Under, ECC_Visibility, Params) && !Hit.bStartPenetrating;
 	}
+	const ftcore::StartFloor Pick = ftcore::startFloorPick(S.z / 100.0, bHit, bHit ? Hit.ImpactPoint.Z / 100.0 : 0.0);
+	const bool bGround = Pick.found;
+	const FVector To(S.x, S.y, Pick.feet * 100.0 + Half + 2.0);
 	const FRotator Facing(0.f, static_cast<float>(S.yaw), 0.f);
 	Player.SetActorLocationAndRotation(To, Facing, false, nullptr, ETeleportType::TeleportPhysics);
 	SnapExploreBoomLag(Player);
@@ -2668,6 +2681,23 @@ void AFTExploreDirector::OpenStoryMap()
 	}
 }
 
+bool AFTExploreDirector::MeasuredStartFloor(const FVector& StartCm, double& OutFloorCm) const
+{
+	// The floor the last scene-start set-down found, when it was for this start (within half a metre across) and lies
+	// within the set-down's own reach of its z (ftcore::startFloorPick's kStartFloorAbove over, kStartFloorBelow under).
+	if (!bStartFloorFound || FVector2D::Distance(StartFloorAt, FVector2D(StartCm.X, StartCm.Y)) > 50.0)
+	{
+		return false;
+	}
+	const double Gap = StartCm.Z - StartFloorCm;
+	if (Gap < -ftcore::kStartFloorAbove * 100.0 - 1.0 || Gap > ftcore::kStartFloorBelow * 100.0 + 1.0)
+	{
+		return false;
+	}
+	OutFloorCm = StartFloorCm;
+	return true;
+}
+
 void AFTExploreDirector::StartStepHere()
 {
 	// The autopilot starts afresh, and the lead walks on from where it stands: no move to the
@@ -2900,6 +2930,7 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 			// A scene's start: the floor under it, by a trace down from kStartFloorAbove over it to kStartFloorBelow under it
 			// (ftcore::startFloorPick), so a start over its floor sets the lead on it rather than dropping it.
 			bWorldSpawnFromStart = false;
+			bStartFloorFound = false;
 			FHitResult Down;
 			FCollisionQueryParams Params(SCENE_QUERY_STAT(FTStartFloor), false, Player);
 			const FVector Under(WorldSpawn.X, WorldSpawn.Y, WorldSpawn.Z - ftcore::kStartFloorBelow * 100.0);
@@ -2926,6 +2957,8 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 				StartFloorLead = Player;
 				StartFloorWait.begin(GetWorld()->GetTimeSeconds(), 2.0);
 				StartFloorCm = Pick.feet * 100.0;
+				bStartFloorFound = true;
+				StartFloorAt = FVector2D(WorldSpawn.X, WorldSpawn.Y);
 				Player->OnCharacterMovementUpdated.AddUniqueDynamic(this, &AFTExploreDirector::OnStartSetDownMoved);
 				// No movement input until the check has read (the autopilot's first steps would be measured as the set-down's).
 				Player->SetStartCheckHold(true);

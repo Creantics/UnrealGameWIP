@@ -223,6 +223,8 @@ public:
 	// The big world's layout (null off a big world: on the Explore map and the overworld), and a district's spawn:
 	// the spot (cm on the ground plane; the caller picks the height) and yaw (degrees). False for no such district.
 	const ftcore::WorldLayout* GetWorldLayout() const { return Layout.Get(); }
+	// The floor (cm) the scene-start set-down measured under this start (engine cm), when it measured one there.
+	bool MeasuredStartFloor(const FVector& StartCm, double& OutFloorCm) const;
 	bool GetDistrictSpawn(int32 District, FVector2D& Spot, float& Yaw) const;
 
 	// ---- for the HUD (no allocation) ----
@@ -564,6 +566,8 @@ private:
 	// takes no movement input (AFTExploreCharacter::SetStartCheckHold).
 	ftcore::StartFloorCheck StartFloorWait;
 	double StartFloorCm = 0.0;
+	bool bStartFloorFound = false;        // the last scene-start set-down found a floor (StartFloorCm) ...
+	FVector2D StartFloorAt = FVector2D::ZeroVector; // ... under this start (cm)
 	bool bDistrictsPinned = false;   // the layout's districts stand at DistrictCentres / DistrictSpawns
 	double FloorLogAt = -1.0;        // game time to log where the lead's feet stand against the floor; -1 when done
 	bool bWorldTour = false;

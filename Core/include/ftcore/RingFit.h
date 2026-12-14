@@ -6,10 +6,13 @@
 //
 // A room is its floor pieces (their union is the floor; abutting pieces join with no gap) and its solids (walls, pillars,
 // stair runs, linings: anything a fight's ring may not cover). A ring of R fits at a centre when the circle of
-// R + kRingFitMargin lies on the floor (sampled on rings out from the centre) and keeps clear of every solid. The centres
+// R + kRingFitMargin lies on the floor and keeps clear of every solid. The disc is sampled at a fixed spacing of at most
+// kRingFitSpacing, along each circle and between circles, so a gap in the floor wider than that is found whatever the
+// ring's size. The centres
 // tried are the arena fit's: the point itself, then 0.12 R and 0.25 R out in eight directions.
 // No allocation.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -21,8 +24,7 @@ inline constexpr double kRingFitMinPinned = 6.0; // m, the least ring a pinned r
 inline constexpr double kRingFitBodyPad = 5.0;   // m over the body radius, the least ring the arena fit allows
 inline constexpr int kRingFitSteps = 4;
 inline constexpr double kRingFitShrink[kRingFitSteps] = {1.0, 0.88, 0.77, 0.68};
-inline constexpr int kRingFitRim = 64;           // points round each sampled circle
-inline constexpr int kRingFitRings = 6;          // circles sampled from the rim in
+inline constexpr double kRingFitSpacing = 0.25;  // m, the most between two sampled points, round a circle or across circles
 
 // A rectangle in the plan (m): its centre, half sizes along its own axes, and its turn (degrees, counter-clockwise).
 struct FitRect {
@@ -83,10 +85,13 @@ inline bool ringFitsAt(const std::vector<FitRect>& floors, const std::vector<Fit
         return false;
     };
     if (!onFloor(cx, cy)) return false;
-    for (int k = 0; k < kRingFitRings; ++k) {
-        const double rad = outer * static_cast<double>(kRingFitRings - k) / static_cast<double>(kRingFitRings);
-        for (int i = 0; i < kRingFitRim; ++i) {
-            const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(kRingFitRim);
+    // Circles from the rim in, kRingFitSpacing or less apart; on each, points kRingFitSpacing or less apart along it.
+    const int circles = static_cast<int>(std::ceil(outer / kRingFitSpacing));
+    for (int k = 0; k < circles; ++k) {
+        const double rad = outer * static_cast<double>(circles - k) / static_cast<double>(circles);
+        const int points = std::max(8, static_cast<int>(std::ceil(2.0 * 3.14159265358979323846 * rad / kRingFitSpacing)));
+        for (int i = 0; i < points; ++i) {
+            const double a = 2.0 * 3.14159265358979323846 * static_cast<double>(i) / static_cast<double>(points);
             if (!onFloor(cx + rad * std::cos(a), cy + rad * std::sin(a))) return false;
         }
     }
