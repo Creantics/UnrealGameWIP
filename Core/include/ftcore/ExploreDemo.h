@@ -7,6 +7,7 @@
 
 #include "ftcore/Explore.h"
 #include "ftcore/Guard.h"
+#include "ftcore/SceneStart.h"
 
 #include <array>
 #include <cmath>
@@ -200,6 +201,14 @@ inline bool fieldGoalInReach(Vec2 pos, Vec2 facing, Vec2 goal) {
     const float flen = std::sqrt(facing.x * facing.x + facing.y * facing.y);
     if (flen < 1e-4f || dist < 1e-4f) return true;
     return (dx * facing.x + dy * facing.y) / (dist * flen) >= Exploration::kFocusCos;
+}
+
+// The same with the height: when the goal has a floor of its own (a place's row), the lead counts only with its feet
+// within the set-down's span of that floor (kStartFloorBelow under it to kStartFloorAbove over it), so a floor under or
+// over the goal does not end the step. A goal with no floor of its own is flat, as fieldGoalInReach. Metres. No allocation.
+inline bool fieldGoalInReachOnFloor(Vec2 pos, Vec2 facing, Vec2 goal, double feetZ, bool hasGoalFloor, double goalFloorZ) {
+    if (hasGoalFloor && (feetZ < goalFloorZ - kStartFloorBelow || feetZ > goalFloorZ + kStartFloorAbove)) return false;
+    return fieldGoalInReach(pos, facing, goal);
 }
 
 // A press of Use finishes the step: at the marker, or once the fallback time has passed.

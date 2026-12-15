@@ -1,5 +1,6 @@
 #include "FTArenaHost.h"
 
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/HUD.h"
@@ -612,8 +613,10 @@ void AFTArenaHost::EndInPlace()
 			if (bFieldFight)
 			{
 				// A field patrol's fight stood on the ground under its zone (inside a building, when that is where the ground
-				// lies): the lead goes back to its catch point, on the floor found under its feet there, facing as it did.
-				At = FVector(CatchAt.X, CatchAt.Y, CatchFloor.z * 100.0 + Body->GetSimpleCollisionHalfHeight() + 2.0);
+				// lies): the lead goes back to its catch point, on the floor found under its feet there, facing as it did. Its
+				// capsule's own half-height: the body's collision is still off here (StepOut), and GetSimpleCollisionHalfHeight
+				// then reads every component's bounds (AActor::GetSimpleCollisionCylinder), not the capsule it stands on.
+				At = FVector(CatchAt.X, CatchAt.Y, CatchFloor.z * 100.0 + Body->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.0);
 				Yaw = CatchYaw;
 			}
 		}
@@ -657,7 +660,7 @@ void AFTArenaHost::EndInPlace()
 		const FVector LeadAt = Body->GetActorLocation();
 		UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's hand-back to its catch: the catch floor %.2f m (%s); the lead at (%.2f, %.2f, %.2f) m, its feet at %.2f m%s."),
 			CatchFloor.z, CatchFloor.found ? TEXT("found under the lead's feet") : TEXT("none in reach: the feet's own height"), LeadAt.X / 100.0, LeadAt.Y / 100.0,
-			LeadAt.Z / 100.0, (LeadAt.Z - Body->GetSimpleCollisionHalfHeight()) / 100.0, CatchPartners > 0 ? *Partners : TEXT("; no partners"));
+			LeadAt.Z / 100.0, (LeadAt.Z - Body->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) / 100.0, CatchPartners > 0 ? *Partners : TEXT("; no partners"));
 		// One frame on, after CharacterMovement has run on the put-back: the lead's movement mode and its floor result.
 		const uint64 PutBackFrame = GFrameCounter;
 		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, PutBackFrame]()
@@ -673,7 +676,7 @@ void AFTArenaHost::EndInPlace()
 			const FVector AfterAt = After->GetActorLocation();
 			UE_LOG(LogForgottenThird, Display, TEXT("Arena: the patrol's hand-back, %llu frame(s) on: the lead's mode %s, at (%.2f, %.2f, %.2f) m, its feet at %.2f m; its floor: blocking hit %d, floor dist %.2f cm, walkable %d, start penetrating %d."),
 				GFrameCounter - PutBackFrame, *AfterMove->GetMovementName(), AfterAt.X / 100.0, AfterAt.Y / 100.0, AfterAt.Z / 100.0,
-				(AfterAt.Z - After->GetSimpleCollisionHalfHeight()) / 100.0, Floor.bBlockingHit ? 1 : 0, Floor.FloorDist, Floor.IsWalkableFloor() ? 1 : 0,
+				(AfterAt.Z - After->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) / 100.0, Floor.bBlockingHit ? 1 : 0, Floor.FloorDist, Floor.IsWalkableFloor() ? 1 : 0,
 				Floor.HitResult.bStartPenetrating ? 1 : 0);
 		}));
 	}

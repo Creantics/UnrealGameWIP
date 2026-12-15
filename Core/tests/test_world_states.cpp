@@ -324,3 +324,26 @@ TEST_CASE("world states: a hidden instance's collision is called gone only after
     CHECK(worldStateProbeCall(false, true) == WorldStateProbeCall::Stays);   // met only after: it is there now
     CHECK(worldStateProbeCall(false, false) == WorldStateProbeCall::Untold); // never met: the trace missed it
 }
+
+TEST_CASE("a field step in place: the set-down at its own start when the lead stands away from it") {
+    const auto before = ftcore_test::allocStats().count;
+    // No start of its own on the map: it walks on from where the lead stands, however far.
+    CHECK_FALSE(ftcore::inPlaceSetDown(false, 835.3, 0.0, 132.7));
+    // The lead at the start, or a few cm off it: none.
+    CHECK_FALSE(ftcore::inPlaceSetDown(true, 0.0, 0.0, 0.0));
+    CHECK_FALSE(ftcore::inPlaceSetDown(true, 0.02, -0.01, 0.02));
+    // Across: inside the 5 m reach none, past it the set-down (also on a slant, 5.23 m).
+    CHECK_FALSE(ftcore::inPlaceSetDown(true, 4.9, 0.0, 0.0));
+    CHECK(ftcore::inPlaceSetDown(true, 5.1, 0.0, 0.0));
+    CHECK(ftcore::inPlaceSetDown(true, 3.7, -3.7, 0.0));
+    // Height: the feet inside the trace's span of the start (0.5 m over to 1.5 m under) none, outside it the set-down.
+    CHECK_FALSE(ftcore::inPlaceSetDown(true, 0.0, 0.0, 0.4));
+    CHECK(ftcore::inPlaceSetDown(true, 0.0, 0.0, 0.6));
+    CHECK_FALSE(ftcore::inPlaceSetDown(true, 0.0, 0.0, -1.4));
+    CHECK(ftcore::inPlaceSetDown(true, 0.0, 0.0, -1.6));
+    // A floor 3.6 m under the lead, right below it: the set-down.
+    CHECK(ftcore::inPlaceSetDown(true, 0.0, 1.0, 3.6));
+    // The party left on a roof 835.3 m off and 132.7 m over the step's start: the set-down.
+    CHECK(ftcore::inPlaceSetDown(true, 835.3, 0.0, 132.7));
+    CHECK(ftcore_test::allocStats().count == before);
+}

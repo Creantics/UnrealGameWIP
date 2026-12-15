@@ -622,6 +622,7 @@ void AFTExploreDirector::BeginStoryWalk()
 	bStepSwitchPressed = false;
 	bGoalAtNextPlace = false;
 	FieldGoalFloor.Reset();
+	bGoalFellBack = false;
 	const FFTStoryCarry& Carry = GI->StoryCarry;
 	const FTCHARToUTF8 SceneUtf8(*Carry.Scene);
 	const size_t GoalIndex = ftcore::demo::fieldGoalIndex(std::string_view(SceneUtf8.Get(), static_cast<size_t>(SceneUtf8.Length())), Carry.Beat, Carry.Step);
@@ -1380,9 +1381,11 @@ void AFTExploreDirector::TickStoryWalk(AFTExploreCharacter& Player, float DeltaS
 	if (bGoalAtNextPlace && bPilotGaveUp)
 	{
 		// Row 2.13: a next place the unattended walk can't reach must not hold the step for good: said as an error, and the
-		// marker falls back to a few steps ahead of the start.
+		// marker falls back to a few steps ahead of the start. The goal's floor is printed first, while it is still set.
+		NoteGoalFloor(Player, TEXT("fallen back"), FieldGoalFloor);
 		bGoalAtNextPlace = false;
 		FieldGoalFloor.Reset();
+		bGoalFellBack = true;
 		const UFTGameInstance* GoalGI = GetGameInstance<UFTGameInstance>();
 		UE_LOG(LogForgottenThird, Error, TEXT("ExploreDemo: the goal at the scene's next place, (%.1f, %.1f) m, was NOT reached at %s beat %d step %d; it falls back to %.0f m ahead of the start."),
 			FieldGoal.x, FieldGoal.y, GoalGI ? *GoalGI->StoryCarry.Scene : TEXT("?"), GoalGI ? GoalGI->StoryCarry.Beat : -1, GoalGI ? GoalGI->StoryCarry.Step : -1, kStartGoalAhead);
@@ -2630,6 +2633,10 @@ void AFTExploreDirector::ReturnToStory()
 	bStoryReturning = true;
 	GI->StoryCarry.bDone = true;
 	GI->StoryCarry.bWon = true;
+	if (const AFTExploreCharacter* Lead = GetPlayerCharacter())
+	{
+		NoteGoalFloor(*Lead, TEXT("done"), FieldGoalFloor);
+	}
 	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: field step done at %s beat %d step %d after %.1f s."), *GI->StoryCarry.Scene, GI->StoryCarry.Beat, GI->StoryCarry.Step, FieldElapsed);
 	// Row 2.15's field lines: the lead walked the step (field movement) and the party kept with it (party follow).
 	UE_LOG(LogForgottenThird, Display, TEXT("Party: over the step the lead walked %.1f m; follower 0 kept within %.1f m of the lead (%d frames seen, %d following)."),
@@ -2713,13 +2720,71 @@ void AFTExploreDirector::StartStepHere()
 	bStoryReturning = false;
 	bStepCarry = false;
 	PendingHost = EFTStepHost::None;
-	BeginStoryWalk();
+	// The step's own start on this map, when it has one, is what BeginStoryWalk queues now (PlaceInDistrict): the set-down
+	// is taken only when the lead stands away from it (ftcore::inPlaceSetDown), and then the party comes along (the Tick's
+	// set-down, bInPlaceSetDown). Otherwise the lead walks on from where it stands.
 	bWorldSpawnPending = false;
+	bWorldSpawnFromStart = false;
+	bInPlaceSetDown = false;
+	BeginStoryWalk();
+	const bool bHasStart = bWorldSpawnPending && bWorldSpawnFromStart;
+	const AFTExploreCharacter* Lead = GetPlayerCharacter();
+	const FVector LeadAt = Lead ? Lead->GetActorLocation() : FVector::ZeroVector;
+	const double FeetCm = Lead ? LeadAt.Z - Lead->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0;
+	const double Dx = (WorldSpawn.X - LeadAt.X) / 100.0;
+	const double Dy = (WorldSpawn.Y - LeadAt.Y) / 100.0;
+	const double Dz = (FeetCm - WorldSpawn.Z) / 100.0;
+	bInPlaceSetDown = Lead && ftcore::inPlaceSetDown(bHasStart, Dx, Dy, Dz);
+	if (!bInPlaceSetDown)
+	{
+		bWorldSpawnPending = false;
+		bWorldSpawnFromStart = false;
+	}
+	if (const UFTGameInstance* StepGI = GetGameInstance<UFTGameInstance>())
+	{
+		const double Across = FMath::Sqrt(Dx * Dx + Dy * Dy);
+		if (!bHasStart || !Lead)
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the field step at %s beat %d step %d in place: not set down, no start of its own on this map; the lead walks on from where it stands."),
+				*StepGI->StoryCarry.Scene, StepGI->StoryCarry.Beat, StepGI->StoryCarry.Step);
+		}
+		else
+		{
+			UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the field step at %s beat %d step %d in place: %s, the lead %.1f m across from its start and its feet %+.2f m off the start's height (the reach %.0f m across, %.1f m over to %.1f m under)."),
+				*StepGI->StoryCarry.Scene, StepGI->StoryCarry.Beat, StepGI->StoryCarry.Step, bInPlaceSetDown ? TEXT("set down at it") : TEXT("not set down, within reach"),
+				Across, Dz, ftcore::kInPlaceReach, ftcore::kStartFloorAbove, ftcore::kStartFloorBelow);
+		}
+	}
 	bFieldReached = false;
 	if (GoalSpot)
 	{
 		GoalSpot->SetFocused(false);
 	}
+}
+
+void AFTExploreDirector::NoteGoalFloor(const AFTExploreCharacter& Lead, const TCHAR* How, const TOptional<double>& GoalFloorCm) const
+{
+	// The lead's feet from its capsule's own half-height (not GetSimpleCollisionHalfHeight, which reads every component's
+	// bounds while the actor's collision is off); the flat test beside the floor's, so the two causes stay apart.
+	const UFTGameInstance* GI = GetGameInstance<UFTGameInstance>();
+	const FString Scene = GI ? GI->StoryCarry.Scene : FString(TEXT("?"));
+	const int32 Beat = GI ? GI->StoryCarry.Beat : -1;
+	const int32 Step = GI ? GI->StoryCarry.Step : -1;
+	const FVector At = Lead.GetActorLocation();
+	const double Feet = (At.Z - Lead.GetCapsuleComponent()->GetScaledCapsuleHalfHeight()) / 100.0;
+	const FVector2D Facing = Lead.GetFacing2D();
+	const ftcore::Vec2 Face{static_cast<float>(Facing.X), static_cast<float>(Facing.Y)};
+	const bool bFlat = ftcore::demo::fieldGoalInReach(ToGround(At), Face, FieldGoal);
+	if (!GoalFloorCm.IsSet())
+	{
+		UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the goal's floor at %s beat %d step %d (%s): no floor of its own%s; the lead's feet at %.2f m, flat reach %d."),
+			*Scene, Beat, Step, How, bGoalFellBack ? TEXT(" (it fell back to the marker ahead)") : TEXT(""), Feet, bFlat ? 1 : 0);
+		return;
+	}
+	const double Floor = GoalFloorCm.GetValue() / 100.0;
+	const bool bOnFloor = ftcore::demo::fieldGoalInReachOnFloor(ToGround(At), Face, FieldGoal, Feet, true, Floor);
+	UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the goal's floor at %s beat %d step %d (%s): the lead's feet at %.2f m, the goal's floor %.2f m, the feet %+.2f m off it; flat reach %d: %s."),
+		*Scene, Beat, Step, How, Feet, Floor, Feet - Floor, bFlat ? 1 : 0, bOnFloor ? TEXT("on the goal floor") : TEXT("would refuse"));
 }
 
 void AFTExploreDirector::Interact()
@@ -3010,6 +3075,37 @@ void AFTExploreDirector::Tick(float DeltaSeconds)
 		if (bWorldSpawnOnFloor)
 		{
 			FloorLogAt = GetWorld()->GetTimeSeconds() + 1.0;
+		}
+		if (bInPlaceSetDown)
+		{
+			// An in-place field step's set-down (StartStepHere): the party comes with the lead, as at a scene start's own
+			// set-down (OnLeadLeftRide): spawned at the lead where it now stands, each slot from a fresh trail behind its
+			// facing, and placed once.
+			bInPlaceSetDown = false;
+			RespawnFollowers(*Player);
+			// The autopilot starts afresh from the new spot: no path, target, stuck or best-distance mark from where the lead
+			// stood before the set-down (StartStepHere cleared them too; this Tick's walk runs after this block).
+			PilotTarget = -1;
+			PilotBestDist = 0.f;
+			PilotStuck = 0.f;
+			PilotStall = 0.f;
+			PilotPath.Reset();
+			PilotPathTarget = -1;
+			PilotPathNext = -1;
+			PilotPathRefreshAt = 0.0;
+			bPilotGaveUp = false;
+			FString Where;
+			for (int32 I = 0; I < Followers.Num(); ++I)
+			{
+				if (const AFTPartyFollower* Follower = Followers[I])
+				{
+					const FVector F = Follower->GetActorLocation();
+					Where += FString::Printf(TEXT("; follower %d at (%.2f, %.2f, %.2f) m, %.1f m from the lead"), I, F.X / 100.0, F.Y / 100.0, F.Z / 100.0,
+						FVector::Dist2D(F, At) / 100.0);
+				}
+			}
+			UE_LOG(LogForgottenThird, Display, TEXT("ExploreDemo: the in-place set-down took the party with the lead at (%.2f, %.2f, %.2f) m: %d followers%s."),
+				At.X / 100.0, At.Y / 100.0, At.Z / 100.0, Followers.Num(), *Where);
 		}
 	}
 	if (StartFloorWait.due(GetWorld()->GetTimeSeconds()))

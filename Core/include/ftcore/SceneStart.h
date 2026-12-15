@@ -73,6 +73,18 @@ inline PatrolCatchFloor patrolCatchFloorPick(double feetZ, bool hit, double hitZ
     return out;
 }
 
+// A field step that runs in place (on the map the step before it left the party on) takes the set-down at its own start
+// when the lead stands away from it: more than kInPlaceReach across, or its feet outside the set-down trace's span of the
+// start's height (kStartFloorAbove over it to kStartFloorBelow under it). A step with no start of its own on the map walks
+// on from where the lead stands. `dx`, `dy`: the start less the lead, metres; `dz`: the lead's feet less the start's
+// height, metres. No allocation.
+inline constexpr double kInPlaceReach = 5.0;
+
+inline bool inPlaceSetDown(bool hasStart, double dx, double dy, double dz) {
+    if (!hasStart) return false;
+    return dx * dx + dy * dy > kInPlaceReach * kInPlaceReach || dz > kStartFloorAbove || dz < -kStartFloorBelow;
+}
+
 // The set-down's after-tick check: from the set-down it waits for one movement update of the lead (counted by
 // `moved`), or `wait` seconds for the fault, and is `due` at the host's first tick after either. While it waits no
 // movement input is given to the lead (`holdsMoveInput`), so the update it measures is the set-down's alone: the lead

@@ -201,3 +201,28 @@ TEST_CASE("field step: use needs the marker in reach and facing, or the fallback
     CHECK(demo::fieldStepUsable(false, demo::kFieldFallbackSeconds));
     CHECK(demo::fieldStepUsable(true, 0.f));
 }
+
+TEST_CASE("field step: a goal with a floor of its own is reached only on that floor") {
+    const std::uint64_t before = ftcore_test::allocStats().count;
+    const Vec2 goal{40.f, 15.f};
+    const Vec2 near{40.f, 13.8f}; // 1.2 m short of it
+    const Vec2 north{0.f, 1.f};   // facing it
+    // A room's floor 3.6 m under the goal's own (a loft over it): in reach flat, not on the floor.
+    CHECK(demo::fieldGoalInReach(near, north, goal));
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor(near, north, goal, 7.30, true, 10.90));
+    // On the goal's own floor: in reach.
+    CHECK(demo::fieldGoalInReachOnFloor(near, north, goal, 10.92, true, 10.90));
+    // The span's ends: 0.5 m over to 1.5 m under the goal's floor.
+    CHECK(demo::fieldGoalInReachOnFloor(near, north, goal, 10.90 + 0.4, true, 10.90));
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor(near, north, goal, 10.90 + 0.6, true, 10.90));
+    CHECK(demo::fieldGoalInReachOnFloor(near, north, goal, 10.90 - 1.4, true, 10.90));
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor(near, north, goal, 10.90 - 1.6, true, 10.90));
+    // A roof 5.1 m over the goal's floor: not in reach either.
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor(near, north, goal, 16.0, true, 10.90));
+    // No floor of its own: flat, as fieldGoalInReach.
+    CHECK(demo::fieldGoalInReachOnFloor(near, north, goal, 7.30, false, 0.0));
+    // The radius and the facing as before: 1.9 m off, or the goal behind the lead, not in reach on its floor.
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor({40.f, 13.1f}, north, goal, 10.90, true, 10.90));
+    CHECK_FALSE(demo::fieldGoalInReachOnFloor(near, {0.f, -1.f}, goal, 10.90, true, 10.90));
+    if (ftcore_test::allocHookInstalled()) CHECK(ftcore_test::allocStats().count == before);
+}

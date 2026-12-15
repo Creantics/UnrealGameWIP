@@ -297,6 +297,7 @@ private:
 	// The next place's floor (cm, engine frame) while the goal is there: the pilot's path ends at its height, not the lead's.
 	TOptional<double> FieldGoalFloor;
 	ftcore::Vec2 FieldGoalNear{0.f, 0.f};
+	bool bGoalFellBack = false; // the goal fell back from the next place to the near marker in this step
 	// Walks the pawn toward Goal (metres) and runs the stuck detection for TargetId; straight at it
 	// without the navmesh when !bUseNav. GoalFloor (cm), when set, is the floor at Goal for the navmesh query;
 	// otherwise that of the district Goal stands in. With bPathProgress (a pinned world tour, which caps its legs),
@@ -379,6 +380,9 @@ private:
 	// The step host's start for the beat's next field step on this map: a new marker, walked to from
 	// where the lead stands.
 	void StartStepHere();
+	// Log only: at a field step's end (done, or its goal fallen back) the lead's feet against the goal's own floor (cm, engine
+	// frame, when it has one) and what ftcore::demo::fieldGoalInReachOnFloor would say; the done test stays flat in this build.
+	void NoteGoalFloor(const AFTExploreCharacter& Lead, const TCHAR* How, const TOptional<double>& GoalFloorCm) const;
 	double Now() const;
 
 	ftcore::Exploration Exploration;
@@ -555,6 +559,7 @@ private:
 	FRotator WorldSpawnRotation = FRotator::ZeroRotator;
 	bool bWorldSpawnOnFloor = false; // WorldSpawn.Z is the district's floor, so the lead is set down on it
 	bool bWorldSpawnFromStart = false; // WorldSpawn is a scene's start: set down on the floor a trace finds under it
+	bool bInPlaceSetDown = false;      // that set-down is an in-place field step's (StartStepHere): the party comes with the lead
 	FString WorldSpawnScene;           // that scene, for the set-down's lines
 	// The set-down's check: the lead bound to OnCharacterMovementUpdated until its movement has ticked once, then the director's
 	// next tick prints its movement mode and its feet against the floor found; a fault if no movement tick comes in 2 s.
